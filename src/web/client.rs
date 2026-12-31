@@ -682,10 +682,7 @@ async fn profile_save(State(app): State<App>, user: User, Form(form): Form<Profi
         return Err(bad(tr("The name must not be empty.")));
     }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;
-    let invoice_email = form.invoice_email.trim();
-    if !invoice_email.is_empty() && (!invoice_email.contains('@') || invoice_email.contains(char::is_whitespace) || invoice_email.len() > 200) {
-        return Err(bad(tr("Please enter a valid email address.")));
-    }
+    let invoice_email = invoice_email(&form.invoice_email)?;
     // A new VAT ID has not been checked yet, so reverse charge is off until the admin looks at it.
     sqlx::query(
         "UPDATE users SET name = ?1, company = ?2, address = ?3, vat_id = ?4,
@@ -702,6 +699,15 @@ async fn profile_save(State(app): State<App>, user: User, Form(form): Form<Profi
         .execute(&app.db)
         .await?;
     redirect("/profile")
+}
+
+/// The second address for invoices as typed: empty, or something like an address.
+pub(super) fn invoice_email(typed: &str) -> Result<&str, Error> {
+    let typed = typed.trim();
+    if !typed.is_empty() && (!typed.contains('@') || typed.contains(char::is_whitespace) || typed.len() > 200) {
+        return Err(bad(tr("Please enter a valid email address.")));
+    }
+    Ok(typed)
 }
 
 /// Everything we store about the client, as a JSON file (GDPR Art. 15 and 20).

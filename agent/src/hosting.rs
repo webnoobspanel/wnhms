@@ -674,7 +674,10 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 if !list.contains(&full) {
                     return Err(say("{} is not an additional database of this account", &[&full]));
                 }
-                acct.sql(sys, &format!("DROP DATABASE IF EXISTS `{full}`;\nREVOKE ALL PRIVILEGES ON `{user}\\_{name}`.* FROM '{user}'@'localhost';\n"))?;
+                acct.sql(sys, &format!("DROP DATABASE IF EXISTS `{full}`;\n"))?;
+                // Fails when the right is gone already, which is the case when a removal is
+                // repeated because its answer got lost; a right to a database that is gone harms nobody.
+                let _ = acct.sql(sys, &format!("REVOKE ALL PRIVILEGES ON `{user}\\_{name}`.* FROM '{user}'@'localhost';\n"));
                 list.retain(|db| *db != full);
             }
             let mut data = if svc.data.is_object() { svc.data.clone() } else { json!({}) };

@@ -318,8 +318,8 @@ pub async fn client_rows(db: &sqlx::SqlitePool, page: i64, search: &str) -> sqlx
 // ---- promo codes ----------------------------------------------------------------------------
 
 async fn promo_list(State(app): State<App>, Admin(user): Admin) -> Page {
-    let promos: Vec<(String, i64, i64, i64, bool)> =
-        sqlx::query_as("SELECT code, percent, uses, max_uses, active FROM promo_codes ORDER BY created_at DESC, code")
+    let promos: Vec<(String, i64, i64, i64, bool, String, bool)> =
+        sqlx::query_as("SELECT code, percent, uses, max_uses, active, valid_until, valid_until != '' AND valid_until < date('now', 'localtime') FROM promo_codes ORDER BY created_at DESC, code")
             .fetch_all(&app.db)
             .await?;
     render(&app, "admin/promos.html", Some(&user), context! { promos => Serde(promos) }).await
@@ -331,6 +331,8 @@ struct PromoForm {
     percent: i64,
     #[serde(default)]
     max_uses: String,
+    #[serde(default)]
+    valid_until: String,
 }
 
 async fn promo_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<PromoForm>) -> Page {
@@ -341,10 +343,16 @@ async fn promo_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<
     else {
         return Err(bad(tr("A code is letters and digits, the discount 1 to 100 percent, the limit a number.")));
     };
-    let inserted = sqlx::query("INSERT INTO promo_codes (code, percent, max_uses) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
+    // Empty, or a day as the date field sends it (2027-01-31).
+    let valid_until = form.valid_until.trim();
+    if !sqlx::query_scalar::<_, bool>("SELECT ?1 = '' OR date(?1) IS ?1").bind(valid_until).fetch_one(&app.db).await? {
+        return Err(bad(tr("Please enter the last day as a date, e.g. 2027-01-31.")));
+    }
+    let inserted = sqlx::query("INSERT INTO promo_codes (code, percent, max_uses, valid_until) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING")
         .bind(&code)
         .bind(form.percent)
         .bind(max_uses)
+        .bind(valid_until)
         .execute(&app.db)
         .await?;
     if inserted.rows_affected() == 0 {

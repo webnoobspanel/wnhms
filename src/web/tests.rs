@@ -271,6 +271,11 @@ async fn full_journey() {
     admin.post("/admin/promos", "code=hallo10&percent=10&max_uses=").await;
     assert_eq!(admin.send("POST", "/admin/promos", "code=HALLO10&percent=10", None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(admin.send("POST", "/admin/promos", "code=x&percent=0", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(admin.send("POST", "/admin/promos", "code=x&percent=5&valid_until=31.01.2027", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(admin.send("POST", "/admin/promos", "code=x&percent=5&valid_until=2027-02-30", None).await.status, StatusCode::BAD_REQUEST);
+    admin.post("/admin/promos", "code=alt&percent=5&valid_until=2020-01-31").await;
+    let promos = admin.page("/admin/promos").await;
+    assert!(promos.contains("31.01.2020") && promos.contains("abgelaufen"), "{promos}");
     assert!(admin.page("/admin/promos").await.contains("HALLO10"));
     assert!(client.page("/order/1").await.contains("name=\"promo\""));
     let unknown = client.send("POST", "/order/1", "promo=nope", None).await;

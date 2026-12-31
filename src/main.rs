@@ -119,6 +119,16 @@ impl App {
 
 fn templates() -> minijinja::Environment<'static> {
     let mut tpl = minijinja::Environment::new();
+    // In the PDF's markup every line starts with a marker, so a value must never begin a line of
+    // its own: a client's name with a line break in it could otherwise print a heading or a
+    // made-up "paid" line on their invoice.
+    tpl.set_formatter(|out, state, value| {
+        if state.name().ends_with(".pdf.txt") {
+            let text: String = value.to_string().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+            return out.write_str(&text).map_err(|_| minijinja::Error::new(minijinja::ErrorKind::WriteFailure, "could not write"));
+        }
+        minijinja::escape_formatter(out, state, value)
+    });
     // A theme's templates go by "t/<theme>/<file>": the theme's own file if it has one, else the
     // built-in one. What such a template extends or includes is looked up the same way, so a theme
     // overrides only what it wants to change. "default/<file>" is always the built-in one.

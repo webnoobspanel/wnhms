@@ -345,7 +345,7 @@ async fn client_list(State(app): State<App>, Staff(user): Staff, Query(q): Query
 pub async fn client_rows(db: &sqlx::SqlitePool, page: i64, search: &str) -> sqlx::Result<(Vec<Client>, bool)> {
     let mut rows: Vec<Client> = sqlx::query_as(
         "SELECT id, email, name, company, address, is_admin, created_at, vat_id, buyer_reference, country, reverse_charge, notes, is_support, invoice_email FROM users
-         WHERE ?1 = '' OR instr(lower(name || char(10) || company || char(10) || email), lower(?1)) > 0
+         WHERE ?1 = '' OR instr(replace(replace(replace(lower(name || char(10) || company || char(10) || email), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü'), replace(replace(replace(lower(?1), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü')) > 0
          ORDER BY id DESC LIMIT ?2 OFFSET ?3",
     )
     .bind(search)

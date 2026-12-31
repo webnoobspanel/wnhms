@@ -340,12 +340,15 @@ pub struct Listing<T> {
 // ?5 search text (NULL = everything): part of the client's name or email or of the row's own
 // text, or its number ("RE-00012" and "12" both find invoice 12). Invoices know one status more
 // than they store: "past due", unpaid ones past their due date.
+// shortcut: SQLite's lower() knows A to Z only, so the German capital umlauts are folded by hand
+// ("özdemir" finds "Özdemir"); other capitals beyond ASCII (É, Ç, Ş) match as typed only.
+// Register a Unicode lower() or store a folded column once clients come from elsewhere.
 
 pub const SERVICES: &str = "SELECT s.id, s.user_id, p.name AS product, u.email, s.status, s.next_due,
         s.price_cents, p.cycle, s.cancel_at_period_end, s.data, s.label
     FROM services s JOIN products p ON p.id = s.product_id JOIN users u ON u.id = s.user_id
     WHERE (?1 IS NULL OR s.user_id = ?1) AND (?2 IS NULL OR s.status = ?2)
-      AND (?5 IS NULL OR instr(lower(u.email || ' ' || u.name || ' ' || p.name || ' ' || s.label), lower(?5)) OR s.id = CAST(ltrim(?5, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#. ') AS INTEGER))
+      AND (?5 IS NULL OR instr(replace(replace(replace(lower(u.email || ' ' || u.name || ' ' || p.name || ' ' || s.label), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü'), replace(replace(replace(lower(?5), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü')) OR s.id = CAST(ltrim(?5, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#. ') AS INTEGER))
     ORDER BY s.id DESC LIMIT ?3 OFFSET ?4";
 
 pub const INVOICES: &str = "SELECT v.id, v.user_id, u.email, v.status, v.total_cents, v.tax_cents, v.tax_rate_bp,
@@ -353,13 +356,13 @@ pub const INVOICES: &str = "SELECT v.id, v.user_id, u.email, v.status, v.total_c
     FROM invoices v JOIN users u ON u.id = v.user_id
     WHERE (?1 IS NULL OR v.user_id = ?1)
       AND (?2 IS NULL OR v.status = ?2 OR (?2 = 'past due' AND v.status = 'unpaid' AND v.due_date < date('now', 'localtime')))
-      AND (?5 IS NULL OR instr(lower(u.email || ' ' || u.name || ' ' || u.company), lower(?5)) OR v.id = CAST(ltrim(?5, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#. ') AS INTEGER))
+      AND (?5 IS NULL OR instr(replace(replace(replace(lower(u.email || ' ' || u.name || ' ' || u.company), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü'), replace(replace(replace(lower(?5), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü')) OR v.id = CAST(ltrim(?5, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#. ') AS INTEGER))
     ORDER BY v.id DESC LIMIT ?3 OFFSET ?4";
 
 pub const TICKETS: &str = "SELECT t.id, t.user_id, u.email, t.subject, t.status
     FROM tickets t JOIN users u ON u.id = t.user_id
     WHERE (?1 IS NULL OR t.user_id = ?1) AND (?2 IS NULL OR t.status = ?2)
-      AND (?5 IS NULL OR instr(lower(u.email || ' ' || u.name || ' ' || t.subject), lower(?5)) OR t.id = CAST(ltrim(?5, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#. ') AS INTEGER))
+      AND (?5 IS NULL OR instr(replace(replace(replace(lower(u.email || ' ' || u.name || ' ' || t.subject), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü'), replace(replace(replace(lower(?5), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü')) OR t.id = CAST(ltrim(?5, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#. ') AS INTEGER))
     ORDER BY t.status = 'closed', t.status = 'answered', t.id DESC LIMIT ?3 OFFSET ?4";
 
 pub async fn list<T>(db: &SqlitePool, sql: &'static str, owner: Option<i64>, q: &ListQuery) -> sqlx::Result<Listing<T>>

@@ -509,11 +509,11 @@ async fn load_ticket(app: &App, user: &User, id: i64) -> Result<Ticket, Error> {
 }
 
 async fn ticket(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
-    ticket_page(&app, &user, id, "").await
+    ticket_page(&app, &user, id, "", false).await
 }
 
 /// The ticket with `draft` in the reply field.
-async fn ticket_page(app: &App, user: &User, id: i64, draft: &str) -> Page {
+async fn ticket_page(app: &App, user: &User, id: i64, draft: &str, internal: bool) -> Page {
     let ticket = load_ticket(app, user, id).await?;
     // Internal notes are for the team's eyes only.
     let messages: Vec<(String, bool, String, String, i64, String, i64, bool)> = sqlx::query_as(
@@ -529,7 +529,7 @@ async fn ticket_page(app: &App, user: &User, id: i64, draft: &str) -> Page {
     let s = settings::load(&app.db).await?;
     let templates = if user.is_admin || user.is_support { settings::reply_templates(&s["reply_templates"]) } else { vec![] };
     let titles: Vec<String> = templates.into_iter().map(|(title, _)| title).collect();
-    render(app, "ticket.html", Some(user), context! { ticket => Serde(ticket), messages => Serde(messages), draft, templates => titles }).await
+    render(app, "ticket.html", Some(user), context! { ticket => Serde(ticket), messages => Serde(messages), draft, internal, templates => titles }).await
 }
 
 #[derive(Deserialize)]
@@ -553,7 +553,7 @@ async fn ticket_reply(State(app): State<App>, user: User, Path(id): Path<i64>, F
         let templates = settings::reply_templates(&s["reply_templates"]);
         let text = form.template.parse::<usize>().ok().and_then(|n| templates.get(n)).filter(|_| user.id != ticket.user_id);
         let draft = [body, text.map_or("", |(_, text)| text.as_str())].join("\n\n");
-        return ticket_page(&app, &user, id, draft.trim()).await;
+        return ticket_page(&app, &user, id, draft.trim(), form.internal.is_some()).await;
     }
     if body.is_empty() && form.close.is_none() {
         return Err(bad(tr("The message must not be empty.")));

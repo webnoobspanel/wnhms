@@ -54,6 +54,18 @@ pub fn routes() -> Router<App> {
         .route("/admin/api/{id}/delete", post(token_delete))
 }
 
+/// What the running services bring in per month (gross): each at its own price, longer cycles
+/// spread over their months. One-time products and services that end with their period are left out.
+async fn recurring_per_month(db: &sqlx::SqlitePool) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT coalesce(sum(s.price_cents / CASE p.cycle WHEN 'monthly' THEN 1 WHEN 'quarterly' THEN 3 WHEN 'half-yearly' THEN 6 WHEN 'yearly' THEN 12 END), 0)
+         FROM services s JOIN products p ON p.id = s.product_id
+         WHERE s.status = 'active' AND NOT s.cancel_at_period_end AND p.cycle != 'once'",
+    )
+    .fetch_one(db)
+    .await
+}
+
 async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     let stats: (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
         "SELECT
@@ -90,6 +102,7 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
         unpaid_count => stats.0, unpaid_cents => stats.1, month_cents => stats.2, active_services => stats.3,
         pending_services => stats.4, open_tickets => stats.5, clients => stats.6, queued_mails => stats.7,
         open_cancellations => stats.8, stuck_events => stats.9,
+        recurring_cents => recurring_per_month(&app.db).await?,
         two_factor => sqlx::query_scalar::<_, bool>("SELECT totp_secret != '' FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?,
     };
     render(&app, "admin/overview.html", Some(&user), ctx).await
@@ -895,6 +908,23 @@ async fn email_list(State(app): State<App>, Admin(user): Admin) -> Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn recurring_revenue_spreads_cycles_over_their_months() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO products (name, price_cents, cycle, module) VALUES ('M', 1, 'monthly', 'manual'), ('Y', 1, 'yearly', 'manual'), ('Q', 1, 'quarterly', 'manual'), ('O', 1, 'once', 'manual')")
+            .execute(&app.db).await.unwrap();
+        // Counted: monthly 10.00, yearly 120.00 (10.00 a month), quarterly 9.00 (3.00 a month).
+        // Not counted: one-time, suspended, pending, and a service that ends with its period.
+        sqlx::query(
+            "INSERT INTO services (user_id, product_id, price_cents, status, cancel_at_period_end) VALUES
+             (1, 1, 1000, 'active', 0), (1, 2, 12000, 'active', 0), (1, 3, 900, 'active', 0),
+             (1, 4, 5000, 'active', 0), (1, 1, 1000, 'suspended', 0), (1, 1, 1000, 'pending', 0), (1, 1, 1000, 'active', 1)",
+        )
+        .execute(&app.db).await.unwrap();
+        assert_eq!(recurring_per_month(&app.db).await.unwrap(), 1000 + 1000 + 300);
+    }
 
     #[test]
     fn statement_lines_match_whole_numbers_only() {

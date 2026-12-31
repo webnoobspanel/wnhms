@@ -19,3 +19,26 @@ jobs:
             target
           key: cargo-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --workspace --locked
+
+  # The agent against real nginx, PHP-FPM, MariaDB, SFTP, Postfix and Dovecot in a container.
+  agent-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f agent/e2e/Dockerfile -t webnoobs-agent-e2e .
+      - run: docker run --rm --privileged webnoobs-agent-e2e
+
+  # The core's image builds and the server in it answers.
+  core-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t webnoobs .
+      - run: |
+          docker run -d --name core -p 127.0.0.1:8080:8080 -e BASE_URL=http://127.0.0.1:8080 webnoobs
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:8080/health && break; sleep 1; done
+          test "$(curl -fs http://127.0.0.1:8080/health)" = ok
+          curl -fs http://127.0.0.1:8080/ > /dev/null
+          docker logs core

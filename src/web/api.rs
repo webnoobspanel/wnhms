@@ -77,7 +77,8 @@ impl FromRequestParts<App> for Token {
         .await
         .map_err(Error::from)?;
         let user = user.ok_or_else(denied)?;
-        if parts.method != axum::http::Method::GET {
+        // HEAD is answered by the GET routes and changes nothing either.
+        if !matches!(parts.method, axum::http::Method::GET | axum::http::Method::HEAD) {
             let read_only: bool = sqlx::query_scalar("SELECT read_only FROM api_tokens WHERE token_hash = ?")
                 .bind(sha256_hex(token.unwrap_or_default()))
                 .fetch_one(&app.db)

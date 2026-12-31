@@ -201,5 +201,5 @@ A registrar module (the protocol carries what one needs, see `docs/plugins.md`),
 reads another system's database directly (clients and services move in from CSV files, see
 `docs/deploy.md`), webmail and a spam filter for the agent's mailboxes,
 multiple currencies, VAT by customer country (EU
-OSS), partial refunds through the API (the admin's invoice page has them), ZUGFeRD (the PDF files are plain PDFs; the e-invoice is the separate
+OSS), ZUGFeRD (the PDF files are plain PDFs; the e-invoice is the separate
 XRechnung file).

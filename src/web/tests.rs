@@ -34,7 +34,7 @@ impl Browser {
             .header(header::COOKIE, &self.cookie)
             .header(header::ACCEPT_LANGUAGE, self.accept_language)
             // A body that starts like a multipart upload with the boundary X is sent as one.
-            .header(header::CONTENT_TYPE, if form.starts_with("--X\r\n") { "multipart/form-data; boundary=X" } else { "application/x-www-form-urlencoded" });
+            .header(header::CONTENT_TYPE, if form.starts_with("--X\r\n") { "multipart/form-data; boundary=X" } else if form.starts_with('{') { "application/json" } else { "application/x-www-form-urlencoded" });
         if !self.bearer.is_empty() {
             req = req.header(header::AUTHORIZATION, format!("Bearer {}", self.bearer));
         }
@@ -298,6 +298,10 @@ async fn full_journey() {
     assert_eq!(unpaid["rows"][0]["total_cents"], 1190);
     let paid = script.send("POST", "/api/v1/invoices/5/paid", "", None).await;
     assert_eq!((paid.status, paid.body.as_str()), (StatusCode::OK, r#"{"id":5,"status":"paid"}"#));
+    let too_much = script.send("POST", "/api/v1/invoices/5/refund-part", r#"{"cents": 1191, "reason": "Outage"}"#, None).await;
+    assert!(too_much.status == StatusCode::BAD_REQUEST && too_much.body.contains("error"), "{}", too_much.body);
+    let part = script.send("POST", "/api/v1/invoices/5/refund-part", r#"{"cents": 300, "reason": "Outage"}"#, None).await;
+    assert_eq!((part.status, part.body.as_str()), (StatusCode::OK, r#"{"document_id":7,"id":5,"money_sent":false}"#));
     let wrong_state = script.send("POST", "/api/v1/services/1/create", "", None).await;
     assert!(wrong_state.status == StatusCode::BAD_REQUEST && wrong_state.body.starts_with(r#"{"error":"#), "{}", wrong_state.body);
     assert_eq!(script.status("POST", "/api/v1/invoices/999/paid").await, StatusCode::NOT_FOUND);
@@ -314,7 +318,7 @@ async fn full_journey() {
     let order_page = client.page("/order/1").await;
     assert!(order_page.contains("name=\"accept\"") && order_page.contains(">AGB und Widerruf</a>"));
     assert_eq!(client.send("POST", "/order/1", "", None).await.status, StatusCode::BAD_REQUEST);
-    assert_eq!(client.post("/order/1", "accept=1").await, "/invoices/7");
+    assert_eq!(client.post("/order/1", "accept=1").await, "/invoices/8");
     admin.post("/admin/settings", "legal_links=").await;
 
     // Languages: English for an English browser, and the switch overrides the browser.
@@ -781,7 +785,8 @@ async fn saved_payment_method_pays_due_invoices() {
         }))
         .route("/v1/refunds", post(move |headers: axum::http::HeaderMap, Form(form): Form<HashMap<String, String>>| async move {
             let key = headers["idempotency-key"].to_str().unwrap().to_owned();
-            d.lock().unwrap().push(format!("refund {key} {}", form["payment_intent"]));
+            let amount = form.get("amount").map(|a| format!(" {a}")).unwrap_or_default();
+            d.lock().unwrap().push(format!("refund {key} {}{amount}", form["payment_intent"]));
             if form["payment_intent"] == "pi_gone" {
                 return Json(json!({ "error": { "message": "This payment has already been refunded." } }));
             }
@@ -846,6 +851,11 @@ async fn saved_payment_method_pays_due_invoices() {
     let refused = boss.send("POST", &format!("/admin/invoices/{first}/refund"), "", None).await;
     assert!(refused.status == StatusCode::BAD_REQUEST && refused.body.contains("already been refunded"), "{}", refused.body);
     assert_eq!(status(first).await.0, "paid", "no refund, no cancellation");
+    // A part goes back through Stripe with its amount; the invoice stays paid.
+    sqlx::query("UPDATE invoices SET payment_ref = 'pi_part' WHERE id = ?").bind(first).execute(&app.db).await.unwrap();
+    boss.post(&format!("/admin/invoices/{first}/refund-part"), "amount=1%2C00&reason=Outage").await;
+    assert_eq!(last(), format!("refund webnoobs-refund-{first}-0 pi_part 100"));
+    assert_eq!(status(first).await.0, "paid");
 
     // A later checkout reuses the customer; removing the method deletes it at Stripe too.
     let third = crate::billing::manual_invoice(&app, 1, "More", 100, "2026-01-01").await.unwrap();

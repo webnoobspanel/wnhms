@@ -207,6 +207,16 @@ async fn full_journey() {
     assert_eq!(stranger.status("GET", "/tickets/1").await, StatusCode::NOT_FOUND);
     assert_eq!(stranger.send("POST", "/tickets/1", "body=Hi", None).await.status, StatusCode::NOT_FOUND);
     admin.post("/tickets/1", "body=Schon+erledigt").await;
+    // An internal note: the team sees it, the client does not, no mail, and the ticket stays answered.
+    let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap();
+    admin.post("/tickets/1", "body=Kunde+zahlt+nie&internal=1").await;
+    assert!(admin.page("/tickets/1").await.contains("Kunde zahlt nie"));
+    assert!(!client.page("/tickets/1").await.contains("Kunde zahlt nie") && !client.page("/tickets/1").await.contains("name=\"internal\""));
+    assert_eq!(mails, sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap());
+    // A client who sends the tick box along writes an ordinary message.
+    client.post("/tickets/1", "body=Nachfrage&internal=1").await;
+    assert!(client.page("/tickets/1").await.contains("Nachfrage"));
+    admin.post("/tickets/1", "body=Antwort").await;
     let ticket = client.page("/tickets/1").await;
     assert!(ticket.contains("beantwortet") && ticket.contains("Boss (Support)"));
     client.post("/tickets/1", "body=Danke&close=1").await;

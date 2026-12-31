@@ -139,6 +139,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
 - Billing cycles: monthly, quarterly, half-yearly, yearly or one-time.
 - Ticket reply templates for the team (a setting; inserted into the reply with one click).
 - Files on tickets (screenshots, logs; 5 MB each, served as downloads only).
+- Internal notes on tickets: a tick box on the team's reply; the client neither sees the note nor
+  gets a mail, and the ticket stays whose turn it was.
 - The admin can set a running service's price and next due date by hand (a negotiated price, a
   free month as goodwill).
 - Support staff role: answers all tickets and looks clients up, but cannot open services (logins),

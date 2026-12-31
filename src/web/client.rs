@@ -511,12 +511,14 @@ async fn ticket(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page
 /// The ticket with `draft` in the reply field.
 async fn ticket_page(app: &App, user: &User, id: i64, draft: &str) -> Page {
     let ticket = load_ticket(app, user, id).await?;
-    let messages: Vec<(String, bool, String, String, i64, String, i64)> = sqlx::query_as(
-        "SELECT u.name, u.is_admin OR u.is_support, m.body, m.created_at, m.id, m.file_name, coalesce(length(m.file), 0) / 1024 + 1
+    // Internal notes are for the team's eyes only.
+    let messages: Vec<(String, bool, String, String, i64, String, i64, bool)> = sqlx::query_as(
+        "SELECT u.name, u.is_admin OR u.is_support, m.body, m.created_at, m.id, m.file_name, coalesce(length(m.file), 0) / 1024 + 1, m.internal
          FROM ticket_messages m
-         JOIN users u ON u.id = m.user_id WHERE m.ticket_id = ? ORDER BY m.id",
+         JOIN users u ON u.id = m.user_id WHERE m.ticket_id = ? AND (m.internal = 0 OR ?) ORDER BY m.id",
     )
     .bind(id)
+    .bind(user.is_admin || user.is_support)
     .fetch_all(&app.db)
     .await?;
     // The team's reply templates; clients have none.
@@ -534,6 +536,8 @@ struct Reply {
     insert: Option<String>,
     #[serde(default)]
     template: String,
+    /// The team's tick box: a note the client does not see.
+    internal: Option<String>,
 }
 
 async fn ticket_reply(State(app): State<App>, user: User, Path(id): Path<i64>, Form(form): Form<Reply>) -> Page {
@@ -550,7 +554,10 @@ async fn ticket_reply(State(app): State<App>, user: User, Path(id): Path<i64>, F
     if body.is_empty() && form.close.is_none() {
         return Err(bad(tr("The message must not be empty.")));
     }
-    if !body.is_empty() {
+    if !body.is_empty() && form.internal.is_some() && (user.is_admin || user.is_support) {
+        // No mail, and the ticket stays whose turn it was.
+        sqlx::query("INSERT INTO ticket_messages (ticket_id, user_id, body, internal) VALUES (?, ?, ?, 1)").bind(id).bind(user.id).bind(body).execute(&app.db).await?;
+    } else if !body.is_empty() {
         post_message(&app, &user, &ticket, body, None).await?;
     }
     if form.close.is_some() {

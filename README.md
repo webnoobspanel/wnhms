@@ -55,7 +55,9 @@ Inside a theme, `{% extends "default/base.html" %}` reaches the built-in file of
 (or any other language, `en.json` for the English texts) changes the wording: it lists only the
 texts it rewords, with the English text as key like the files in `locales/`. The invoice PDF takes
 its colours and font sizes from `! ` lines in `invoice.pdf.txt` (`! color 0.08 0.2 0.17`,
-`! rule …`, `! title 19`, `! text 10`); its typeface is Helvetica and it carries no images. Templates are read
+`! rule …`, `! title 19`, `! text 10`) and its logo from `! logo logo.jpg 120`: a JPEG file in the
+theme's `static/` folder (RGB or grey, up to 1 MB), 120 points wide at the right margin, level with
+the line that follows. Its typeface is Helvetica. Templates are read
 once; restart the server after editing them. The e-invoice file is not themed: its format is
 fixed by the standard.
 

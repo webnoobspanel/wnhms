@@ -8,6 +8,8 @@
 //! A theme styles the document with `! ` lines, each valid from there on: `! color 0.1 0.2 0.4`
 //! (text colour as red, green and blue from 0 to 1), `! rule 0.7 0.7 0.7` (colour of the rules),
 //! `! title 17` and `! text 10` (sizes in points; small print is one point below the text).
+//! `! logo logo.jpg 120` puts a JPEG file from the theme's `static/` folder at the right margin,
+//! its top at the height of the next line, 120 points wide; the text is not moved by it.
 
 use crate::settings::Settings;
 use crate::{i18n, web, App};
@@ -85,9 +87,37 @@ fn wrap(text: &str, size: f32, max: f32) -> Vec<String> {
     lines
 }
 
-/// Lays out marked-up lines (see the module's description) as a PDF file.
-pub fn render(markup: &str) -> Vec<u8> {
+/// Width, height and colour space of a JPEG picture, if a PDF can show it as it is.
+fn jpeg(data: &[u8]) -> Option<(u16, u16, &'static str)> {
+    let mut at = 2;
+    if !data.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    // Segments: FF, a kind, two bytes of length. The "start of frame" one has the measures.
+    loop {
+        let (kind, len) = (*data.get(at + 1)?, u16::from_be_bytes([*data.get(at + 2)?, *data.get(at + 3)?]) as usize);
+        if *data.get(at)? != 0xFF || len < 2 {
+            return None;
+        }
+        if matches!(kind, 0xC0..=0xC2) {
+            let field = |n: usize| Some(u16::from_be_bytes([*data.get(at + n)?, *data.get(at + n + 1)?]));
+            let space = match data.get(at + 9)? {
+                1 => "DeviceGray",
+                3 => "DeviceRGB",
+                // shortcut: CMYK pictures from print shops are refused, convert them to RGB.
+                _ => return None,
+            };
+            return Some((field(7)?, field(5)?, space)).filter(|(w, h, _)| *w > 0 && *h > 0);
+        }
+        at += 2 + len;
+    }
+}
+
+/// Lays out marked-up lines (see the module's description) as a PDF file. `pictures` is the
+/// folder the logo comes from.
+pub fn render(markup: &str, pictures: Option<&std::path::Path>) -> Vec<u8> {
     let top = PAGE.1 - MARGIN;
+    let mut logo: Option<(Vec<u8>, u16, u16, &str)> = None;
     let (mut pages, mut y) = (vec![String::new()], top);
     let show = |page: &mut String, x: f32, y: f32, size: f32, bold: bool, [r, g, b]: [f32; 3], text: &str| {
         let hex: String = text.chars().map(|c| format!("{:02X}", encode(c))).collect();
@@ -100,6 +130,19 @@ pub fn render(markup: &str) -> Vec<u8> {
             // Only plain numbers in a sensible range get into the file; anything else is ignored.
             let mut words = style.split_whitespace();
             let key = words.next().unwrap_or("");
+            if key == "logo" {
+                // One logo, a plain file name, at most a megabyte: it travels in every invoice mail.
+                let (name, wide) = (words.next().unwrap_or(""), words.next().and_then(|w| w.parse::<f32>().ok()).unwrap_or(120.0));
+                let plain = !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+                let data = pictures.filter(|_| plain && logo.is_none() && (10.0..=300.0).contains(&wide)).and_then(|dir| std::fs::read(dir.join(name)).ok());
+                if let Some((data, (w, h, space))) = data.filter(|d| d.len() <= 1_000_000).and_then(|d| jpeg(&d).map(|m| (d, m))) {
+                    let high = wide * h as f32 / w as f32;
+                    let page = pages.last_mut().expect("has a page");
+                    *page += &format!("q {wide:.2} 0 0 {high:.2} {:.2} {:.2} cm /Im1 Do Q\n", PAGE.0 - MARGIN - wide, y - high);
+                    logo = Some((data, w, h, space));
+                }
+                continue;
+            }
             let numbers: Vec<f32> = words.filter_map(|w| w.parse().ok()).filter(|n: &f32| (0.0..=40.0).contains(n)).collect();
             match (key, numbers.as_slice()) {
                 ("color", &[r, g, b]) if r.max(g).max(b) <= 1.0 => color = [r, g, b],
@@ -159,7 +202,8 @@ pub fn render(markup: &str) -> Vec<u8> {
         }
     }
 
-    // The file: catalog, page list, two fonts, then a page and its content per page.
+    // The file: catalog, page list, two fonts, then a page and its content per page, then the logo.
+    let pictures = if logo.is_some() { format!(" /XObject << /Im1 {} 0 R >>", 5 + 2 * pages.len()) } else { String::new() };
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         format!(
@@ -172,7 +216,7 @@ pub fn render(markup: &str) -> Vec<u8> {
     ];
     for (n, content) in pages.iter().enumerate() {
         objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {} 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>{pictures} >> /Contents {} 0 R >>",
             PAGE.0,
             PAGE.1,
             6 + 2 * n
@@ -185,12 +229,20 @@ pub fn render(markup: &str) -> Vec<u8> {
         offsets.push(out.len());
         out.extend(format!("{} 0 obj\n{object}\nendobj\n", n + 1).bytes());
     }
+    if let Some((data, w, h, space)) = &logo {
+        offsets.push(out.len());
+        let head = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /{space} /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>", data.len());
+        out.extend(format!("{} 0 obj\n{head}\nstream\n", offsets.len()).bytes());
+        out.extend(data);
+        out.extend(b"\nendstream\nendobj\n");
+    }
     let xref = out.len();
-    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+    let count = offsets.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", count + 1).bytes());
     for offset in offsets {
         out.extend(format!("{offset:010} 00000 n \n").bytes());
     }
-    out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).bytes());
+    out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", count + 1).bytes());
     out
 }
 
@@ -200,7 +252,8 @@ pub async fn invoice(app: &App, s: &Settings, invoice: &web::Invoice, lang: Stri
     let template = app.template(s, "invoice.pdf.txt")?;
     let markup = i18n::sync_scope(lang, || template.render(doc))?;
     let name: String = invoice.number.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).collect();
-    Ok((format!("{name}.pdf"), render(&markup)))
+    let pictures = crate::theme_dir(&s["theme"]).map(|dir| dir.join("static"));
+    Ok((format!("{name}.pdf"), render(&markup, pictures.as_deref())))
 }
 
 #[cfg(test)]
@@ -211,7 +264,7 @@ mod tests {
     #[test]
     fn file_structure_holds() {
         let long: String = (0..90).map(|n| format!("* Webspace {n} für example.org mit Umlauten äöüß\t{n},90 €\n- 25 GB\n")).collect();
-        let pdf = render(&format!("# Rechnung RE-1\n. Köln\n---\n_\n{long}~ Ende\nno marker\n"));
+        let pdf = render(&format!("# Rechnung RE-1\n. Köln\n---\n_\n{long}~ Ende\nno marker\n"), None);
         let text = String::from_utf8_lossy(&pdf).into_owned();
         assert!(text.starts_with("%PDF-1.4") && text.ends_with("%%EOF\n"));
         let xref: usize = text.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
@@ -229,7 +282,7 @@ mod tests {
 
     #[test]
     fn a_theme_styles_the_document() {
-        let text = |markup: &str| String::from_utf8_lossy(&render(markup)).into_owned();
+        let text = |markup: &str| String::from_utf8_lossy(&render(markup, None)).into_owned();
         let plain = text("# A\n. b\n---\n");
         assert!(plain.contains("/F2 17 Tf 0 0 0 rg") && plain.contains("/F1 10 Tf 0 0 0 rg") && plain.contains("0.7 0.7 0.7 RG"));
         let styled = text("! color 0.1 0.2 0.4\n! rule 0 0.5 0\n! title 22\n! text 11\n# A\n. b\n~ c\n---\n");
@@ -237,6 +290,32 @@ mod tests {
         assert!(styled.contains("/F1 10 Tf 0.4 0.4 0.4 rg"), "small print stays grey, one point below the text");
         // Nothing but numbers in range gets into the file.
         assert_eq!(text("! color 2 0 0\n! color 1 0\n! title 900\n! text ) Tj ET\n! nonsense 1\n# A\n. b\n---\n"), plain);
+    }
+
+    #[test]
+    fn a_theme_puts_its_logo_on_the_document() {
+        // The smallest JPEG head there is: start, a frame of 200 x 100 in three colours.
+        let picture = [&[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 17, 8, 0, 100, 0, 200, 3][..], &[0; 9]].concat();
+        assert_eq!(jpeg(&picture), Some((200, 100, "DeviceRGB")));
+        assert_eq!((jpeg(b"GIF89a"), jpeg(&picture[..12]), jpeg(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0])), (None, None, None));
+        let dir = std::env::temp_dir().join(format!("webnoobs-logo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("logo.jpg"), &picture).unwrap();
+        std::fs::write(dir.join("note.jpg"), "no picture").unwrap();
+        let text = |markup: &str| String::from_utf8_lossy(&render(markup, Some(&dir))).into_owned();
+        let with = text("! logo logo.jpg 120\n# A\n. b\n");
+        // 120 wide, so 60 high, its right edge at the margin and its top at the top margin.
+        assert!(with.contains("q 120.00 0 0 60.00 419.00 726.00 cm /Im1 Do Q") && with.contains("/XObject << /Im1 7 0 R >>"), "{with}");
+        assert!(with.contains("7 0 obj\n<< /Type /XObject /Subtype /Image /Width 200 /Height 100 /ColorSpace /DeviceRGB"));
+        let xref: usize = with.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
+        // The offset counts bytes of the file, picture included.
+        assert!(render("! logo logo.jpg 120\n# A\n. b\n", Some(&dir))[xref..].starts_with(b"xref\n0 8\n"));
+        // No picture, a path out of the folder, a silly width: the document comes without.
+        let plain = text("# A\n. b\n");
+        for line in ["! logo note.jpg 120", "! logo ../logo.jpg 120", "! logo missing.jpg", "! logo logo.jpg 5000", "! logo"] {
+            assert_eq!(text(&format!("{line}\n# A\n. b\n")), plain, "{line}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

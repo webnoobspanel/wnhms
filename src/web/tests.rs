@@ -715,9 +715,24 @@ async fn full_journey() {
         assert_eq!(stranger.status("GET", path).await, StatusCode::NOT_FOUND, "{path}");
     }
 
+    // An admin looks at the system as a client: the client's rights, not the admin's, and it is logged.
+    assert_eq!(laptop.send("POST", "/admin/clients/2/login-as", "", None).await.status, StatusCode::FORBIDDEN, "a client cannot");
+    assert_eq!(admin.send("POST", "/admin/clients/1/login-as", "", None).await.status, StatusCode::BAD_REQUEST, "not as a team member");
+    assert_eq!(admin.send("POST", "/admin/clients/999/login-as", "", None).await.status, StatusCode::NOT_FOUND);
+    let old_cookie = admin.cookie.clone();
+    assert!(admin.page("/admin/clients/2").await.contains("/admin/clients/2/login-as"));
+    assert_eq!(admin.post("/admin/clients/2/login-as", "").await, "/dashboard");
+    assert!(admin.page("/profile").await.contains("kim@x.de"));
+    assert_eq!(admin.status("GET", "/admin").await, StatusCode::FORBIDDEN);
+    let mut old = Browser::new(&app);
+    old.cookie = old_cookie;
+    assert_eq!(old.send("GET", "/admin", "", None).await.location, "/login", "the admin's own session ended");
+    let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%#2%' AND user_id = 1 AND (text LIKE 'Logged in as%' OR text LIKE 'Als Kunde%')").fetch_one(&app.db).await.unwrap();
+    assert_eq!(noted, 1);
+
     // Logout.
     assert_eq!(admin.post("/logout", "").await, "/");
-    assert_eq!(admin.send("GET", "/admin", "", None).await.location, "/login");
+    assert_eq!(admin.send("GET", "/dashboard", "", None).await.location, "/login");
 
 }
 

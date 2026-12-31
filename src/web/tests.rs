@@ -358,6 +358,16 @@ async fn full_journey() {
     for path in ["/api/v1/services?status=active", "/api/v1/tickets"] {
         script.page(path).await;
     }
+    // A token that may only read: lists yes, changes no.
+    let mut watcher = Browser::new(&app);
+    let made = admin.send("POST", "/admin/api", "name=Statistics&read_only=1", Some("http://test")).await;
+    watcher.bearer = made.body.split("id=\"new-token\">").nth(1).unwrap().split('<').next().unwrap().to_owned();
+    assert!(watcher.page("/api/v1/clients").await.contains("kim@x.de"));
+    let refused = watcher.send("POST", "/api/v1/invoices/5/cancel", "", None).await;
+    assert!(refused.status == StatusCode::FORBIDDEN && refused.body.contains("may only read"), "{}", refused.body);
+    assert_eq!(watcher.send("POST", "/api/v1/services/1/suspend", "", None).await.status, StatusCode::FORBIDDEN);
+    assert!(admin.page("/admin/api").await.contains("Statistics <span class=\"muted\">("));
+    sqlx::query("DELETE FROM api_tokens WHERE read_only").execute(&app.db).await.unwrap();
     let token_id: i64 = sqlx::query_scalar("SELECT id FROM api_tokens").fetch_one(&app.db).await.unwrap();
     admin.post(&format!("/admin/api/{token_id}/delete"), "").await;
     assert_eq!(script.status("GET", "/api/v1/invoices").await, StatusCode::UNAUTHORIZED, "deleted tokens stop working");

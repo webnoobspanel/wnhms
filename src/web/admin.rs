@@ -480,8 +480,8 @@ async fn invoices_csv(State(app): State<App>, Admin(_): Admin, Path(month): Path
 // ---- API tokens ---------------------------------------------------------------------------
 
 async fn token_page(app: &App, user: &crate::auth::User, new_token: &str) -> Page {
-    let tokens: Vec<(i64, String, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT t.id, t.name, u.name, t.created_at, t.last_used_at FROM api_tokens t JOIN users u ON u.id = t.user_id ORDER BY t.id",
+    let tokens: Vec<(i64, String, String, String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT t.id, t.name, u.name, t.created_at, t.last_used_at, t.read_only FROM api_tokens t JOIN users u ON u.id = t.user_id ORDER BY t.id",
     )
     .fetch_all(&app.db)
     .await?;
@@ -496,6 +496,7 @@ async fn token_list(State(app): State<App>, Admin(user): Admin) -> Page {
 #[derive(Deserialize)]
 struct TokenForm {
     name: String,
+    read_only: Option<String>,
 }
 
 /// Makes a token and shows it once; only its hash is kept.
@@ -504,10 +505,11 @@ async fn token_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<
         return Err(bad(tr("The name must not be empty.")));
     }
     let token = crate::random_token()?;
-    sqlx::query("INSERT INTO api_tokens (user_id, name, token_hash) VALUES (?, ?, ?)")
+    sqlx::query("INSERT INTO api_tokens (user_id, name, token_hash, read_only) VALUES (?, ?, ?, ?)")
         .bind(user.id)
         .bind(form.name.trim())
         .bind(crate::sha256_hex(&token))
+        .bind(form.read_only.is_some())
         .execute(&app.db)
         .await?;
     crate::log(&app.db, Some(user.id), &logf("API token {} created", &[form.name.trim()])).await?;

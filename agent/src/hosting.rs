@@ -170,8 +170,11 @@ impl<'a> Account<'a> {
         format!(
             "; Managed by webnoobs-agent. Changes are overwritten.\n[webnoobs-{user}]\nuser = {user}\ngroup = {user}\n\
              listen = {}\nlisten.owner = {nginx}\nlisten.group = {nginx}\npm = ondemand\npm.max_children = 5\n\
-             pm.process_idle_timeout = 30s\nphp_admin_value[open_basedir] = {}:/tmp\n",
-            self.socket, self.home
+             pm.process_idle_timeout = 30s\nphp_admin_value[open_basedir] = {home}:/tmp\n\
+             ; The site's PHP errors, where its owner can read them (written with the owner's rights).\n\
+             php_admin_flag[log_errors] = on\nphp_admin_value[error_log] = {home}/php-error.log\n",
+            self.socket,
+            home = self.home
         )
     }
 
@@ -902,6 +905,7 @@ pub mod tests {
         assert!(vhost.contains("fastcgi_pass unix:/run/php/webnoobs-wn7.sock;"));
         let pool = &sys.files[POOL];
         assert!(pool.contains("user = wn7") && pool.contains("open_basedir] = /var/www/wn7:/tmp"));
+        assert!(pool.contains("php_admin_value[error_log] = /var/www/wn7/php-error.log\n"));
         assert!(sys.files.contains_key("/var/www/wn7/public/index.html"));
 
         // Repeating create is harmless: no second useradd.

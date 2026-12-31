@@ -70,6 +70,14 @@ echo '<?php echo "db-password";' > /var/www/wn7/public/secret.php
 chown wn7:wn7 /var/www/wn7/public/*.php
 chmod 640 /var/www/wn7/public/secret.php
 expect "PHP runs as the account" "$(site example.org /who.php; cat /tmp/out)" "php-as-wn7"
+# PHP errors land in a log in the account, which its owner can read; visitors do not see them.
+echo '<?php error_log("boom-e2e"); no_such_function();' > /var/www/wn7/public/broken.php
+site example.org /broken.php >/dev/null
+grep -q "boom-e2e" /tmp/out && fail "the error was shown to the visitor"
+expect "PHP errors are logged in the account" "$(cat /var/www/wn7/php-error.log 2>&1)" "boom-e2e"
+expect "the fatal error is in the log too" "$(cat /var/www/wn7/php-error.log)" "no_such_function"
+expect "the log belongs to the account" "$(stat -c '%U' /var/www/wn7/php-error.log)" "wn7"
+rm /var/www/wn7/public/broken.php
 
 created8=$(call create 8 other.org)
 expect "second account" "$created8" '"User":"wn8"'

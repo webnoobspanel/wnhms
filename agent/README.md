@@ -70,6 +70,10 @@ certificates:
 echo 'renew_hook = systemctl reload nginx' >> /etc/letsencrypt/cli.ini
 ```
 
+A site's PHP errors are written to `php-error.log` in the account's home directory, where the
+client reads them by SFTP. The file is the client's own: it counts towards their disk space, and
+they empty or delete it themselves.
+
 Accounts have no shell. For SFTP access add to `sshd_config`:
 
 ```

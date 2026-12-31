@@ -147,6 +147,15 @@ async fn full_journey() {
         assert_eq!(stranger.status("GET", path).await, StatusCode::NOT_FOUND, "{path}");
     }
     assert_eq!(stranger.status("POST", "/services/1/cancel").await, StatusCode::NOT_FOUND);
+    // Logging out everywhere ends the account's other logins too, and nobody else's.
+    let mut phone = Browser::new(&app);
+    assert_eq!(phone.post("/login", "email=eve%40x.de&password=supersecret1").await, "/dashboard");
+    assert_eq!(stranger.post("/logout/everywhere", "").await, "/login");
+    assert_eq!(phone.send("GET", "/dashboard", "", None).await.location, "/login");
+    assert_eq!(stranger.send("GET", "/dashboard", "", None).await.location, "/login");
+    assert_eq!(client.status("GET", "/dashboard").await, StatusCode::OK);
+    assert_eq!(phone.send("POST", "/logout/everywhere", "", Some("http://test")).await.location, "/login", "without a login there is nothing to end");
+    assert_eq!(stranger.post("/login", "email=eve%40x.de&password=supersecret1").await, "/dashboard");
     assert_eq!(stranger.status("POST", "/invoices/1/pay/stripe").await, StatusCode::NOT_FOUND);
     for path in ["/admin/invoices/1/paid", "/admin/services/1/create", "/admin/run", "/admin/settings"] {
         assert_eq!(client.status("POST", path).await, StatusCode::FORBIDDEN, "{path}");

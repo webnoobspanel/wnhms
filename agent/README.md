@@ -74,8 +74,14 @@ Accounts have no shell. For SFTP access add to `sshd_config`:
 ```
 Match Group webnoobs
     ForceCommand internal-sftp
+    AllowTcpForwarding no
+    X11Forwarding no
+    PermitTunnel no
     PasswordAuthentication yes
 ```
+
+The three "no" lines matter: without them an account's login, though it gets no shell, can open
+tunnels into the server (services that listen on localhost only) and out to the Internet.
 
 ### Mailboxes
 

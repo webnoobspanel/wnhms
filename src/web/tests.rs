@@ -709,6 +709,14 @@ async fn full_journey() {
     let mut phone = Browser::new(&app);
     phone.post("/login", "email=kim%40x.de&password=supersecret1").await;
     client.post("/profile", "name=Kim+K&company=KK+GmbH&address=Weg+1%0A50667+K%C3%B6ln").await;
+    // A second address for invoices: checked, shown again, part of the data export.
+    let profile = "name=Kim+K&company=KK+GmbH&address=Weg+1%0A50667+K%C3%B6ln&invoice_email=";
+    assert_eq!(client.send("POST", "/profile", &format!("{profile}keine+adresse"), None).await.status, StatusCode::BAD_REQUEST);
+    client.post("/profile", &format!("{profile}buch%40kk.de")).await;
+    assert!(client.page("/profile").await.contains("value=\"buch@kk.de\""));
+    let export: serde_json::Value = serde_json::from_str(&client.page("/profile/export").await).unwrap();
+    assert_eq!(export["profile"]["invoice_email"], "buch@kk.de");
+    client.post("/profile", profile).await;
     assert!(client.page("/profile").await.contains("KK GmbH"));
     let open = admin.post("/admin/clients/2/invoice", "description=Offen&amount=1").await;
     assert!(client.page(&open).await.contains("50667 Köln"), "umlauts survive the round trip");

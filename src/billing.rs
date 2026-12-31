@@ -964,6 +964,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invoice_mails_also_go_to_the_address_for_invoices() {
+        let app = app_with_client().await;
+        let mails = async |to: &str| count(&app, &format!("SELECT count(*) FROM emails WHERE to_addr = '{to}' AND invoice_id IS NOT NULL")).await;
+        // The same address twice gets one mail.
+        sqlx::query("UPDATE users SET invoice_email = email").execute(&app.db).await.unwrap();
+        order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        assert_eq!((mails("a@b.c").await, count(&app, "SELECT count(*) FROM emails").await), (1, 1));
+        sqlx::query("UPDATE users SET invoice_email = 'books@b.c'").execute(&app.db).await.unwrap();
+        mark_paid(&app, 1, "bank", None).await.unwrap();
+        assert_eq!((mails("a@b.c").await, mails("books@b.c").await), (2, 1), "the receipt goes to both");
+        // Mails that are not about an invoice stay with the client.
+        mail::send(&app.db, &app, &settings::load(&app.db).await.unwrap(), To::User(1), "en", "welcome", context! { name => "A" }).await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE to_addr = 'books@b.c'").await, 1);
+    }
+
+    #[tokio::test]
     async fn quarterly_and_half_yearly_cycles() {
         let app = app_with_client().await;
         assert!(CYCLES.iter().all(|c| *c == "once" || cycle_step(c).is_some()));

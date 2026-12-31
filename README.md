@@ -117,6 +117,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
   changes. Write product descriptions accordingly: "6 GB RAM", "4 cores", "80 GB SSD".
 - German small businesses (Kleinunternehmer, § 19 UStG) switch on "Small business" in the
   settings: new invoices then carry no VAT and print the § 19 note. Earlier invoices keep theirs.
+- A client can name a second address for invoices (their bookkeeping) in the profile: the
+  mails about invoices go there as well, with the PDF.
 - Every invoice and cancellation document is also a PDF file: a download link on its page, and
   attached to the mails about it (new invoice, payment, reminder, cancellation), in the client's
   language.

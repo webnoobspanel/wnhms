@@ -71,6 +71,10 @@
 <form method="post" action="/profile/2fa/start"><p class="actions"><button class="quiet">{{ _("Set up two-factor login") }}</button></p></form>
 {% endif %}
 
+<h2>{{ _("Sign out everywhere") }}</h2>
+<p>{{ _("Phone lost, or still logged in on someone else's computer? This ends your login on every device and browser, this one included.") }}</p>
+<form method="post" action="/logout/everywhere"><p class="actions"><button class="quiet">{{ _("Sign out on all devices") }}</button></p></form>
+
 <h2>{{ _("Close account") }}</h2>
 <p>{{ _("Deletes your account and your personal data for good. Invoices are kept for as long as the law requires. This works once nothing is running, unpaid or left as credit.") }}</p>
 <form class="stack" method="post" action="/profile/close">

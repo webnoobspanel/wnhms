@@ -143,6 +143,13 @@ pub async fn run(app: &App, kind: &str, text: &str) -> Result<String> {
     Ok(report)
 }
 
+/// The file's text. Excel on Windows saves "CSV" in the Windows code page, not in UTF-8.
+// shortcut: anything that is not UTF-8 is read as Western European (Windows-1252, of which only
+// the euro sign is mapped beyond Latin-1); ask for the encoding once files come from elsewhere.
+pub fn decode(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| if b == 0x80 { '€' } else { b as char }).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,6 +159,12 @@ mod tests {
         let rows = parse_csv("a,\"b, \"\"c\"\"\nd\",e\r\n\r\n,x\n", ',');
         assert_eq!(rows, [vec!["a", "b, \"c\"\nd", "e"], vec!["", "x"]]);
         assert_eq!(parse_csv("a;b", ';'), [["a", "b"]]);
+    }
+
+    #[test]
+    fn files_from_excel_keep_their_umlauts() {
+        assert_eq!(decode("Müller;Straße".as_bytes().to_vec()), "Müller;Straße");
+        assert_eq!(decode(b"M\xFCller;Stra\xDFe;5 \x80".to_vec()), "Müller;Straße;5 €");
     }
 
     #[tokio::test]

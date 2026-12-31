@@ -31,6 +31,9 @@ subject), or its number (`q=RE-00012` and `q=12` both find invoice 12). Money is
 cents (`total_cents`), dates are ISO text (`2026-01-31`). Invoices carry the printed number in
 `number`; a cancellation document has `cancels` set to the invoice it cancels.
 
+For invoices, `status=past+due` lists the unpaid ones whose due date has passed; in the rows
+they read `unpaid` like the others.
+
 ## Changing
 
 | Request | Does |

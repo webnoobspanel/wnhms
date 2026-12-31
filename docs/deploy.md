@@ -90,6 +90,8 @@ webnoobs import services services.csv
 | clients | `email`, `name`; optional `company`, `address`, `vat_id`, `country` (two letters, e.g. `AT`), `lang` (`en`, `de`, `de-du`) |
 | services | `email`, `product` (the name of a product you created here first), `next_due` (`2027-03-31`; empty for one-time products); optional `label` (the domain), `price` (if it differs from the product's) |
 
+- *Clients → Download all clients (CSV)* in the administration writes the clients file in this very
+  format, so a list can leave one installation and enter another.
 - A file is imported whole or not at all; a line that does not fit is named with its number.
   What is already there is skipped, so a corrected file can be imported again.
 - Imported clients have no password. They set one through "Forgot your password?" on the login

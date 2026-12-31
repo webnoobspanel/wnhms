@@ -309,6 +309,14 @@ async fn full_journey() {
     admin.post(&format!("/admin/api/{token_id}/delete"), "").await;
     assert_eq!(script.status("GET", "/api/v1/invoices").await, StatusCode::UNAUTHORIZED, "deleted tokens stop working");
 
+    // The client list as a file: what the import reads, without the team; only for admins.
+    let csv = admin.page("/admin/clients.csv").await;
+    assert!(csv.starts_with("\u{feff}email,name,company,address,vat_id,country,lang\r\n") && csv.contains("\"kim@x.de\""), "{csv}");
+    assert!(!csv.contains("boss@x.de"), "the team is left out");
+    assert_eq!(client.status("GET", "/admin/clients.csv").await, StatusCode::FORBIDDEN);
+    let again = crate::import::run(&app, "clients", &csv).await.unwrap();
+    assert!(again.starts_with("clients: 0 imported") && !again.contains(" 0 already"), "everybody in the file is here already: {again}");
+
     // Legal pages are linked everywhere, and ordering needs consent to them.
     admin.post("/admin/settings", "legal_links=Impressum+https%3A%2F%2Fx.de%2Fimpressum%0D%0AAGB+und+Widerruf+https%3A%2F%2Fx.de%2Fagb").await;
     let order_page = client.page("/order/1").await;

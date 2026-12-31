@@ -394,10 +394,21 @@ pub async fn pay_from_credit(app: &App, invoice_id: i64, actor: Option<i64>) -> 
     if booked.rows_affected() == 0 {
         return Ok(false);
     }
-    // shortcut: booking and marking paid are two steps; if a gateway webhook pays the same invoice
-    // in between, the credit entry stays and the admin books it back. Join them once that happens.
-    mark_paid(app, invoice_id, "credit", actor).await?;
-    Ok(true)
+    let marked = mark_paid(app, invoice_id, "credit", actor).await;
+    let kept = unbook_unless_paid_from_credit(&app.db, invoice_id).await?;
+    marked?;
+    Ok(kept)
+}
+
+/// Booking and marking paid are two steps. If a gateway's webhook paid the invoice in between,
+/// or marking failed, the booking is taken back: the client's credit must not pay for nothing.
+/// Returns whether the booking stands.
+async fn unbook_unless_paid_from_credit(db: &SqlitePool, invoice_id: i64) -> Result<bool> {
+    let undone = sqlx::query("DELETE FROM credits WHERE invoice_id = ?1 AND NOT EXISTS (SELECT 1 FROM invoices WHERE id = ?1 AND gateway = 'credit')")
+        .bind(invoice_id)
+        .execute(db)
+        .await?;
+    Ok(undone.rows_affected() == 0)
 }
 
 /// Marks an unpaid invoice paid, moves next_due forward and activates/unsuspends its services.
@@ -1141,6 +1152,23 @@ mod tests {
             .execute(&app.db).await.unwrap();
         let names: Vec<String> = plan_options(&app.db, 1).await.unwrap().into_iter().map(|o| o.1).collect();
         assert_eq!(names, ["Web M"]);
+    }
+
+    #[tokio::test]
+    async fn credit_is_not_spent_on_an_invoice_paid_otherwise() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 5000, 'top-up')").execute(&app.db).await.unwrap();
+        let by_bank = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        let by_credit = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        // What a webhook between the two steps leaves behind: the booking, and the invoice paid by someone else.
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note, invoice_id) VALUES (1, -1190, 'x', ?)").bind(by_bank).execute(&app.db).await.unwrap();
+        mark_paid(&app, by_bank, "bank", None).await.unwrap();
+        assert!(!unbook_unless_paid_from_credit(&app.db, by_bank).await.unwrap());
+        assert_eq!(credit_balance(&app.db, 1).await.unwrap(), 5000);
+        // The ordinary way keeps its booking.
+        assert!(pay_from_credit(&app, by_credit, None).await.unwrap());
+        assert_eq!(credit_balance(&app.db, 1).await.unwrap(), 5000 - 1190);
+        assert!(unbook_unless_paid_from_credit(&app.db, by_credit).await.unwrap());
     }
 
     #[tokio::test]

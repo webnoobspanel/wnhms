@@ -78,7 +78,8 @@ service page (administration, *Provisioning module of this service*).
 ## Moving in from another system
 
 Clients and their running services come in from CSV files, which every billing system and
-spreadsheet can write (comma or semicolon separated, first line names the columns):
+spreadsheet can write (comma or semicolon separated, first line names the columns; UTF-8, or
+the Windows encoding Excel saves "CSV" in):
 
 ```
 webnoobs import clients clients.csv

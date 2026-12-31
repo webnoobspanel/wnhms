@@ -201,7 +201,7 @@ async fn main() -> Result<()> {
         }
         // Moving in from another system; see import.rs.
         ["import", kind, file] => {
-            let text = std::fs::read_to_string(file).map_err(|e| anyhow!("{file}: {e}"))?;
+            let text = import::decode(std::fs::read(file).map_err(|e| anyhow!("{file}: {e}"))?);
             println!("{}", import::run(&app, kind, &text).await?);
             return Ok(());
         }

@@ -740,6 +740,9 @@ async fn full_journey() {
     assert!(found.contains("Postfach einrichten") && !found.contains("Rabatt"), "{found}");
     assert!(visitor.page("/help?q=%25").await.contains("Rabatt") && !visitor.page("/help?q=%25").await.contains("Postfach"), "% is a letter, not a wildcard");
     assert!(visitor.page("/help?q=gibtsnicht").await.contains("Kein Artikel gefunden"));
+    admin.post("/admin/help", "title=%C3%84nderung+der+Adresse&body=Im+Profil.").await;
+    assert!(visitor.page("/help?q=%C3%A4nderung").await.contains("nderung der Adresse") && visitor.page("/help?q=%C3%84NDERUNG").await.contains("nderung der Adresse"), "umlauts are found in either case");
+    sqlx::query("DELETE FROM help WHERE body = 'Im Profil.'").execute(&app.db).await.unwrap();
     let article = visitor.page("/help/1").await;
     assert!(article.contains("mail.x.de") && article.contains("&lt;b&gt;Port") && !article.contains("<b>Port"), "{article}");
     assert_eq!(visitor.status("GET", "/help/99").await, StatusCode::NOT_FOUND);

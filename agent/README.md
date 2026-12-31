@@ -105,7 +105,7 @@ that already handles mail.
 
 ## Limits
 
-One database and one scheduled task per account. At most 200 mail addresses per account. No webmail, spam filter or
+One database and one scheduled task per account. At most 200 mail addresses per account, or the number a product's module configuration names (`{"mail_addresses": 5}`). No webmail, spam filter or
 choice of PHP version. Disk quotas do not count
 the database. Passwords are stored in the billing database so the client can read them; clients can
 have a new SFTP password generated, but not choose one. The agent itself speaks plain HTTP: put a

@@ -197,6 +197,16 @@ expect "remove the catch-all" "$(call custom 7 example.org)" "200"
 expect "then unknown addresses are refused again" "$(smtp 25 someone@elsewhere.test whoever@example.org)" "exit 55"
 CA=remove-mailbox; CI=hi@shop.example.com
 expect "remove a mailbox" "$(call custom 7 example.org)" "200"
+# A plan with room for one more address than the account has: the one after it is refused.
+ROOM=$(( $(grep -vc '^#' /etc/webnoobs-mail/private/wn7) + 1 ))
+CA=add-mailbox; CI=eins@example.org; CONFIG="{\"mail_addresses\":$ROOM}"
+expect "the plan's last free address" "$(call custom 7 example.org)" "200"
+CI=zwei@example.org
+expect "the plan's limit holds" "$(call custom 7 example.org)" "at most $ROOM addresses"
+CA=add-forward; CI='zwei@example.org kim@elsewhere.test'
+expect "for forwarding addresses too" "$(call custom 7 example.org)" "at most $ROOM addresses"
+CA=remove-mailbox; CI=eins@example.org; CONFIG=
+expect "tidy up" "$(call custom 7 example.org)" "200"
 CA=add-mailbox; CI=last@example.org
 expect "one more mailbox, to be terminated with the account" "$(call custom 7 example.org)" '"last@example.org"'
 CA=remove-mailbox; CI=info@example.org

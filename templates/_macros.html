@@ -1,9 +1,9 @@
 {# Shared bits for list pages. `list` is a Listing: rows, page, has_next, status, q. #}
 {% macro pager(list, path) %}
 <p class="noprint">
-  {% if list.page > 1 %}<a href="{{ path }}?page={{ list.page - 1 }}&status={{ list.status }}&q={{ list.q|urlencode }}">{{ _("← newer") }}</a>{% endif %}
+  {% if list.page > 1 %}<a href="{{ path }}?page={{ list.page - 1 }}&status={{ list.status|urlencode }}&q={{ list.q|urlencode }}">{{ _("← newer") }}</a>{% endif %}
   {% if list.page > 1 or list.has_next %}{{ _("Page {}", list.page) }}{% endif %}
-  {% if list.has_next %}<a href="{{ path }}?page={{ list.page + 1 }}&status={{ list.status }}&q={{ list.q|urlencode }}">{{ _("older →") }}</a>{% endif %}
+  {% if list.has_next %}<a href="{{ path }}?page={{ list.page + 1 }}&status={{ list.status|urlencode }}&q={{ list.q|urlencode }}">{{ _("older →") }}</a>{% endif %}
 </p>
 {% endmacro %}
 

@@ -284,7 +284,8 @@ pub struct Listing<T> {
 
 // Each list query takes ?1 owner (NULL = everyone), ?2 status (NULL = any), ?3 limit, ?4 offset,
 // ?5 search text (NULL = everything): part of the client's name or email or of the row's own
-// text, or its number ("RE-00012" and "12" both find invoice 12).
+// text, or its number ("RE-00012" and "12" both find invoice 12). Invoices know one status more
+// than they store: "past due", unpaid ones past their due date.
 
 pub const SERVICES: &str = "SELECT s.id, s.user_id, p.name AS product, u.email, s.status, s.next_due,
         s.price_cents, p.cycle, s.cancel_at_period_end, s.data, s.label
@@ -296,7 +297,8 @@ pub const SERVICES: &str = "SELECT s.id, s.user_id, p.name AS product, u.email, 
 pub const INVOICES: &str = "SELECT v.id, v.user_id, u.email, v.status, v.total_cents, v.tax_cents, v.tax_rate_bp,
         v.small_business, v.reverse_charge, v.sepa_file_id, v.due_date, v.created_at, v.paid_at, v.gateway, v.cancels
     FROM invoices v JOIN users u ON u.id = v.user_id
-    WHERE (?1 IS NULL OR v.user_id = ?1) AND (?2 IS NULL OR v.status = ?2)
+    WHERE (?1 IS NULL OR v.user_id = ?1)
+      AND (?2 IS NULL OR v.status = ?2 OR (?2 = 'past due' AND v.status = 'unpaid' AND v.due_date < date('now', 'localtime')))
       AND (?5 IS NULL OR instr(lower(u.email || ' ' || u.name || ' ' || u.company), lower(?5)) OR v.id = CAST(ltrim(?5, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#. ') AS INTEGER))
     ORDER BY v.id DESC LIMIT ?3 OFFSET ?4";
 

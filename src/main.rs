@@ -123,7 +123,8 @@ fn templates() -> minijinja::Environment<'static> {
     // its own: a client's name with a line break in it could otherwise print a heading or a
     // made-up "paid" line on their invoice.
     tpl.set_formatter(|out, state, value| {
-        if state.name().ends_with(".pdf.txt") {
+        // A lone tab is the template's own column mark (`{{ "\t" }}`) and stays.
+        if state.name().ends_with(".pdf.txt") && value.as_str() != Some("\t") {
             let text: String = value.to_string().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
             return out.write_str(&text).map_err(|_| minijinja::Error::new(minijinja::ErrorKind::WriteFailure, "could not write"));
         }

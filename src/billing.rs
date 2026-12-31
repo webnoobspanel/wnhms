@@ -176,6 +176,15 @@ pub async fn order_lines(app: &App, user_id: i64, lines: &[Line], today: &str, p
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or_else(|| anyhow!("product {product_id} not orderable"))?;
+        // One off the stock, if the product has one; the check and the taking are one statement,
+        // so two orders at once cannot both get the last one.
+        let left: Option<i64> = sqlx::query_scalar("UPDATE products SET stock = stock - 1 WHERE id = ? AND stock != 0 AND stock != -1 RETURNING stock")
+            .bind(product_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if left.is_none() && sqlx::query_scalar("SELECT stock = 0 FROM products WHERE id = ?").bind(product_id).fetch_one(&mut *tx).await? {
+            bail!("{}", crate::i18n::trf("{} is sold out.", &[&name]));
+        }
         // The ticked options, as they are now: the service keeps their names and prices.
         let (mut price, mut details, mut chosen) = (price, details, vec![]);
         // Each option once, however often the caller names it.
@@ -650,6 +659,16 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
             refund => from == "paid",
         };
         mail::send(&mut *tx, app, &s, To::User(user_id), &lang, "invoice_cancelled", ctx).await?;
+        // An order that never started gives its piece of the stock back. (A service that ran and
+        // ended does not: whether its place is free again is the admin's call.)
+        sqlx::query(
+            "UPDATE products SET stock = stock + (SELECT count(*) FROM services s WHERE s.product_id = products.id AND s.status = 'pending'
+                 AND s.id IN (SELECT service_id FROM invoice_items WHERE invoice_id = ?))
+             WHERE stock >= 0",
+        )
+        .bind(invoice_id)
+        .execute(&mut *tx)
+        .await?;
         // Pending services have nothing provisioned, so no module call is needed.
         sqlx::query(
             "UPDATE services SET status = 'cancelled' WHERE status = 'pending'
@@ -1124,6 +1143,31 @@ mod tests {
         assert_eq!(service(&app).await.0, "cancelled");
         run(&app, "2026-06-02").await.unwrap();
         assert_eq!(count(&app, "SELECT count(*) FROM invoices WHERE status = 'unpaid'").await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_product_with_stock_sells_out() {
+        let app = app_with_client().await;
+        sqlx::query("UPDATE products SET stock = 2").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        // Two in one order take two; a third is refused and takes nothing with it.
+        let two = [Line { product_id: 1, label: String::new(), options: vec![] }, Line { product_id: 1, label: String::new(), options: vec![] }];
+        assert!(order_lines(&app, 1, &two, "2026-01-01", "", false).await.unwrap_err().to_string().contains("Web S is sold out."));
+        assert_eq!(count(&app, "SELECT stock FROM products").await, 1);
+        order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        assert!(order(&app, 1, 1, "", "2026-01-01", "", &[]).await.is_err());
+        assert_eq!(count(&app, "SELECT count(*) FROM services").await, 2);
+        // An unpaid order that is cancelled gives its piece back; a paid one that is refunded does not.
+        cancel_invoice(&app, first, None).await.unwrap();
+        assert_eq!(count(&app, "SELECT stock FROM products").await, 1);
+        let paid = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, paid, "bank", None).await.unwrap();
+        refund_invoice(&app, paid, None).await.unwrap();
+        assert_eq!(count(&app, "SELECT stock FROM products").await, 0);
+        // Without a stock nothing is counted.
+        sqlx::query("UPDATE products SET stock = -1").execute(&app.db).await.unwrap();
+        order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        assert_eq!(count(&app, "SELECT stock FROM products").await, -1);
     }
 }
 

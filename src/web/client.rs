@@ -56,6 +56,13 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
         tickets => Serde(tickets),
         must_verify => auth::must_verify(&app, &user).await?,
         credit_cents => billing::credit_balance(&app.db, user.id).await?,
+        // The newest bookings behind that balance; all of them are in the data export.
+        credits => Serde(
+            sqlx::query_as::<_, (i64, String, String)>("SELECT amount_cents, note, created_at FROM credits WHERE user_id = ? ORDER BY id DESC LIMIT 20")
+                .bind(user.id)
+                .fetch_all(&app.db)
+                .await?,
+        ),
         // What is new in the last two weeks is pointed out here.
         news => sqlx::query_scalar::<_, String>("SELECT title FROM news WHERE created_at > datetime('now', '-14 days') ORDER BY id DESC LIMIT 1")
             .fetch_optional(&app.db)

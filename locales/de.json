@@ -191,6 +191,8 @@
  "In the shop": "Im Shop",
  "Insert": "Einfügen",
  "Internal error": "Interner Fehler",
+ "Internal note, hidden from the client": "Interne Notiz, für den Kunden unsichtbar",
+ "Internal note: only the team sees it, no mail goes out": "Interne Notiz: nur das Team sieht sie, es geht keine Mail raus",
  "Invoice #{} cancelled": "Rechnung #{} storniert",
  "Invoice #{} cancelled for a refund": "Rechnung #{} zur Erstattung storniert",
  "Invoice #{} written for client #{}": "Rechnung #{} für Kunde #{} geschrieben",

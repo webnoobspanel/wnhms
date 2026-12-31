@@ -141,7 +141,7 @@ pub fn sign(secret: &str, t: i64, body: &[u8]) -> String {
 pub fn signature_ok(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
     let fields = || header.split(',').filter_map(|f| f.split_once('='));
     let Some(t) = fields().find(|(k, _)| *k == "t").map(|(_, v)| v) else { return false };
-    if secret.is_empty() || t.parse::<i64>().map_or(true, |t| (now - t).abs() > MAX_SKEW_SECS) {
+    if secret.is_empty() || t.parse::<i64>().map_or(true, |t| now.abs_diff(t) > MAX_SKEW_SECS as u64) {
         return false;
     }
     fields()
@@ -163,6 +163,8 @@ mod tests {
         let good = sign("whsec", 1000, body);
         assert!(signature_ok("whsec", &good, body, 1100));
         assert!(!signature_ok("whsec", &good, body, 2000), "too old");
+        // A time from the far end of the number range is refused like any other wrong one, without an overflow.
+        assert!(!signature_ok("whsec", "t=-9223372036854775808,v1=00", body, 1100) && !signature_ok("whsec", "t=9223372036854775807,v1=00", body, -5));
         assert!(!signature_ok("other", &good, body, 1100), "wrong secret");
         assert!(!signature_ok("whsec", &good, b"{}", 1100), "tampered body");
         assert!(!signature_ok("", &sign("", 1000, body), body, 1000), "unconfigured secret");

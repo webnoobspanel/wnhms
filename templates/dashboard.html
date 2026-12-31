@@ -2,7 +2,14 @@
 {% from "_macros.html" import st, invoice_st, pager %}
 {% block main %}
 <h1>{{ _("Client area") }}</h1>
-{% if credit_cents %}<p>{{ _("Your credit: {}", credit_cents|money) }}</p>{% endif %}
+{% if credits %}
+<details>
+  <summary>{{ _("Your credit: {}", credit_cents|money) }}</summary>
+  <table>
+    {% for amount, note, at in credits %}<tr><td>{{ at[:10]|date }}</td><td>{{ note }}</td><td class="num">{{ amount|money }}</td></tr>{% endfor %}
+  </table>
+</details>
+{% endif %}
 {% if news %}<p class="note">{{ _("News") }}: <a href="/news">{{ news }}</a></p>{% endif %}
 {% if must_verify %}
 <form class="note" method="post" action="/verify">

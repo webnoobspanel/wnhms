@@ -310,6 +310,7 @@ async fn full_journey() {
     let made = admin.send("POST", "/admin/api", "name=Statistics&read_only=1", Some("http://test")).await;
     watcher.bearer = made.body.split("id=\"new-token\">").nth(1).unwrap().split('<').next().unwrap().to_owned();
     assert!(watcher.page("/api/v1/clients").await.contains("kim@x.de"));
+    assert_eq!(watcher.status("HEAD", "/api/v1/clients").await, StatusCode::OK, "HEAD only looks too");
     let refused = watcher.send("POST", "/api/v1/invoices/5/cancel", "", None).await;
     assert!(refused.status == StatusCode::FORBIDDEN && refused.body.contains("may only read"), "{}", refused.body);
     assert_eq!(watcher.send("POST", "/api/v1/services/1/suspend", "", None).await.status, StatusCode::FORBIDDEN);

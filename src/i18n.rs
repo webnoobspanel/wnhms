@@ -233,7 +233,7 @@ mod tests {
             }
         }
         // Looked up by value at runtime: statuses and billing cycles (the `label` filter).
-        for dynamic in ["pending", "active", "suspended", "cancelled", "unpaid", "paid", "open", "answered", "closed", "once", "monthly", "quarterly", "half-yearly", "yearly"] {
+        for dynamic in ["pending", "active", "suspended", "cancelled", "unpaid", "past due", "paid", "open", "answered", "closed", "once", "monthly", "quarterly", "half-yearly", "yearly"] {
             used.insert(dynamic.to_owned());
         }
         // Keys of the data our own agent returns; shown translated on the service page.

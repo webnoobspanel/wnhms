@@ -216,7 +216,7 @@ fn logged_in(cookie: String) -> Page {
 
 async fn register(State(app): State<App>, Form(form): Form<Credentials>) -> Page {
     let (email, name) = (form.email.trim(), form.name.trim());
-    if !email.contains('@') || name.is_empty() {
+    if !email.contains('@') || !super::name_ok(name) {
         return auth_error(&app, true, &form, &tr("Please enter your name and a valid email address.")).await;
     }
     if form.password.chars().count() < MIN_PASSWORD_CHARS {

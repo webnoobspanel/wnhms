@@ -692,7 +692,7 @@ async fn profile(State(app): State<App>, user: User) -> Page {
 }
 
 async fn profile_save(State(app): State<App>, user: User, Form(form): Form<Profile>) -> Page {
-    if form.name.trim().is_empty() {
+    if !super::name_ok(form.name.trim()) {
         return Err(bad(tr("The name must not be empty.")));
     }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;

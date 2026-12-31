@@ -34,6 +34,19 @@ pub fn bad(msg: impl Into<String>) -> Error {
     Error::Bad(msg.into())
 }
 
+/// A person's name as typed and trimmed: something, on one line, of a length that fits a letterhead.
+/// Names go into mails, invoices and lists; line breaks and other control characters have no place there.
+pub fn name_ok(name: &str) -> bool {
+    !name.is_empty() && name.chars().count() <= 100 && !name.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+#[test]
+fn names_are_one_short_line() {
+    assert!(name_ok("Kim Muster") && name_ok("Zoë Çelik-Müller") && name_ok(&"x".repeat(100)));
+    assert!(!name_ok("") && !name_ok("Kim\n# Rechnung") && !name_ok("Kim\tMuster") && !name_ok(&"x".repeat(101)));
+}
+
 impl<E: Into<anyhow::Error>> From<E> for Error {
     fn from(e: E) -> Self {
         Self::Internal(e.into())

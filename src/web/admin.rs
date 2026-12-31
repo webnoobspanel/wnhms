@@ -690,7 +690,7 @@ struct ClientForm {
 
 async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ClientForm>) -> Page {
     let (name, email) = (form.name.trim(), form.email.trim());
-    if name.is_empty() || !email.contains('@') {
+    if !super::name_ok(name) || !email.contains('@') {
         return Err(bad(tr("Please enter your name and a valid email address.")));
     }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;

@@ -1,0 +1,107 @@
+# Running webnoobs in production
+
+One binary, three directories (`templates`, `static`, `locales`) and one SQLite file. Put a
+reverse proxy with TLS in front; webnoobs itself speaks plain HTTP on localhost.
+
+## systemd
+
+```
+# /etc/systemd/system/webnoobs.service
+[Unit]
+Description=webnoobs billing
+After=network.target
+
+[Service]
+User=webnoobs
+WorkingDirectory=/opt/webnoobs
+Environment=DATABASE_URL=sqlite:///var/lib/webnoobs/webnoobs.db
+Environment=BIND=127.0.0.1:8080
+Environment=BASE_URL=https://billing.example.com
+Environment=DEFAULT_LANG=de
+ExecStart=/opt/webnoobs/webnoobs
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/webnoobs
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/opt/webnoobs` holds the binary and the three directories. `BASE_URL` must be exactly the
+address browsers use: form posts from anywhere else are refused, and with `https://` the session
+cookie is marked Secure.
+
+## nginx in front
+
+```
+server {
+    listen 443 ssl;
+    server_name billing.example.com;
+    ssl_certificate     /etc/letsencrypt/live/billing.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/billing.example.com/privkey.pem;
+
+    # Slow down password guessing and signup bots (webnoobs itself throttles per account only).
+    # In the http block: limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/m;
+    location ~ ^/(login|register|forgot|cancel) { limit_req zone=auth burst=10 nodelay; proxy_pass http://127.0.0.1:8080; }
+    # Files attached to tickets may be 5 MB; nginx alone would stop at 1 MB.
+    client_max_body_size 6m;
+    location / { proxy_pass http://127.0.0.1:8080; }
+}
+```
+
+`GET /health` answers `ok` while the server and its database work; point your uptime monitor at it.
+
+## Backups
+
+```
+webnoobs backup /var/backups/webnoobs-$(date +%F).db
+```
+
+writes a consistent copy while the server runs (the file must not exist yet). Run it from cron
+with the same `DATABASE_URL` and keep the copies somewhere else. To restore, stop the server and
+put a copy in place of the database file.
+
+## The first admin
+
+Register in the browser, then `webnoobs admin you@example.com`. After that: *Settings* (company,
+tax, bank details, SMTP, legal pages), then *Products*.
+
+## More than one hosting server
+
+Each server runs its own agent and is one line under *Settings → HTTP modules* (`web1 https://…
+secret`). A product creates its accounts on the module it names. When a server is full, add the
+next one and point the product at it: new orders go there, and every running service stays with
+the module that created it. An account you moved to another server by hand is handed over on its
+service page (administration, *Provisioning module of this service*).
+
+## Moving in from another system
+
+Clients and their running services come in from CSV files, which every billing system and
+spreadsheet can write (comma or semicolon separated, first line names the columns):
+
+```
+webnoobs import clients clients.csv
+webnoobs import services services.csv
+```
+
+| File | Columns |
+|---|---|
+| clients | `email`, `name`; optional `company`, `address`, `vat_id`, `country` (two letters, e.g. `AT`), `lang` (`en`, `de`, `de-du`) |
+| services | `email`, `product` (the name of a product you created here first), `next_due` (`2027-03-31`; empty for one-time products); optional `label` (the domain), `price` (if it differs from the product's) |
+
+- A file is imported whole or not at all; a line that does not fit is named with its number.
+  What is already there is skipped, so a corrected file can be imported again.
+- Imported clients have no password. They set one through "Forgot your password?" on the login
+  page, which also proves the address is theirs; tell them so (*Emails* in the administration
+  writes to all clients).
+- Imported services are active and renew from `next_due` on: the first invoice here is their
+  next renewal. Nothing is invoiced for the past, and no module is called: accounts on your
+  servers stay as they are. A product with the `manual` module needs nothing more; for one with
+  a module that creates accounts, the account has to exist where that module looks for it.
+- Take a backup first, and try the files on a copy of the database.
+
+## Updates
+
+Replace the binary and the three directories, restart. Database changes are applied at start.
+Take a backup first.

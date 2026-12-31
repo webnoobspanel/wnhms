@@ -1,0 +1,23 @@
+<form class="stack" method="post" action="{{ action }}">
+  <label>{{ _("Name") }} <input name="name" value="{{ p.name }}" required></label>
+  <label>{{ _("What the client gets, one feature per line (printed on invoices)") }}
+    <textarea name="description" rows="4">{{ p.description }}</textarea></label>
+  <label>{{ _("Shop category (optional)") }} <input name="category" value="{{ p.category }}"></label>
+  <label>{{ _("Price in € (gross)") }} <input name="price" value="{{ price }}" required inputmode="decimal"></label>
+  <label>{{ _("Billing cycle") }}
+    <select name="cycle">
+      {% for c in ["monthly", "quarterly", "half-yearly", "yearly", "once"] %}<option value="{{ c }}" {% if p.cycle == c %}selected{% endif %}>{{ c|label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>{{ _("Setup fee in € (optional)") }} <input name="setup" value="{{ setup }}" inputmode="decimal"></label>
+  <label>{{ _("Question at order time, e.g. Domain (optional)") }} <input name="ask" value="{{ p.ask }}"></label>
+  <label>{{ _("Provisioning module") }}
+    <select name="module">{% for m in modules %}<option {% if p.module == m %}selected{% endif %}>{{ m }}</option>{% endfor %}</select>
+  </label>
+  {% if editing %}<p class="muted">{{ _("Changing the module applies to new orders. Running services stay with the module that created them.") }}</p>{% endif %}
+  <label>{{ _("Module configuration (JSON)") }} <textarea name="config" rows="3">{{ p.config }}</textarea></label>
+  {% if editing %}
+  <label class="check"><input type="checkbox" name="active" value="1" {% if p.active %}checked{% endif %}> {{ _("Offer in the shop") }}</label>
+  {% endif %}
+  <button>{{ _("Save") if editing else _("Create product") }}</button>
+</form>

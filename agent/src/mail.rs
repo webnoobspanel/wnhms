@@ -1,0 +1,206 @@
+//! Mailboxes of hosting accounts, for Postfix (takes mail in) and Dovecot (stores it, serves IMAP,
+//! checks passwords).
+//!
+//! The agent keeps one file per account, `<mail_dir>/private/wn<id>`, with a line
+//! `address:{SHA512-CRYPT}hash` per mailbox and `address:>target` per forwarding address
+//! (`*@domain` for all of a domain's addresses that do not exist), and
+//! derives from all of them the five files the mail servers read (README: "Mailboxes"). `private/` is for root and Dovecot alone: the hashes stay
+//! out of reach of the accounts' own scripts. Mail lies in the account's home, `mail/<domain>/<local part>/`, and
+//! belongs to the account's user: it counts towards the disk quota and goes when the account goes.
+
+use crate::hosting::{say, Config};
+use crate::system::System;
+use anyhow::{bail, Context, Result};
+
+/// First line of the file of an account whose mailboxes take mail but let nobody log in.
+const SUSPENDED: &str = "# suspended";
+
+// shortcut: one limit for every plan, make it a product option once plans differ in it.
+const MOST: usize = 200;
+
+fn full(boxes: &[(String, String)]) -> Result<()> {
+    if boxes.len() >= MOST {
+        return Err(say("An account holds at most {} addresses", &[&MOST.to_string()]));
+    }
+    Ok(())
+}
+
+fn file(cfg: &Config, user: &str) -> String {
+    format!("{}/private/{user}", cfg.mail_dir)
+}
+
+/// The account's addresses as (address, password hash or ">target"), and whether the account is suspended.
+fn load(sys: &mut impl System, cfg: &Config, user: &str) -> (Vec<(String, String)>, bool) {
+    let content = sys.read(&file(cfg, user)).unwrap_or_default();
+    let boxes = content.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once(':')).map(|(a, h)| (a.to_owned(), h.to_owned())).collect();
+    (boxes, content.starts_with(SUSPENDED))
+}
+
+fn store(sys: &mut impl System, cfg: &Config, user: &str, boxes: &[(String, String)], suspended: bool) -> Result<()> {
+    if boxes.is_empty() {
+        sys.remove(&file(cfg, user))?;
+    } else {
+        sys.run("mkdir", &["-p", "-m", "700", &format!("{}/private", cfg.mail_dir)], "")?;
+        let lines: String = boxes.iter().map(|(address, hash)| format!("{address}:{hash}\n")).collect();
+        sys.write(&file(cfg, user), &format!("{}{lines}", if suspended { format!("{SUSPENDED}\n") } else { String::new() }))?;
+    }
+    publish(sys, cfg)
+}
+
+/// Writes what the mail servers read, from the files of all accounts, and tells them.
+fn publish(sys: &mut impl System, cfg: &Config) -> Result<()> {
+    let (mut passwd, mut users, mut mailboxes, mut forwards) = (String::new(), String::new(), String::new(), String::new());
+    let mut domains = std::collections::BTreeSet::new();
+    let mut accounts: Vec<String> = sys.list(&format!("{}/private", cfg.mail_dir)).into_iter().filter(|n| n.strip_prefix("wn").is_some_and(|id| id.parse::<i64>().is_ok())).collect();
+    accounts.sort();
+    for user in accounts {
+        let (boxes, suspended) = load(sys, cfg, &user);
+        for (address, hash) in boxes {
+            let Some((local, domain)) = address.split_once('@') else { continue };
+            domains.insert(domain.to_owned());
+            if let Some(target) = hash.strip_prefix('>') {
+                // "*@example.org" is the domain's catch-all, which Postfix writes "@example.org".
+                forwards += &format!("{} {target}\n", address.strip_prefix('*').unwrap_or(&address));
+                continue;
+            }
+            // Keeps a mailbox's mail out of its domain's catch-all.
+            forwards += &format!("{address} {address}\n");
+            if !suspended {
+                passwd += &format!("{address}:{hash}\n");
+            }
+            // Dovecot's passwd-file layout: name, password, uid, gid, gecos, home.
+            users += &format!("{address}::{user}:{user}::{}/{user}/mail/{domain}/{local}\n", cfg.web_root);
+            // Read by Postfix twice: the address exists, and its owner is who logs in under it.
+            mailboxes += &format!("{address} {address}\n");
+        }
+    }
+    // Dovecot notices a changed file by its size and its modification time in whole seconds. A new
+    // password changes neither unless a second has passed since the last change, and the old
+    // password would stay valid: so no two changes within one second.
+    sys.run("sleep", &["1"], "")?;
+    sys.write(&format!("{}/private/passwd", cfg.mail_dir), &passwd)?;
+    sys.write(&format!("{}/users", cfg.mail_dir), &users)?;
+    sys.write(&format!("{}/mailboxes", cfg.mail_dir), &mailboxes)?;
+    sys.write(&format!("{}/forwards", cfg.mail_dir), &forwards)?;
+    sys.write(&format!("{}/domains", cfg.mail_dir), &domains.iter().map(|d| format!("{d} OK\n")).collect::<String>())?;
+    if !cfg.mail_update.is_empty() {
+        sys.run("sh", &["-c", &cfg.mail_update], "").context("telling the mail server")?;
+    }
+    Ok(())
+}
+
+/// A slow, salted hash of the password, made by openssl; the password travels on stdin and the
+/// result through a file under /run, where only root writes.
+fn hash(sys: &mut impl System, user: &str, password: &str) -> Result<String> {
+    let out = format!("/run/webnoobs-hash-{user}");
+    sys.run("sh", &["-c", "umask 077; openssl passwd -6 -stdin > \"$1\"", "sh", &out], &format!("{password}\n")).context("hashing the password")?;
+    let hash = sys.read(&out).unwrap_or_default().trim().to_owned();
+    sys.remove(&out)?;
+    if !hash.starts_with("$6$") {
+        bail!("openssl returned no password hash");
+    }
+    Ok(format!("{{SHA512-CRYPT}}{hash}"))
+}
+
+/// The address in lower case, if it is one this account may have: a plain local part at one of
+/// its domains. It ends up in file names and in the mail servers' tables, hence the short alphabet.
+pub fn valid_address(input: &str, domains: &[String]) -> Result<String> {
+    let address = input.trim().to_ascii_lowercase();
+    let valid = address.split_once('@').is_some_and(|(local, domain)| {
+        (1..=64).contains(&local.len())
+            && local.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+            && local.as_bytes()[0].is_ascii_alphanumeric()
+            && !local.ends_with('.')
+            && !local.contains("..")
+            && domains.iter().any(|d| d == domain)
+    });
+    if !valid {
+        return Err(say("\"{}\" is not a mailbox address of this account (expected e.g. info@{})", &[input.trim(), domains.first().map_or("", |d| d.as_str())]));
+    }
+    Ok(address)
+}
+
+/// The account's mailbox addresses.
+pub fn addresses(sys: &mut impl System, cfg: &Config, user: &str) -> Vec<String> {
+    load(sys, cfg, user).0.into_iter().map(|(address, _)| address).collect()
+}
+
+/// Creates the mailbox, or with `new` false gives an existing one this password.
+pub fn set(sys: &mut impl System, cfg: &Config, user: &str, address: &str, password: &str, new: bool) -> Result<()> {
+    let (mut boxes, suspended) = load(sys, cfg, user);
+    let at = boxes.iter().position(|(a, _)| a == address);
+    let forwarding = at.is_some_and(|at| boxes[at].1.starts_with('>'));
+    let hash = match (at, new) {
+        (Some(_), true) => return Err(say("The address {} already exists", &[address])),
+        (None, false) => return Err(say("There is no mailbox {}", &[address])),
+        (Some(_), false) if forwarding => return Err(say("There is no mailbox {}", &[address])),
+        _ => hash(sys, user, password)?,
+    };
+    match at {
+        Some(at) => boxes[at].1 = hash,
+        None => {
+            full(&boxes)?;
+            boxes.push((address.to_owned(), hash))
+        }
+    }
+    store(sys, cfg, user, &boxes, suspended)
+}
+
+/// Makes `address` a forwarding address: its mail goes on to `target`, anywhere, and is not kept.
+pub fn forward(sys: &mut impl System, cfg: &Config, user: &str, address: &str, target: &str) -> Result<()> {
+    let (mut boxes, suspended) = load(sys, cfg, user);
+    if boxes.iter().any(|(a, _)| a == address) {
+        return Err(say("The address {} already exists", &[address]));
+    }
+    full(&boxes)?;
+    boxes.push((address.to_owned(), format!(">{target}")));
+    store(sys, cfg, user, &boxes, suspended)
+}
+
+/// Where mail may be forwarded to: any plain address, in lower case. It goes into Postfix's table.
+pub fn valid_target(input: &str) -> Option<String> {
+    let target = input.trim().to_ascii_lowercase();
+    let (local, domain) = target.split_once('@')?;
+    let plain = (1..=64).contains(&local.len()) && local.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._+-".contains(&b));
+    (plain && crate::hosting::valid_domain(domain).is_ok_and(|valid| valid == domain)).then_some(target)
+}
+
+/// Removes the mailbox and the mail in it, or the forwarding address.
+pub fn remove(sys: &mut impl System, cfg: &Config, user: &str, address: &str) -> Result<()> {
+    let (mut boxes, suspended) = load(sys, cfg, user);
+    let (Some(at), Some((local, domain))) = (boxes.iter().position(|(a, _)| a == address), address.split_once('@')) else {
+        return Err(say("There is no address {}", &[address]));
+    };
+    boxes.remove(at);
+    store(sys, cfg, user, &boxes, suspended)?;
+    // Deleted by the account's own user: whatever the client has put at that path, only their
+    // own rights apply.
+    let dir = format!("{}/{user}/mail/{domain}/{local}", cfg.web_root);
+    sys.run("runuser", &["-u", user, "--", "rm", "-rf", "--", &dir], "").context("deleting the mail")
+}
+
+/// A suspended account's mailboxes still take mail, but nobody can log in to read or send.
+pub fn suspend(sys: &mut impl System, cfg: &Config, user: &str, suspended: bool) -> Result<()> {
+    let (boxes, was) = load(sys, cfg, user);
+    if cfg.mail_dir.is_empty() || boxes.is_empty() || was == suspended {
+        return Ok(());
+    }
+    store(sys, cfg, user, &boxes, suspended)
+}
+
+/// Forgets all mailboxes of an account that is being terminated; the mail goes with its home.
+pub fn forget(sys: &mut impl System, cfg: &Config, user: &str) -> Result<()> {
+    if cfg.mail_dir.is_empty() || sys.read(&file(cfg, user)).is_none() {
+        return Ok(());
+    }
+    store(sys, cfg, user, &[], false)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_account_has_room_for_a_limited_number_of_addresses() {
+        let boxes = vec![(String::new(), String::new()); super::MOST];
+        assert!(super::full(&boxes[1..]).is_ok() && super::full(&boxes).is_err());
+    }
+}

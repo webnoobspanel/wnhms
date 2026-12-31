@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ _("Register") if register else _("Log in") }}</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form class="stack auth" method="post">
+  {% if register %}
+  <label>{{ _("Name") }} <input name="name" value="{{ name }}" required autocomplete="name"></label>
+  {# Hidden from people; a program that fills in every field gives itself away. #}
+  <div class="hp" aria-hidden="true"><label>Leave this empty <input name="hp_note" tabindex="-1" autocomplete="off"></label></div>
+  {% endif %}
+  <label>{{ _("Email") }} <input type="email" name="email" value="{{ email }}" required autocomplete="email"></label>
+  <label>{{ _("Password") }}
+    <input type="password" name="password" required
+      {% if register %}minlength="10" autocomplete="new-password"{% else %}autocomplete="current-password"{% endif %}>
+  </label>
+  {% if not register %}
+  <label>{{ _("Authenticator code (only if you use two-factor login)") }}
+    <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+  {% endif %}
+  <button>{{ _("Create account") if register else _("Log in") }}</button>
+</form>
+{% if not register %}<p><a href="/forgot">{{ _("Forgot your password?") }}</a></p>{% endif %}
+{% endblock %}

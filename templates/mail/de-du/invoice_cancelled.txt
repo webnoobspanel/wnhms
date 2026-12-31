@@ -1,0 +1,9 @@
+Rechnung {{ number }} wurde storniert
+
+Hallo,
+
+die Rechnung {{ number }} wurde storniert{% if refund %}, deine Zahlung erstatten wir zurück{% else %}, es ist nichts mehr zu zahlen{% endif %}. Die Stornorechnung hat die Nummer {{ document_number }}:
+
+{{ base_url }}/invoices/{{ document }}
+
+{{ site }}

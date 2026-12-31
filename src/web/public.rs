@@ -1,0 +1,339 @@
+//! Pages that need no login: shop, login/registration, password reset, gateway webhooks.
+
+use super::{redirect, render, Error, Page, Product};
+use crate::auth::{self, Login, MIN_PASSWORD_CHARS};
+use crate::i18n::{self, tr};
+use crate::{billing, mail, settings, App};
+use axum::body::Bytes;
+use axum::extract::{Path, Request, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Redirect};
+use axum::routing::{get, post};
+use axum::{Form, Router};
+use minijinja::{context, value::Serde};
+use serde::Deserialize;
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/", get(store))
+        .route("/login", get(auth_form).post(login))
+        .route("/register", get(auth_form).post(register))
+        .route("/logout", post(logout))
+        .route("/forgot", get(forgot_form).post(forgot))
+        .route("/reset/{token}", get(reset_form).post(reset))
+        .route("/verify/{token}", get(verify))
+        .route("/cancel", get(cancel_form).post(cancel))
+        .route("/withdraw", get(withdraw_form))
+        .route("/health", get(health))
+        .route("/news", get(news))
+        .route("/gateways/{key}/webhook", post(webhook))
+}
+
+async fn news(State(app): State<App>, headers: HeaderMap) -> Page {
+    let user = auth::current_user(&app, &headers).await?;
+    // shortcut: the newest 30, no paging; add it when someone has written more.
+    let posts: Vec<(String, String, String)> = sqlx::query_as("SELECT title, body, created_at FROM news ORDER BY id DESC LIMIT 30").fetch_all(&app.db).await?;
+    render(&app, "news.html", user.as_ref(), context! { posts => Serde(posts) }).await
+}
+
+/// For uptime monitors: 200 while the database answers.
+async fn health(State(app): State<App>) -> Result<&'static str, Error> {
+    sqlx::query("SELECT 1").execute(&app.db).await?;
+    Ok("ok")
+}
+
+async fn cancel_form(State(app): State<App>, headers: HeaderMap) -> Page {
+    let user = auth::current_user(&app, &headers).await?;
+    render(&app, "cancel.html", user.as_ref(), context! {}).await
+}
+
+/// The same form, worded for a withdrawal; it posts to /cancel with `withdrawal=1`.
+async fn withdraw_form(State(app): State<App>, headers: HeaderMap) -> Page {
+    let user = auth::current_user(&app, &headers).await?;
+    render(&app, "cancel.html", user.as_ref(), context! { withdrawal => true }).await
+}
+
+#[derive(Deserialize)]
+struct Cancellation {
+    name: String,
+    email: String,
+    contract: String,
+    #[serde(default)]
+    extraordinary: String,
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    wanted: String,
+    /// "1": a withdrawal from the contract instead of a cancellation.
+    #[serde(default)]
+    withdrawal: String,
+    /// The hidden field; only programs fill it in.
+    #[serde(default)]
+    hp_note: String,
+}
+
+/// The form is public, so a stranger must not be able to use it to send mail to the world or to
+/// bury one address or the team in mail. Past these limits per hour a cancellation is still
+/// recorded and shown to the team, but no longer mailed.
+const MAILS_FOR_STRANGERS_PER_HOUR: i64 = 20;
+const CONFIRMATIONS_PER_ADDRESS_PER_HOUR: i64 = 3;
+/// Far more than any real hour brings; past it the form refuses, so a flood cannot fill the database.
+const CANCELLATIONS_PER_HOUR: i64 = 500;
+
+/// Takes a cancellation from anyone, without login: records it, confirms it by mail with date and
+/// time, and tells the team. Whether the sender really is the client is for the team to check.
+async fn cancel(State(app): State<App>, headers: HeaderMap, Form(form): Form<Cancellation>) -> Page {
+    let user = auth::current_user(&app, &headers).await?;
+    let short = |text: &str, max: usize| text.trim().chars().filter(|c| !c.is_control() || *c == '\n').take(max).collect::<String>();
+    let (name, email, contract, reason) = (short(&form.name, 100).replace('\n', " "), form.email.trim(), short(&form.contract, 300), short(&form.reason, 1000));
+    if name.is_empty() || contract.is_empty() || !email.contains('@') || email.len() > 254 || email.chars().any(char::is_whitespace) {
+        return Err(super::bad(tr("Please enter your name, a valid email address and the contract you want to cancel.")));
+    }
+    if !form.hp_note.is_empty() {
+        return Err(super::bad(tr("Please leave the hidden field empty.")));
+    }
+    let withdrawal = form.withdrawal == "1";
+    let extraordinary = form.extraordinary == "1" && !withdrawal;
+    let s = settings::load(&app.db).await?;
+    let flood: bool = sqlx::query_scalar("SELECT count(*) >= ? FROM cancellations WHERE created_at > datetime('now', '-1 hour')")
+        .bind(CANCELLATIONS_PER_HOUR)
+        .fetch_one(&app.db)
+        .await?;
+    if flood {
+        return Err(super::bad(tr("The cancellation form is overloaded at the moment. Please send us your cancellation by email or letter.")));
+    }
+    let mut tx = app.tx().await?;
+    // An unreadable date counts as "as soon as possible": the cancellation itself must not fail on it.
+    let wanted: String = sqlx::query_scalar("SELECT coalesce(CASE WHEN date(?1) = ?1 THEN ?1 END, '')").bind(form.wanted.trim()).fetch_one(&mut *tx).await?;
+    let client: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE email = ?").bind(email).fetch_optional(&mut *tx).await?;
+    let (id, received): (i64, String) = sqlx::query_as(
+        "INSERT INTO cancellations (name, email, contract, extraordinary, reason, wanted, user_id, withdrawal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         RETURNING id, created_at",
+    )
+    .bind(&name)
+    .bind(email)
+    .bind(&contract)
+    .bind(extraordinary)
+    .bind(&reason)
+    .bind(&wanted)
+    .bind(client)
+    .bind(withdrawal)
+    .fetch_one(&mut *tx)
+    .await?;
+    let number = id.to_string();
+    let who = [number.as_str(), name.as_str()];
+    let subject = if withdrawal { crate::logf("Withdrawal #{} received from {}", &who) } else { crate::logf("Cancellation #{} received from {}", &who) };
+    let for_team = format!("{contract}\n\n{reason}\n\n{}/admin/cancellations", app.base_url);
+    let ctx = context! { name, contract, extraordinary, reason, wanted, received, email, withdrawal };
+    let (strangers, same): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE user_id IS NULL), count(*) FILTER (WHERE email = ?) FROM cancellations WHERE created_at > datetime('now', '-1 hour')",
+    )
+    .bind(email)
+    .fetch_one(&mut *tx)
+    .await?;
+    let calm = client.is_some() || strangers <= MAILS_FOR_STRANGERS_PER_HOUR;
+    if calm && same <= CONFIRMATIONS_PER_ADDRESS_PER_HOUR {
+        mail::send(&mut *tx, &app, &s, mail::To::Addr(email), &i18n::current(), "cancellation_received", ctx.clone()).await?;
+    }
+    if calm && same <= CONFIRMATIONS_PER_ADDRESS_PER_HOUR && !s["admin_email"].is_empty() {
+        mail::queue(&mut *tx, &s["admin_email"], &subject, &for_team).await?;
+    }
+    crate::log(&mut *tx, client, &subject).await?;
+    tx.commit().await?;
+    render(&app, "cancel.html", user.as_ref(), context! { done => ctx }).await
+}
+
+async fn store(State(app): State<App>, headers: HeaderMap) -> Page {
+    let user = auth::current_user(&app, &headers).await?;
+    let products: Vec<Product> = sqlx::query_as("SELECT * FROM products WHERE active ORDER BY category, price_cents")
+        .fetch_all(&app.db)
+        .await?;
+    let small_business = settings::small_business(&settings::load(&app.db).await?);
+    render(&app, "store.html", user.as_ref(), context! { products => Serde(products), small_business }).await
+}
+
+#[derive(Deserialize)]
+struct Credentials {
+    email: String,
+    password: String,
+    #[serde(default)]
+    name: String,
+    /// Authenticator code, for accounts with two-factor login.
+    #[serde(default)]
+    code: String,
+    /// The hidden field on the registration form; only programs fill it in.
+    #[serde(default)]
+    hp_note: String,
+}
+
+async fn auth_form(State(app): State<App>, req: Request) -> Page {
+    render(&app, "auth.html", None, context! { register => req.uri().path() == "/register" }).await
+}
+
+async fn auth_error(app: &App, register: bool, form: &Credentials, error: &str) -> Page {
+    let ctx = context! { register, error, email => form.email.as_str(), name => form.name.as_str() };
+    render(app, "auth.html", None, ctx).await
+}
+
+fn logged_in(cookie: String) -> Page {
+    Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/dashboard")).into_response())
+}
+
+async fn register(State(app): State<App>, Form(form): Form<Credentials>) -> Page {
+    let (email, name) = (form.email.trim(), form.name.trim());
+    if !email.contains('@') || name.is_empty() {
+        return auth_error(&app, true, &form, &tr("Please enter your name and a valid email address.")).await;
+    }
+    if form.password.chars().count() < MIN_PASSWORD_CHARS {
+        return auth_error(&app, true, &form, &tr("The password needs at least 10 characters.")).await;
+    }
+    // shortcut: a hidden field is all that keeps programs out; put a rate limit in the reverse
+    // proxy (docs/deploy.md) or add a captcha plugin once bots get past it.
+    if !form.hp_note.is_empty() {
+        return auth_error(&app, true, &form, &tr("Please leave the hidden field empty.")).await;
+    }
+    let lang = i18n::current();
+    let inserted = sqlx::query("INSERT INTO users (email, name, password_hash, lang) VALUES (?, ?, ?, ?)")
+        .bind(email)
+        .bind(name)
+        .bind(auth::hash_password(&form.password)?)
+        .bind(&lang)
+        .execute(&app.db)
+        .await;
+    match inserted {
+        Ok(done) => {
+            auth::send_verification(&app, done.last_insert_rowid()).await?;
+            logged_in(auth::login(&app, done.last_insert_rowid()).await?)
+        }
+        Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => {
+            auth_error(&app, true, &form, &tr("This email address is already registered.")).await
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+async fn login(State(app): State<App>, Form(form): Form<Credentials>) -> Page {
+    match auth::check_login(&app, form.email.trim(), &form.password, &form.code).await? {
+        Login::Ok(id) => logged_in(auth::login(&app, id).await?),
+        Login::NeedCode => {
+            auth_error(&app, false, &form, &tr("Please enter the current 6-digit code from your authenticator app.")).await
+        }
+        Login::Wrong => auth_error(&app, false, &form, &tr("Email or password is wrong.")).await,
+        Login::Throttled => {
+            auth_error(&app, false, &form, &tr("Too many failed attempts. Please try again in 15 minutes.")).await
+        }
+    }
+}
+
+async fn logout(State(app): State<App>, headers: HeaderMap) -> Page {
+    let cookie = auth::logout(&app, &headers).await?;
+    Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response())
+}
+
+/// The link from the welcome mail.
+async fn verify(State(app): State<App>, Path(token): Path<String>) -> Page {
+    if auth::verify_email(&app, &token).await? {
+        redirect("/dashboard")
+    } else {
+        Err(super::bad(tr("This link is invalid or has expired.")))
+    }
+}
+
+#[derive(Deserialize)]
+struct Forgot {
+    email: String,
+}
+
+async fn forgot_form(State(app): State<App>) -> Page {
+    render(&app, "forgot.html", None, context! {}).await
+}
+
+async fn forgot(State(app): State<App>, Form(form): Form<Forgot>) -> Page {
+    auth::request_reset(&app, form.email.trim()).await?;
+    // Same answer whether or not the address exists, so the form can't be used to find accounts.
+    render(&app, "forgot.html", None, context! { sent => true }).await
+}
+
+#[derive(Deserialize)]
+struct NewPassword {
+    password: String,
+}
+
+async fn reset_form(State(app): State<App>, Path(token): Path<String>) -> Page {
+    let valid = auth::reset_token_valid(&app, &token).await?;
+    render(&app, "reset.html", None, context! { valid }).await
+}
+
+async fn reset(State(app): State<App>, Path(token): Path<String>, Form(form): Form<NewPassword>) -> Page {
+    if form.password.chars().count() < MIN_PASSWORD_CHARS {
+        let ctx = context! { valid => true, error => tr("The password needs at least 10 characters.") };
+        return render(&app, "reset.html", None, ctx).await;
+    }
+    if auth::reset_password(&app, &token, &form.password).await? {
+        redirect("/login")
+    } else {
+        render(&app, "reset.html", None, context! { valid => false }).await
+    }
+}
+
+/// Payment notifications from gateways. The gateway plugin authenticates the request.
+async fn webhook(State(app): State<App>, Path(key): Path<String>, headers: HeaderMap, body: Bytes) -> Result<StatusCode, Error> {
+    let s = settings::load(&app.db).await?;
+    let gateway = app.plugins.gateway(&key).filter(|g| g.enabled(&s)).ok_or(Error::NotFound)?;
+    let payment = match gateway.webhook(&s, &headers, &body).await {
+        Ok(Some(payment)) => payment,
+        Ok(None) => return Ok(StatusCode::OK),
+        Err(e) => {
+            eprintln!("webhook {key} rejected: {e:#}");
+            return Ok(StatusCode::BAD_REQUEST);
+        }
+    };
+    let found: Option<(i64, String, bool)> = sqlx::query_as("SELECT total_cents, status, paid_at IS NOT NULL FROM invoices WHERE id = ?")
+        .bind(payment.invoice_id)
+        .fetch_optional(&app.db)
+        .await?;
+    let total = found.as_ref().map(|f| f.0);
+    if matches!(&found, Some((_, status, was_paid)) if status == "cancelled" && !was_paid) && total == Some(payment.amount_cents) {
+        // Paid after the order expired or was cancelled: nothing here can take the money, so a
+        // human has to. (A refunded invoice is cancelled too, but was paid: its events are old news.)
+        #[rustfmt::skip] // the i18n test needs the key right behind the opening parenthesis
+        let note = crate::logf("{} reported a payment for invoice #{}, which is cancelled. The money has arrived but nothing was booked: send it back or write a new invoice.", &[&key, &payment.invoice_id.to_string()]);
+        eprintln!("{note}");
+        crate::log(&app.db, None, &note).await?;
+        if !s["admin_email"].is_empty() {
+            mail::queue(&app.db, &s["admin_email"], &crate::logf("Payment does not match invoice", &[]), &note).await?;
+        }
+    } else if total == Some(payment.amount_cents) {
+        billing::mark_paid(&app, payment.invoice_id, &key, None).await?;
+        // Kept for a refund; only if it was this gateway that paid the invoice.
+        if let Some(reference) = &payment.reference {
+            sqlx::query("UPDATE invoices SET payment_ref = ? WHERE id = ? AND gateway = ? AND payment_ref = ''")
+                .bind(reference)
+                .bind(payment.invoice_id)
+                .bind(&key)
+                .execute(&app.db)
+                .await?;
+        }
+        // The client saved the payment method: later invoices are charged to it on their due date.
+        if let Some(customer) = &payment.customer {
+            sqlx::query("UPDATE users SET pay_gateway = ?, pay_customer = ? WHERE id = (SELECT user_id FROM invoices WHERE id = ?)")
+                .bind(&key)
+                .bind(customer)
+                .bind(payment.invoice_id)
+                .execute(&app.db)
+                .await?;
+        }
+    } else {
+        // Answer 200 so the gateway stops retrying; a human has to look at this one.
+        let args = [&key, &payment.amount_cents.to_string(), &payment.invoice_id.to_string(), &total.map_or("?".into(), |t| t.to_string())];
+        #[rustfmt::skip] // the i18n test needs the key right behind the opening parenthesis
+        let note = crate::logf("{} reported a payment of {} cents for invoice #{}, but the invoice total is {} cents. Not marked as paid.", &args.map(String::as_str));
+        eprintln!("{note}");
+        crate::log(&app.db, None, &note).await?;
+        if !s["admin_email"].is_empty() {
+            let subject = crate::logf("Payment does not match invoice", &[]);
+            mail::queue(&app.db, &s["admin_email"], &subject, &note).await?;
+        }
+    }
+    Ok(StatusCode::OK)
+}

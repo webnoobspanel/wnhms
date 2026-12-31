@@ -1,0 +1,9 @@
+Invoice {{ number }} was cancelled
+
+Hello,
+
+invoice {{ number }} has been cancelled{% if refund %}; we are sending your payment back{% else %}; nothing is owed for it{% endif %}. The cancellation document is {{ document_number }}:
+
+{{ base_url }}/invoices/{{ document }}
+
+{{ site }}

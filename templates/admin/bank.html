@@ -1,0 +1,22 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>{{ _("Book bank transfers") }}</h1>
+{% if booked is defined %}
+<h2>{{ _("Invoices marked as paid: {}", booked|length) }}</h2>
+{% if booked %}
+<table>
+  {% for id, number, cents in booked %}<tr><td><a href="/invoices/{{ id }}">{{ number }}</a></td><td class="num">{{ cents|money }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% if unmatched %}
+<h2>{{ _("Lines without a matching open invoice") }}</h2>
+<div class="paper pre">{{ unmatched }}</div>
+{% endif %}
+{% endif %}
+<p>{{ _("Paste the lines of your bank statement here (copied from online banking or its CSV export), one transfer per line. An open invoice is marked as paid when its number and its exact amount stand on the same line. Everything else stays as it is, for you to book by hand.") }}
+  {{ _("Paste incoming payments only: a debit that names an invoice is recognised by its minus sign alone.") }}</p>
+<form class="stack" method="post" action="/admin/bank">
+  <label>{{ _("Bank statement lines") }} <textarea name="lines" rows="10" required></textarea></label>
+  <button>{{ _("Book transfers") }}</button>
+</form>
+{% endblock %}

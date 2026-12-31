@@ -1,0 +1,44 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>{{ _("Direct debits") }}</h1>
+{% if not enabled %}
+<p class="note">{{ _("SEPA direct debit is off. Enter your creditor identifier and the collecting account's IBAN in the settings; clients can then give a mandate in their profile.") }}</p>
+{% else %}
+<h2>{{ _("Waiting for collection") }}</h2>
+<table>
+  {% for id, number, name, total in waiting %}
+  <tr><td><a href="/invoices/{{ id }}">{{ number }}</a></td><td>{{ name }}</td><td class="num">{{ total|money }}</td></tr>
+  {% else %}<tr><td>{{ _("There is nothing to collect at the moment.") }}</td></tr>{% endfor %}
+</table>
+{% if waiting %}
+<form class="stack" method="post" action="/admin/sepa">
+  <label>{{ _("Collection date") }} <input type="date" name="collect_on" value="{{ soonest }}" required></label>
+  <button>{{ _("Make collection file") }}</button>
+</form>
+<p class="muted">{{ _("The file takes all invoices above. Upload it in your bank's online banking; banks want it a few working days before the collection date. The invoices stay open until you confirm here that the money arrived.") }}</p>
+{% endif %}
+{% endif %}
+
+{% if files %}
+<h2>{{ _("Collection files") }}</h2>
+<table>
+  <tr><th>{{ _("File") }}</th><th>{{ _("Collection date") }}</th><th>{{ _("Direct debits") }}</th><th class="num">{{ _("Total") }}</th><th></th></tr>
+  {% for id, collect_on, created, count, sum, open in files %}
+  <tr>
+    <td><a href="/admin/sepa/{{ id }}.xml">sepa-{{ id }}.xml</a> <span class="muted">{{ created|date }}</span></td>
+    <td>{{ collect_on|date }}</td><td>{{ count }}</td><td class="num">{{ sum|money }}</td>
+    <td>{% if open %}<form class="inline" method="post" action="/admin/sepa/{{ id }}/paid"><button class="quiet">{{ _("Money arrived: mark {} as paid", open) }}</button></form>{% else %}{{ _("done") }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% if collecting %}
+<h2>{{ _("Being collected") }}</h2>
+<table>
+  {% for id, number, file, name, total in collecting %}
+  <tr><td><a href="/invoices/{{ id }}">{{ number }}</a></td><td>sepa-{{ file }}.xml</td><td>{{ name }}</td><td class="num">{{ total|money }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+<p class="muted">{{ _("If a debit comes back, open that invoice and report the debit as failed before you mark the rest as paid.") }}</p>
+{% endif %}
+{% endblock %}

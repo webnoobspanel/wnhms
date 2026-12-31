@@ -1,0 +1,158 @@
+//! Provisioning modules that live outside this binary, in any language: we POST a signed JSON
+//! request to a URL. Configured in the `http_modules` setting, one `name url secret` per line;
+//! a product then uses the module key `http:<name>`. Protocol: docs/plugins.md.
+
+use super::{Action, Provisioner, ServiceCtx};
+use crate::settings::Settings;
+use anyhow::{anyhow, bail, Result};
+use async_trait::async_trait;
+use serde_json::Value;
+use std::time::Duration;
+
+pub struct Http;
+
+/// Names of the configured modules, for the admin's product form.
+pub fn names(settings: &Settings) -> impl Iterator<Item = &str> {
+    settings["http_modules"].lines().filter_map(|l| l.split_whitespace().next())
+}
+
+fn lookup<'a>(settings: &'a Settings, name: &str) -> Option<(&'a str, &'a str)> {
+    settings["http_modules"].lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        (parts.next()? == name).then_some(())?;
+        Some((parts.next()?, parts.next()?))
+    })
+}
+
+#[async_trait]
+impl Provisioner for Http {
+    fn key(&self) -> &str {
+        "http"
+    }
+
+    async fn apply(&self, action: Action, ctx: &ServiceCtx, settings: &Settings) -> Result<Option<Value>> {
+        let name = ctx.module.strip_prefix("http:").unwrap_or_default();
+        let (url, secret) = lookup(settings, name)
+            .ok_or_else(|| anyhow!("HTTP module '{name}' is not configured (needs: name url secret)"))?;
+        let body = serde_json::to_vec(&serde_json::json!({ "action": action, "service": ctx }))?;
+        let res = reqwest::Client::new()
+            .post(url)
+            .timeout(Duration::from_secs(120))
+            .header("content-type", "application/json")
+            .header(webnoobs_module::SIGNATURE_HEADER, super::sign(secret, webnoobs_module::unix_now(), &body))
+            .body(body)
+            .send()
+            .await?;
+        let status = res.status();
+        let text = res.text().await?;
+        if !status.is_success() {
+            bail!("{status}: {}", text.chars().take(500).collect::<String>());
+        }
+        // An empty body or one without "data" keeps the stored data.
+        Ok(serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get("data").cloned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::billing;
+    use axum::body::Bytes;
+    use axum::http::{HeaderMap, StatusCode};
+
+    #[test]
+    fn finds_configured_module() {
+        let mut s = Settings::new();
+        s.insert("http_modules".into(), "panel https://panel.example/hook s3cret\n\nbroken-line\nvm http://10.0.0.2 x".into());
+        assert_eq!(names(&s).collect::<Vec<_>>(), ["panel", "broken-line", "vm"]);
+        assert_eq!(lookup(&s, "vm"), Some(("http://10.0.0.2", "x")));
+        assert_eq!(lookup(&s, "broken-line"), None);
+        assert_eq!(lookup(&s, "nope"), None);
+    }
+
+    /// A module as a third party would write it: verify the signature, act, return data.
+    async fn fake_module(headers: HeaderMap, body: Bytes) -> (StatusCode, String) {
+        let sig = headers.get(webnoobs_module::SIGNATURE_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("");
+        if !webnoobs_module::signature_ok("s3cret", sig, &body, webnoobs_module::unix_now()) {
+            return (StatusCode::UNAUTHORIZED, "bad signature".into());
+        }
+        let req: webnoobs_module::Request = serde_json::from_slice(&body).unwrap();
+        let mut data = serde_json::json!({ "Benutzer": format!("u{}", req.service.service_id), "Domain": req.service.label, "Plan": req.service.config["plan"] });
+        if !req.service.config["options"].is_null() {
+            data["Options"] = req.service.config["options"].clone();
+        }
+        if req.action == Action::Custom {
+            if req.service.custom_input == "boom" {
+                return (StatusCode::UNPROCESSABLE_ENTITY, "the module says no".into());
+            }
+            data = req.service.data.clone();
+            data["Last"] = format!("{}:{}", req.service.custom_action, req.service.custom_input).into();
+        }
+        (StatusCode::OK, serde_json::json!({ "data": data }).to_string())
+    }
+
+    #[tokio::test]
+    async fn signed_call_reaches_the_module_and_its_data_is_stored() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, axum::Router::new().route("/hook", axum::routing::post(fake_module))).await.unwrap()
+        });
+
+        let app = crate::test_app().await;
+        let set = |value: String| {
+            let db = app.db.clone();
+            async move {
+                sqlx::query("INSERT OR REPLACE INTO settings VALUES ('http_modules', ?)").bind(value).execute(&db).await.unwrap();
+            }
+        };
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')")
+            .execute(&app.db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO products (name, price_cents, cycle, module, ask, config)
+             VALUES ('Web', 500, 'monthly', 'http:panel', 'Domain', '{\"plan\":\"s\"}')",
+        )
+        .execute(&app.db).await.unwrap();
+        let service = |id: i64| {
+            let db = app.db.clone();
+            async move {
+                sqlx::query_as::<_, (String, String)>("SELECT status, data FROM services WHERE id = ?").bind(id).fetch_one(&db).await.unwrap()
+            }
+        };
+
+        set(format!("panel {url} s3cret")).await;
+        let invoice = billing::order(&app, 1, 1, "example.org", "2026-01-01", "", &[]).await.unwrap();
+        billing::mark_paid(&app, invoice, "bank", None).await.unwrap();
+        let (status, data) = service(1).await;
+        assert_eq!(status, "active");
+        assert_eq!(data, r#"{"Benutzer":"u1","Domain":"example.org","Plan":"s"}"#);
+
+        // With the wrong secret the module refuses, the payment stands and the service waits for a retry.
+        set(format!("panel {url} wrong")).await;
+        let invoice = billing::order(&app, 1, 1, "example.net", "2026-01-01", "", &[]).await.unwrap();
+        billing::mark_paid(&app, invoice, "bank", None).await.unwrap();
+        assert_eq!(service(2).await.0, "pending");
+        let failure: String = sqlx::query_scalar("SELECT text FROM activity WHERE text LIKE 'Provisioning failed%'")
+            .fetch_one(&app.db).await.unwrap();
+        assert!(failure.contains("401") && failure.contains("bad signature"), "{failure}");
+
+        set(format!("panel {url} s3cret")).await;
+        billing::service_action(&app, 2, Action::Create, None).await.unwrap();
+        assert_eq!(service(2).await.0, "active");
+
+        // Booked options arrive in the module's configuration, next to the product's own.
+        sqlx::query("INSERT INTO product_options (product_id, name, price_cents) VALUES (1, 'Backup', 200)").execute(&app.db).await.unwrap();
+        let invoice = billing::order(&app, 1, 1, "example.com", "2026-01-01", "", &[1]).await.unwrap();
+        billing::mark_paid(&app, invoice, "bank", None).await.unwrap();
+        assert_eq!(service(3).await.1, r#"{"Benutzer":"u3","Domain":"example.com","Options":["Backup"],"Plan":"s"}"#);
+
+        // A module's own action: name and input reach it, its answer is stored, nobody is mailed.
+        let mails = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap() };
+        let before = mails().await;
+        billing::service_custom(&app, 1, "restart", "now", None).await.unwrap();
+        assert!(service(1).await.1.contains(r#""Last":"restart:now""#));
+        let err = billing::service_custom(&app, 1, "restart", "boom", None).await.unwrap_err();
+        assert!(format!("{err:#}").contains("the module says no"));
+        assert_eq!(mails().await, before);
+    }
+}

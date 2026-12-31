@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ _("News") }}</h1>
+{% for title, body, created_at in posts %}
+<article class="paper">
+  <h2>{{ title }}</h2>
+  <p class="muted">{{ created_at[:10]|date }}</p>
+  <p class="pre">{{ body }}</p>
+</article>
+{% else %}
+<p>{{ _("No news yet.") }}</p>
+{% endfor %}
+{% endblock %}

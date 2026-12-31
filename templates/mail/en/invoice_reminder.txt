@@ -1,0 +1,9 @@
+{{ "Final payment reminder" if last else "Payment reminder" }}: invoice {{ number }}
+
+Hello,
+
+invoice {{ number }} for {{ total_cents|money }} is still unpaid. Please pay it so that your services are not suspended.
+
+{{ base_url }}/invoices/{{ id }}
+
+{{ site }}

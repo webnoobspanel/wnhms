@@ -1,0 +1,859 @@
+//! Walks the real router and templates like a browser would. Catches broken templates,
+//! missing access checks and wrong redirects.
+
+use crate::App;
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use axum::Router;
+use tower::ServiceExt;
+
+/// One browser: remembers its cookies and prefers one language.
+struct Browser {
+    router: Router,
+    cookie: String,
+    accept_language: &'static str,
+    /// API token, sent as `Authorization: Bearer`.
+    bearer: String,
+}
+
+struct Reply {
+    status: StatusCode,
+    location: String,
+    body: String,
+}
+
+impl Browser {
+    fn new(app: &App) -> Self {
+        Self { router: super::router(app.clone()), cookie: String::new(), accept_language: "de-DE,de;q=0.9,en;q=0.5", bearer: String::new() }
+    }
+
+    async fn send(&mut self, method: &str, path: &str, form: &str, origin: Option<&str>) -> Reply {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::COOKIE, &self.cookie)
+            .header(header::ACCEPT_LANGUAGE, self.accept_language)
+            // A body that starts like a multipart upload with the boundary X is sent as one.
+            .header(header::CONTENT_TYPE, if form.starts_with("--X\r\n") { "multipart/form-data; boundary=X" } else { "application/x-www-form-urlencoded" });
+        if !self.bearer.is_empty() {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {}", self.bearer));
+        }
+        if let Some(origin) = origin {
+            req = req.header(header::ORIGIN, origin);
+        }
+        let res = self.router.clone().oneshot(req.body(Body::from(form.to_owned())).unwrap()).await.unwrap();
+        if let Some(set) = res.headers().get(header::SET_COOKIE) {
+            // Replace the cookie of that name, keep the others.
+            let new = set.to_str().unwrap().split(';').next().unwrap();
+            let name = new.split('=').next().unwrap();
+            let mut jar: Vec<&str> = self.cookie.split("; ").filter(|c| !c.is_empty() && c.split('=').next() != Some(name)).collect();
+            jar.push(new);
+            self.cookie = jar.join("; ");
+        }
+        let location = res.headers().get(header::LOCATION).map_or("", |v| v.to_str().unwrap()).to_owned();
+        let status = res.status();
+        let body = String::from_utf8(axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+        Reply { status, location, body }
+    }
+
+    /// GET that must succeed; returns the page.
+    async fn page(&mut self, path: &str) -> String {
+        let r = self.send("GET", path, "", None).await;
+        assert_eq!(r.status, StatusCode::OK, "GET {path}: {}", r.body);
+        r.body
+    }
+
+    /// POST that must redirect; returns where to.
+    async fn post(&mut self, path: &str, form: &str) -> String {
+        let r = self.send("POST", path, form, Some("http://test")).await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "POST {path}: {}", r.body);
+        r.location
+    }
+
+    async fn status(&mut self, method: &str, path: &str) -> StatusCode {
+        self.send(method, path, "", None).await.status
+    }
+}
+
+#[tokio::test]
+async fn full_journey() {
+    let app = crate::test_app().await;
+    let (mut admin, mut client, mut stranger) = (Browser::new(&app), Browser::new(&app), Browser::new(&app));
+
+    // Nobody is logged in yet.
+    assert_eq!(admin.send("GET", "/dashboard", "", None).await.location, "/login");
+    admin.page("/").await;
+    admin.page("/login").await;
+    admin.page("/register").await;
+    let short = admin.send("POST", "/register", "name=Boss&email=boss%40x.de&password=short", None).await;
+    assert!(short.body.contains("mindestens 10 Zeichen"));
+
+    assert_eq!(admin.post("/register", "name=Boss&email=boss%40x.de&password=supersecret1").await, "/dashboard");
+    assert_eq!(admin.status("GET", "/admin").await, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE users SET is_admin = 1").execute(&app.db).await.unwrap();
+
+    // Settings: values are stored, secrets are not echoed back.
+    admin.post("/admin/settings", "company_name=Acme+Hosting&bank_details=IBAN+DE00&smtp_url=smtps%3A%2F%2Fu%3Atopsecret%40h").await;
+    let settings = admin.page("/admin/settings").await;
+    assert!(settings.contains("Acme Hosting") && settings.contains("IBAN DE00"));
+    assert!(!settings.contains("topsecret"));
+    assert_eq!(admin.send("POST", "/admin/settings", "tax_rate=viel", None).await.status, StatusCode::BAD_REQUEST);
+    // A theme changes what it overrides (here the page frame and one style sheet), the rest stays.
+    assert!(!admin.page("/admin").await.contains("theme.css") && admin.status("GET", "/static/theme.css").await == StatusCode::NOT_FOUND);
+    admin.post("/admin/settings", "theme=forest").await;
+    let themed = admin.page("/admin").await;
+    assert!(themed.contains("/static/theme.css?t=forest") && themed.contains("/static/app.css?t=forest") && themed.contains("Acme Hosting"));
+    assert!(admin.page("/static/theme.css").await.contains("--ink") && admin.page("/static/app.css").await.contains(".rail"));
+    admin.post("/admin/settings", "theme=").await;
+    for broken in ["tax_rate=1000", "mail_from=nobody", "smtp_url=nonsense", "theme=nope", "theme=..%2Fstatic"] {
+        assert_eq!(admin.send("POST", "/admin/settings", broken, None).await.status, StatusCode::BAD_REQUEST, "{broken}");
+    }
+    assert_eq!(admin.send("POST", "/admin/settings", "mail_from=Acme+%3Cbilling%40example.com%3E&smtp_url=", None).await.status, StatusCode::SEE_OTHER);
+    admin.post("/admin/settings", "mail_from=").await; // off again: with mail delivery, new accounts confirm their address first
+
+    // Products.
+    let product = "name=Web+S&description=10+GB%0D%0A2+Domains&price=11%2C90&cycle=monthly&module=manual&config=";
+    admin.post("/admin/products", product).await;
+    assert!(admin.page("/admin/products").await.contains("Web S"));
+    assert!(admin.page("/admin/products/1").await.contains("value=\"11.90\""));
+    admin.post("/admin/products/1", &format!("{product}%7B%22plan%22%3A%22s%22%7D&active=1")).await;
+    let bad_config = admin.send("POST", "/admin/products/1", &format!("{product}nope"), None).await;
+    assert_eq!(bad_config.status, StatusCode::BAD_REQUEST);
+    let bad_module = product.replace("module=manual", "module=http%3Anope");
+    assert_eq!(admin.send("POST", "/admin/products", &bad_module, None).await.status, StatusCode::BAD_REQUEST);
+
+    // A client orders.
+    client.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    assert!(client.page("/").await.contains("11,90 €"));
+    assert!(client.page("/order/1").await.contains("Zahlungspflichtig bestellen"));
+    assert_eq!(client.post("/order/1", "").await, "/invoices/1");
+    let invoice = client.page("/invoices/1").await;
+    for expected in [
+        "RE-00001", "Acme Hosting", "Umsatzsteuer 19 %", "1,90 €", "10,00 €", "IBAN DE00", "Verwendungszweck: RE-00001",
+        "<li>10 GB</li>", "<li>2 Domains</li>", "Leistungszeitraum: ",
+    ] {
+        assert!(invoice.contains(expected), "invoice lacks {expected}: {invoice}");
+    }
+    assert!(!invoice.contains("Als bezahlt markieren"), "admin buttons are not for clients");
+
+    // Other people's things don't exist for a stranger, and clients can't use admin actions.
+    stranger.post("/register", "name=Eve&email=eve%40x.de&password=supersecret1").await;
+    for path in ["/invoices/1", "/services/1"] {
+        assert_eq!(stranger.status("GET", path).await, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(stranger.status("POST", "/services/1/cancel").await, StatusCode::NOT_FOUND);
+    assert_eq!(stranger.status("POST", "/invoices/1/pay/stripe").await, StatusCode::NOT_FOUND);
+    for path in ["/admin/invoices/1/paid", "/admin/services/1/create", "/admin/run", "/admin/settings"] {
+        assert_eq!(client.status("POST", path).await, StatusCode::FORBIDDEN, "{path}");
+    }
+    for path in ["/admin", "/admin/invoices", "/admin/clients/1", "/admin/settings", "/admin/emails"] {
+        assert_eq!(client.status("GET", path).await, StatusCode::FORBIDDEN, "{path}");
+    }
+
+    // CSRF: a form posted from another site is refused even with a valid session.
+    // The same server under another of its names is no forgery: the request's Host says so.
+    for (origin, status) in [("http://127.0.0.1:8080", StatusCode::SEE_OTHER), ("https://evil.example", StatusCode::FORBIDDEN)] {
+        let req = Request::builder().method("POST").uri("/lang/de").header(header::HOST, "127.0.0.1:8080").header(header::ORIGIN, origin);
+        assert_eq!(admin.router.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status(), status, "{origin}");
+    }
+    let forged = admin.send("POST", "/admin/invoices/1/paid", "", Some("https://evil.example")).await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+
+    // Payment activates the service.
+    assert_eq!(client.status("POST", "/services/1/cancel").await, StatusCode::BAD_REQUEST, "pending can't be cancelled");
+    assert_eq!(admin.post("/admin/invoices/1/paid", "").await, "/invoices/1");
+    let service = client.page("/services/1").await;
+    assert!(service.contains("aktiv") && service.contains("kündigen"));
+    client.post("/services/1/cancel", "").await;
+    assert!(client.page("/services/1").await.contains("Gekündigt zum"));
+    client.post("/services/1/cancel", "").await;
+    assert!(!client.page("/services/1").await.contains("Gekündigt zum"));
+
+    // Admin service actions respect the state machine.
+    assert_eq!(admin.status("POST", "/admin/services/1/create").await, StatusCode::BAD_REQUEST);
+    admin.post("/admin/services/1/suspend", "").await;
+    assert!(client.page("/dashboard").await.contains("gesperrt"));
+    admin.post("/admin/services/1/unsuspend", "").await;
+    // The admin sets a negotiated price and a later due date by hand; a client cannot.
+    let (was_price, was_due): (i64, String) = sqlx::query_as("SELECT price_cents, next_due FROM services WHERE id = 1").fetch_one(&app.db).await.unwrap();
+    assert_eq!(client.send("POST", "/admin/services/1/billing", "price=1&next_due=2031-03-01", None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(admin.send("POST", "/admin/services/1/billing", "price=9%2C90&next_due=2031-02-30", None).await.status, StatusCode::BAD_REQUEST);
+    admin.post("/admin/services/1/billing", "price=9%2C90&next_due=2031-03-01").await;
+    // Invoice numbers never change, so neither does their prefix once there are invoices.
+    assert_eq!(admin.send("POST", "/admin/settings", "invoice_prefix=R2027-", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(admin.send("POST", "/admin/settings", "invoice_prefix=RE-&company_name=Acme+Hosting", None).await.status, StatusCode::SEE_OTHER);
+    // The admin hands a service to another module, but only to one that exists.
+    assert_eq!(client.send("POST", "/admin/services/1/module", "module=manual", None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(admin.send("POST", "/admin/services/1/module", "module=http%3Anowhere", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(admin.post("/admin/services/1/module", "module=manual").await, "/services/1");
+    assert!(admin.page("/services/1").await.contains("action=\"&#x2f;admin&#x2f;services&#x2f;1&#x2f;module\"") || admin.page("/services/1").await.contains("/admin/services/1/module"));
+    assert!(!client.page("/services/1").await.contains("services/1/module"));
+    let set = admin.page("/services/1").await;
+    assert!(set.contains("9,90") && set.contains("01.03.2031") && set.contains("value=\"9.90\""), "{set}");
+    admin.post("/admin/services/1/billing", &format!("price={}.{:02}&next_due={was_due}", was_price / 100, was_price % 100)).await;
+
+    // Actions a module offers to the client show up as buttons; nothing else can be invoked.
+    sqlx::query(r#"UPDATE services SET data = '{"Login":"u1","_actions":[{"name":"restart","label":"Restart"},{"name":"add-domain","label":"Add a domain","ask":"Domain"}]}' WHERE id = 1"#)
+        .execute(&app.db).await.unwrap();
+    let service = client.page("/services/1").await;
+    assert!(service.contains("/services/1/action/restart") && service.contains("Domain hinzufügen") && !service.contains("_actions"));
+    assert_eq!(client.post("/services/1/action/add-domain", "input=shop.example.com").await, "/services/1");
+    assert_eq!(client.send("POST", "/services/1/action/format-disk", "input=", None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(stranger.send("POST", "/services/1/action/restart", "input=", None).await.status, StatusCode::NOT_FOUND);
+    assert!(admin.page("/admin/log").await.contains("add-domain shop.example.com"));
+
+    // Tickets.
+    assert_eq!(client.post("/tickets", "subject=Hilfe&body=Geht+nicht").await, "/tickets/1");
+    assert_eq!(stranger.status("GET", "/tickets/1").await, StatusCode::NOT_FOUND);
+    assert_eq!(stranger.send("POST", "/tickets/1", "body=Hi", None).await.status, StatusCode::NOT_FOUND);
+    admin.post("/tickets/1", "body=Schon+erledigt").await;
+    let ticket = client.page("/tickets/1").await;
+    assert!(ticket.contains("beantwortet") && ticket.contains("Boss (Support)"));
+    client.post("/tickets/1", "body=Danke&close=1").await;
+    assert!(admin.page("/admin/tickets?status=closed").await.contains("Hilfe"));
+    assert!(!admin.page("/admin/tickets?status=open").await.contains("Hilfe"));
+
+    // Manual invoice and cancelling it.
+    assert_eq!(admin.post("/admin/clients/2/invoice", "description=Einrichtung&amount=49").await, "/invoices/2");
+    assert!(admin.page("/invoices/2").await.contains("Als bezahlt markieren"));
+    admin.post("/admin/invoices/2/cancel", "").await;
+    let cancelled = client.page("/invoices/2").await;
+    assert!(cancelled.contains("storniert") && cancelled.contains("Storniert durch") && cancelled.contains("RE-00003"));
+    let document = client.page("/invoices/3").await;
+    assert!(document.contains("Stornorechnung RE-00003") && document.contains("-49,00 €") && !document.contains("Bezahlen per"));
+    assert_eq!(admin.status("POST", "/admin/invoices/3/paid").await, StatusCode::SEE_OTHER, "no-op on a cancellation document");
+    assert!(client.page("/invoices/3").await.contains("Stornorechnung"));
+
+    // Products that ask a question and carry a setup fee; the admin orders one for the client.
+    admin.post("/admin/products", "name=Domain+.de&description=&price=12&cycle=yearly&module=manual&ask=Domain&setup=5").await;
+    let order_page = client.page("/order/2").await;
+    assert!(order_page.contains("name=\"label\"") && order_page.contains("17,00 €"));
+    assert_eq!(client.send("POST", "/order/2", "label=+", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(admin.post("/admin/clients/2/order", "product_id=2&label=example.org").await, "/invoices/4");
+    let invoice = client.page("/invoices/4").await;
+    assert!(invoice.contains("Domain .de – example.org") && invoice.contains("Einrichtungsgebühr"));
+    admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=&address=").await;
+    let taken = admin.send("POST", "/admin/clients/2", "name=Kim&email=eve%40x.de&company=&address=", None).await;
+    assert_eq!(taken.status, StatusCode::BAD_REQUEST);
+    let log = admin.page("/admin/log").await;
+    assert!(log.contains("Invoice RE-00001 paid (manual)") && log.contains("Boss"), "the log is in the install's language");
+
+    // Small business (§ 19 UStG): new invoices carry no VAT and say why; old ones keep theirs.
+    admin.post("/admin/settings", "small_business=1").await;
+    assert!(admin.page("/admin/settings").await.contains("Kleinunternehmerregelung"));
+    assert!(client.page("/").await.contains("§ 19 UStG"));
+    assert_eq!(client.post("/order/1", "").await, "/invoices/5");
+    let invoice = client.page("/invoices/5").await;
+    assert!(invoice.contains("Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.") && !invoice.contains("Umsatzsteuer 19 %"));
+    assert!(client.page("/invoices/1").await.contains("Umsatzsteuer 19 %"));
+    admin.post("/admin/settings", "small_business=0").await;
+
+    // Shop categories and promo codes through the pages.
+    admin.post("/admin/products/2", "name=Domain+.de&description=&price=12&cycle=yearly&module=manual&ask=Domain&setup=5&category=Domains&active=1").await;
+    assert!(client.page("/").await.contains("<h2>Domains</h2>"));
+    assert!(!client.page("/order/1").await.contains("name=\"promo\""), "no field while there are no codes");
+    admin.post("/admin/promos", "code=hallo10&percent=10&max_uses=").await;
+    assert_eq!(admin.send("POST", "/admin/promos", "code=HALLO10&percent=10", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(admin.send("POST", "/admin/promos", "code=x&percent=0", None).await.status, StatusCode::BAD_REQUEST);
+    assert!(admin.page("/admin/promos").await.contains("HALLO10"));
+    assert!(client.page("/order/1").await.contains("name=\"promo\""));
+    let unknown = client.send("POST", "/order/1", "promo=nope", None).await;
+    assert!(unknown.status == StatusCode::BAD_REQUEST && unknown.body.contains("nicht gültig"));
+    admin.post("/admin/promos/HALLO10/toggle", "").await;
+    assert_eq!(client.send("POST", "/order/1", "promo=hallo10", None).await.status, StatusCode::BAD_REQUEST, "switched off");
+    admin.post("/admin/promos/HALLO10/toggle", "").await;
+
+    // Refund: a paid invoice gets its cancellation document too and drops out of the income.
+    assert_eq!(client.status("POST", "/admin/invoices/4/refund").await, StatusCode::FORBIDDEN);
+    admin.post("/admin/invoices/4/paid", "").await;
+    assert!(admin.page("/invoices/4").await.contains("Rechnung stornieren und erstatten"));
+    admin.post("/admin/invoices/4/refund", "").await;
+    let refunded = client.page("/invoices/4").await;
+    assert!(refunded.contains("Storniert durch") && refunded.contains("die Zahlung wird erstattet"));
+    let received: i64 = sqlx::query_scalar("SELECT sum(total_cents) FROM invoices WHERE status = 'paid'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(received, 1190, "only invoice 1 still counts as paid");
+
+    // Reports, the bookkeeping CSV and the client's own data export.
+    assert!(admin.page("/admin/reports").await.contains(".csv"));
+    let month: String = sqlx::query_scalar("SELECT strftime('%Y-%m', 'now')").fetch_one(&app.db).await.unwrap();
+    let csv = admin.page(&format!("/admin/reports/{month}.csv")).await;
+    assert!(csv.contains("\"Nummer\";\"Datum\"") && csv.contains("\"RE-00001\";") && csv.contains(";10,00;19,00;1,90;11,90;\"bezahlt\""), "{csv}");
+    assert!(csv.contains("-49,00;\"storniert\";\"\";\"\";\"RE-00002\""), "{csv}");
+    assert_eq!(client.status("GET", &format!("/admin/reports/{month}.csv")).await, StatusCode::FORBIDDEN);
+    assert_eq!(super::admin::csv_cell("=1+1 \"x\""), "\"'=1+1 \"\"x\"\"\"");
+    let export: serde_json::Value = serde_json::from_str(&client.page("/profile/export").await).unwrap();
+    assert_eq!(export["profile"]["email"], "kim@x.de");
+    assert_eq!(export["invoices"].as_array().unwrap().len(), 6);
+    assert!(export["my_ticket_messages"].to_string().contains("Geht nicht") && !export.to_string().contains("Schon erledigt"));
+
+    // The JSON API: bearer token made in the admin area.
+    let mut script = Browser::new(&app);
+    assert_eq!(script.status("GET", "/api/v1/invoices").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(client.send("POST", "/admin/api", "name=x", None).await.status, StatusCode::FORBIDDEN);
+    let made = admin.send("POST", "/admin/api", "name=Monitoring", Some("http://test")).await;
+    script.bearer = made.body.split("id=\"new-token\">").nth(1).unwrap().split('<').next().unwrap().to_owned();
+    assert_eq!(script.bearer.len(), 64);
+    let unpaid: serde_json::Value = serde_json::from_str(&script.page("/api/v1/invoices?status=unpaid&client=2").await).unwrap();
+    assert_eq!(unpaid["rows"][0]["number"], "RE-00005");
+    assert_eq!(unpaid["rows"][0]["total_cents"], 1190);
+    let paid = script.send("POST", "/api/v1/invoices/5/paid", "", None).await;
+    assert_eq!((paid.status, paid.body.as_str()), (StatusCode::OK, r#"{"id":5,"status":"paid"}"#));
+    let wrong_state = script.send("POST", "/api/v1/services/1/create", "", None).await;
+    assert!(wrong_state.status == StatusCode::BAD_REQUEST && wrong_state.body.starts_with(r#"{"error":"#), "{}", wrong_state.body);
+    assert_eq!(script.status("POST", "/api/v1/invoices/999/paid").await, StatusCode::NOT_FOUND);
+    assert!(script.page("/api/v1/clients").await.contains("kim@x.de") && script.page("/api/v1/products").await.contains("Web S"));
+    for path in ["/api/v1/services?status=active", "/api/v1/tickets"] {
+        script.page(path).await;
+    }
+    let token_id: i64 = sqlx::query_scalar("SELECT id FROM api_tokens").fetch_one(&app.db).await.unwrap();
+    admin.post(&format!("/admin/api/{token_id}/delete"), "").await;
+    assert_eq!(script.status("GET", "/api/v1/invoices").await, StatusCode::UNAUTHORIZED, "deleted tokens stop working");
+
+    // Legal pages are linked everywhere, and ordering needs consent to them.
+    admin.post("/admin/settings", "legal_links=Impressum+https%3A%2F%2Fx.de%2Fimpressum%0D%0AAGB+und+Widerruf+https%3A%2F%2Fx.de%2Fagb").await;
+    let order_page = client.page("/order/1").await;
+    assert!(order_page.contains("name=\"accept\"") && order_page.contains(">AGB und Widerruf</a>"));
+    assert_eq!(client.send("POST", "/order/1", "", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(client.post("/order/1", "accept=1").await, "/invoices/7");
+    admin.post("/admin/settings", "legal_links=").await;
+
+    // Languages: English for an English browser, and the switch overrides the browser.
+    let mut tourist = Browser::new(&app);
+    tourist.accept_language = "en-GB,en;q=0.9";
+    let home = tourist.page("/").await;
+    assert!(home.contains("Log in") && home.contains("€11.90") && home.contains("lang=\"en\""));
+    assert_eq!(tourist.send("POST", "/lang/de", "", Some("http://test")).await.status, StatusCode::SEE_OTHER);
+    assert!(tourist.page("/").await.contains("Anmelden"));
+    assert_eq!(admin.status("GET", "/admin/reports/2026-1%22.csv").await, StatusCode::NOT_FOUND);
+    // German with "du": only the texts that differ, the rest and the formats come from German.
+    let mut buddy = Browser::new(&app);
+    buddy.send("POST", "/lang/de-du", "", Some("http://test")).await;
+    buddy.post("/register", "name=Jo&email=jo%40x.de&password=supersecret1").await;
+    let dashboard = buddy.page("/dashboard").await;
+    assert!(dashboard.contains("Du hast noch keine Dienste.") && dashboard.contains("Kundenbereich") && dashboard.contains("<html lang=\"de\">"));
+    let welcome: String = sqlx::query_scalar("SELECT body FROM emails WHERE to_addr = 'jo@x.de'").fetch_one(&app.db).await.unwrap();
+    assert!(welcome.contains("dein Kundenkonto"), "{welcome}");
+
+    // With mail delivery set up, a new account confirms its address before it can order.
+    admin.post("/admin/settings", "mail_from=billing%40x.de").await;
+    assert!(buddy.page("/dashboard").await.contains("Bitte bestätige zuerst deine E-Mail-Adresse"));
+    assert_eq!(buddy.send("POST", "/order/1", "", None).await.status, StatusCode::BAD_REQUEST);
+    buddy.post("/verify", "").await;
+    let mail: String = sqlx::query_scalar("SELECT body FROM emails WHERE to_addr = 'jo@x.de' ORDER BY id DESC").fetch_one(&app.db).await.unwrap();
+    let link = mail.split("http://test").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
+    assert_eq!(buddy.send("GET", "/verify/0000", "", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(buddy.send("GET", &link, "", None).await.location, "/dashboard");
+    assert!(!buddy.page("/dashboard").await.contains("E-Mail-Adresse"));
+    assert_eq!(buddy.send("GET", &link, "", None).await.status, StatusCode::BAD_REQUEST, "the link works once");
+    assert_eq!(buddy.send("POST", "/order/1", "", Some("http://test")).await.status, StatusCode::SEE_OTHER);
+
+    // Changing the email address: the new one proves itself through a link, then replaces the old one.
+    let wrong = buddy.send("POST", "/profile/email", "email=jo2%40x.de&current=nope", None).await;
+    assert!(wrong.body.contains("stimmt nicht"));
+    assert!(buddy.send("POST", "/profile/email", "email=kim%40x.de&current=supersecret1", None).await.body.contains("schon registriert"));
+    let asked = buddy.send("POST", "/profile/email", "email=jo2%40x.de&current=supersecret1", None).await;
+    assert!(asked.body.contains("Link an jo2@x.de geschickt"));
+    let mail: String = sqlx::query_scalar("SELECT body FROM emails WHERE to_addr = 'jo2@x.de'").fetch_one(&app.db).await.unwrap();
+    let link = mail.split("http://test").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
+    assert!(buddy.page("/profile").await.contains("placeholder=\"jo@x.de\""), "unchanged until confirmed");
+    let notice: String = sqlx::query_scalar("SELECT body FROM emails WHERE to_addr = 'jo@x.de' ORDER BY id DESC").fetch_one(&app.db).await.unwrap();
+    assert!(notice.contains("jo2@x.de"), "the old address is told: {notice}");
+    buddy.send("GET", &link, "", None).await;
+    assert!(buddy.page("/profile").await.contains("placeholder=\"jo2@x.de\""));
+    admin.post("/admin/settings", "mail_from=").await;
+    buddy.post("/profile/email", "email=jo3%40x.de&current=supersecret1").await;
+    assert!(buddy.page("/profile").await.contains("placeholder=\"jo3@x.de\""), "without mail delivery it changes at once");
+    tourist.send("POST", "/lang/xx", "", Some("http://test")).await;
+    assert!(tourist.page("/").await.contains("Log in"), "unknown languages fall back");
+
+    // Plan change through the page: a cheaper plan of the same kind applies at once.
+    admin.post("/admin/products", "name=Web+XS&description=1+GB&price=5&cycle=monthly&module=manual&config=").await;
+    let xs: i64 = sqlx::query_scalar("SELECT max(id) FROM products").fetch_one(&app.db).await.unwrap();
+    let service = client.page("/services/1").await;
+    assert!(service.contains("Web XS (5,00"), "{service}");
+    assert_eq!(stranger.send("POST", "/services/1/plan", &format!("product_id={xs}"), None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(client.send("POST", "/services/1/plan", "product_id=999", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(client.post("/services/1/plan", &format!("product_id={xs}")).await, "/services/1");
+    assert!(client.page("/services/1").await.contains("<h1>Web XS"));
+
+    // Reverse charge: the admin switches it on for a checked VAT ID; a changed VAT ID switches it off.
+    admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=Kim+GmbH&address=Wien&vat_id=ATU12345678&reverse_charge=1").await;
+    let net = admin.post("/admin/clients/2/invoice", "description=Beratung&amount=119").await;
+    let page = client.page(&net).await;
+    assert!(page.contains("Steuerschuldnerschaft des Leistungsempfängers") && page.contains("USt-IdNr.: ATU12345678"), "{page}");
+    assert!(page.contains("100,00 €") && !page.contains("119,00 €") && !page.contains("Umsatzsteuer 19"));
+    client.post("/profile", "name=Kim&company=Kim+GmbH&address=Wien&vat_id=ATU99999999").await;
+    let on: bool = sqlx::query_scalar("SELECT reverse_charge FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
+    assert!(!on);
+
+    // Credit: the admin books it, the client pays an invoice with it; too little is refused.
+    let bill = admin.post("/admin/clients/2/invoice", "description=Extra&amount=30").await;
+    admin.post("/admin/clients/2/credit", "amount=29,99&note=%C3%9Cberweisung").await;
+    assert_eq!(client.send("POST", &format!("{bill}/credit"), "", None).await.status, StatusCode::BAD_REQUEST);
+    assert!(!client.page(&bill).await.contains("Mit Guthaben bezahlen"));
+    admin.post("/admin/clients/2/credit", "amount=10&note=bar").await;
+    assert!(client.page("/dashboard").await.contains("Guthaben: 39,99 €"));
+    assert!(client.page(&bill).await.contains("Mit Guthaben bezahlen"));
+    assert_eq!(stranger.send("POST", &format!("{bill}/credit"), "", None).await.status, StatusCode::NOT_FOUND);
+    client.post(&format!("{bill}/credit"), "").await;
+    assert!(client.page(&bill).await.contains("bezahlt") && admin.page("/admin/clients/2").await.contains("Guthaben: 9,99 €"));
+    assert_eq!(admin.send("POST", "/admin/clients/2/credit", "amount=10&note=x&take=1", None).await.status, StatusCode::BAD_REQUEST);
+
+    // Notes of the team stay on the admin's page.
+    admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=Kim+GmbH&address=Wien&notes=ruft+gern+an").await;
+    assert!(admin.page("/admin/clients/2").await.contains("ruft gern an"));
+    assert!(!client.page("/profile").await.contains("ruft gern an") && !client.page("/dashboard").await.contains("ruft gern an"));
+
+    // The client list can be searched.
+    let found = admin.page("/admin/clients?q=KIM").await;
+    assert!(found.contains("/admin/clients/2") && !found.contains("/admin/clients/1\""), "{found}");
+
+    // SEPA direct debit: off until set up; then a mandate, a collection file, and the money arriving.
+    assert_eq!(client.send("POST", "/profile/sepa", "holder=Kim&iban=DE89370400440532013000&accept=1", None).await.status, StatusCode::NOT_FOUND);
+    admin.post("/admin/settings", "sepa_creditor_id=DE98ZZZ09999999999&sepa_iban=DE02120300000000202051").await;
+    assert_eq!(client.send("POST", "/profile/sepa", "holder=Kim&iban=DE89370400440532013001&accept=1", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(client.send("POST", "/profile/sepa", "holder=Kim&iban=DE89370400440532013000", None).await.status, StatusCode::BAD_REQUEST);
+    client.post("/profile/sepa", "holder=Kim+M%C3%BCller&iban=de89+3704+0044+0532+0130+00&accept=1").await;
+    assert!(client.page("/profile").await.contains("DE89 … 3000"));
+    let debit = admin.post("/admin/clients/2/invoice", "description=Wartung&amount=20").await;
+    let mail: String = sqlx::query_scalar("SELECT body FROM emails ORDER BY id DESC").fetch_one(&app.db).await.unwrap();
+    assert!(mail.contains("per SEPA-Lastschrift") && mail.contains("DE98ZZZ09999999999"), "{mail}");
+    let page = client.page(&debit).await;
+    assert!(page.contains("per SEPA-Lastschrift vom Konto DE89 … 3000") && !page.contains("Bezahlen per") && !page.contains("Mit Guthaben bezahlen"));
+    assert!(admin.page("/admin/sepa").await.contains("Wartet auf Einzug"));
+    assert_eq!(admin.send("POST", "/admin/sepa", "collect_on=2020-01-01", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(client.send("POST", "/admin/sepa", "collect_on=2999-01-01", None).await.status, StatusCode::FORBIDDEN);
+    admin.post("/admin/sepa", "collect_on=2999-01-01").await;
+    let xml = admin.page("/admin/sepa/1.xml").await;
+    assert!(xml.contains("<ReqdColltnDt>2999-01-01</ReqdColltnDt>") && xml.contains("<Nm>Kim Mueller</Nm>") && xml.contains("<InstdAmt Ccy=\"EUR\">"), "{xml}");
+    assert_eq!(client.send("GET", "/admin/sepa/1.xml", "", None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(admin.send("POST", "/admin/sepa", "collect_on=2999-01-01", None).await.status, StatusCode::BAD_REQUEST, "nothing left to collect");
+    admin.post("/admin/sepa/1/paid", "").await;
+    assert!(client.page(&debit).await.contains("bezahlt"));
+    client.post("/profile/sepa/revoke", "").await;
+    assert!(!client.page("/profile").await.contains("DE89 … 3000"));
+
+    // A service message goes to every client with a running service, not to the others.
+    admin.post("/admin/emails", "subject=Wartung+am+Sonntag&body=Kurz+offline.").await;
+    let to: Vec<String> = sqlx::query_scalar("SELECT to_addr FROM emails WHERE subject = 'Wartung am Sonntag' ORDER BY to_addr").fetch_all(&app.db).await.unwrap();
+    assert_eq!(to, ["kim@x.de"]);
+    assert_eq!(client.send("POST", "/admin/emails", "subject=a&body=b", None).await.status, StatusCode::FORBIDDEN);
+
+    // Product options: the admin adds one, the client ticks it, and it is on the invoice and in the price.
+    admin.post("/admin/products/1/options", "name=Backup&price=2").await;
+    assert!(admin.page("/admin/products/1").await.contains("Backup"));
+    assert!(client.page("/order/1").await.contains("name=\"option_1\""));
+    let (plain, ticked) = (client.page("/order/1").await, client.page("/order/1?option_1=1").await);
+    let due = |page: &str| page.split("Heute fällig").nth(1).unwrap().split("</tr>").next().unwrap().to_string();
+    assert!(ticked.contains("value=\"1\" checked") && due(&plain) != due(&ticked), "the total follows the ticked options: {}", due(&ticked));
+    let with_option = client.post("/order/1", "accept=1&option_1=1").await;
+    let page = client.page(&with_option).await;
+    assert!(page.contains("+ Backup"), "{page}");
+    let booked: i64 = sqlx::query_scalar("SELECT max(id) FROM services").fetch_one(&app.db).await.unwrap();
+    assert!(client.page(&format!("/services/{booked}")).await.contains("<td>Backup</td>"));
+    assert_eq!(client.send("POST", "/order/1", "accept=1&option_99=1", None).await.status, StatusCode::BAD_REQUEST);
+    admin.post("/admin/products/1/options/1/toggle", "").await;
+    assert!(!client.page("/order/1").await.contains("option_1"));
+
+    // The public cancellation form (German law): works without login, confirms by mail, lands with the team.
+    let mut visitor = Browser::new(&app);
+    assert!(visitor.page("/").await.contains("Verträge hier kündigen"));
+    assert!(visitor.page("/cancel").await.contains("Jetzt kündigen"));
+    assert_eq!(visitor.send("POST", "/cancel", "name=Kim&email=nope&contract=Web", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(visitor.page("/health").await, "ok");
+    // Programs that fill in the hidden field get nowhere, here and when registering.
+    assert_eq!(visitor.send("POST", "/cancel", "name=Bot&email=bot%40x.de&contract=Web&hp_note=x", None).await.status, StatusCode::BAD_REQUEST);
+    assert!(visitor.send("POST", "/register", "name=Bot&email=bot%40x.de&password=supersecret1&hp_note=x", None).await.body.contains("versteckte Feld"));
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users WHERE email = 'bot@x.de'").fetch_one(&app.db).await.unwrap(), 0);
+    let done = visitor.send("POST", "/cancel", "name=Kim+M&email=kim%40x.de&contract=Web+S+example.org&extraordinary=0&reason=&wanted=2027-03-31", None).await;
+    assert!(done.status == StatusCode::OK && done.body.contains("Ihre Kündigung ist eingegangen") && done.body.contains("31.03.2027"), "{}", done.body);
+    let mail: (String, String) = sqlx::query_as("SELECT subject, body FROM emails WHERE to_addr = 'kim@x.de' ORDER BY id DESC").fetch_one(&app.db).await.unwrap();
+    assert!(mail.0.contains("Eingangsbestätigung") && mail.1.contains("Web S example.org") && mail.1.contains("31.03.2027"), "{mail:?}");
+    for _ in 0..4 {
+        visitor.send("POST", "/cancel", "name=Kim+M&email=kim%40x.de&contract=Nochmal", None).await;
+    }
+    let (mails, recorded): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM emails WHERE to_addr = 'kim@x.de' AND subject LIKE 'Eingangsbest%'), (SELECT count(*) FROM cancellations)",
+    )
+    .fetch_one(&app.db).await.unwrap();
+    assert_eq!((mails, recorded), (3, 5), "nobody can be buried in confirmations, but every cancellation is recorded");
+    // A withdrawal goes through the same form, worded as one, and is confirmed as one.
+    assert!(visitor.page("/withdraw").await.contains("Widerruf bestätigen"));
+    let withdrawn = visitor.send("POST", "/cancel", "name=Ole&email=ole%40x.de&contract=Web+S&withdrawal=1&extraordinary=1", None).await;
+    assert!(withdrawn.status == StatusCode::OK && withdrawn.body.contains("Ich widerrufe diesen Vertrag."), "{}", withdrawn.body);
+    let mailed: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE to_addr = 'ole@x.de' AND subject = 'Eingangsbestätigung Ihres Widerrufs' AND body LIKE '%Ich widerrufe%'")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(mailed, 1);
+    assert!(admin.page("/admin/cancellations").await.contains("<strong>Widerruf</strong>"));
+    let list = admin.page("/admin/cancellations").await;
+    assert!(list.contains("Web S example.org") && list.contains("/admin/clients/2"), "{list}");
+    admin.post("/admin/cancellations/1/done", "").await;
+    assert!(admin.page("/admin/cancellations").await.contains("Wieder öffnen"));
+    assert_eq!(client.send("GET", "/admin/cancellations", "", None).await.status, StatusCode::FORBIDDEN);
+
+    // Support staff: tickets and looking clients up, nothing else of the administration.
+    let jo: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = 'jo3@x.de'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(buddy.status("GET", "/admin/tickets").await, StatusCode::FORBIDDEN);
+    assert_eq!(buddy.status("GET", "/tickets/1").await, StatusCode::NOT_FOUND);
+    admin.post(&format!("/admin/clients/{jo}"), "name=Jo&email=jo3%40x.de&company=&address=&is_support=1").await;
+    assert!(buddy.page("/dashboard").await.contains("/admin/tickets") && !buddy.page("/dashboard").await.contains("/admin/settings"));
+    assert!(buddy.page("/admin/tickets").await.contains("/tickets/1") && buddy.page("/admin/clients").await.contains("/admin/clients/2"));
+    let looked_up = buddy.page("/admin/clients/2").await;
+    assert!(looked_up.contains("kim@x.de") && looked_up.contains("ruft gern an") && !looked_up.contains("<form class=\"stack\""), "{looked_up}");
+    assert!(!looked_up.contains("href=\"/services/") && !looked_up.contains("href=\"/invoices/"));
+    // A file on a ticket: stored with a tamed name, downloadable by both sides and nobody else,
+    // and only ever as a download.
+    let upload = |name: &str, content: &str| format!("--X\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: text/html\r\n\r\n{content}\r\n--X--\r\n");
+    let sent = client.send("POST", "/tickets/1/file", &upload("../Bild schirm<1>.html", "<script>alert(1)</script>"), None).await;
+    assert_eq!((sent.status, sent.location.as_str()), (StatusCode::SEE_OTHER, "/tickets/1"), "{}", sent.body);
+    let (file_id, name): (i64, String) = sqlx::query_as("SELECT id, file_name FROM ticket_messages WHERE file IS NOT NULL").fetch_one(&app.db).await.unwrap();
+    assert_eq!(name, "Bild_schirm_1_.html");
+    assert!(buddy.page("/tickets/1").await.contains(&format!("/tickets/1/files/{file_id}\">Bild_schirm_1_.html</a> (1 kB)")));
+    let got = buddy.send("GET", &format!("/tickets/1/files/{file_id}"), "", None).await;
+    assert_eq!((got.status, got.body.as_str()), (StatusCode::OK, "<script>alert(1)</script>"));
+    assert_eq!(stranger.status("GET", &format!("/tickets/1/files/{file_id}")).await, StatusCode::NOT_FOUND);
+    assert_eq!(client.send("POST", "/tickets/1/file", &upload("", ""), None).await.status, StatusCode::BAD_REQUEST);
+    let big = "x".repeat(6 * 1024 * 1024);
+    assert_eq!(client.send("POST", "/tickets/1/file", &upload("big.log", &big), None).await.status, StatusCode::BAD_REQUEST);
+
+    // Reply templates: the team inserts one into what is typed so far; nothing is sent by that.
+    admin.post("/admin/settings", "reply_templates=DNS%0D%0ADie+Nameserver+lauten+ns1.x.de%0D%0A---%0D%0AGru%C3%9F%0D%0AViele+Gr%C3%BC%C3%9Fe%0D%0A%0D%0ADas+Team").await;
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM ticket_messages").fetch_one(&app.db).await.unwrap();
+    let drafted = buddy.send("POST", "/tickets/1", "body=Hallo+Kim&template=1&insert=1", None).await;
+    assert!(drafted.status == StatusCode::OK && drafted.body.contains("Hallo Kim\n\nViele Grüße\n\nDas Team</textarea>"), "{}", drafted.body);
+    assert_eq!(messages, sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ticket_messages").fetch_one(&app.db).await.unwrap());
+    assert!(!client.page("/tickets/1").await.contains("Antwortbaustein"), "clients get no templates");
+    assert!(!client.send("POST", "/tickets/1", "body=x&template=0&insert=1", None).await.body.contains("Nameserver"));
+    buddy.post("/tickets/1", "body=Support+hier").await;
+    assert!(client.page("/tickets/1").await.contains("Support hier"));
+    for path in ["/admin", "/admin/settings", "/admin/invoices", "/admin/services", "/admin/api", "/admin/log", "/admin/emails", "/admin/sepa", "/admin/cancellations"] {
+        assert_eq!(buddy.status("GET", path).await, StatusCode::FORBIDDEN, "{path}");
+    }
+    assert_eq!(buddy.send("POST", "/admin/clients/2", "name=X&email=x%40x.de&company=&address=", None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(buddy.send("POST", "/admin/clients/2/credit", "amount=5&note=x", None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(buddy.status("GET", "/services/1").await, StatusCode::NOT_FOUND);
+    assert_eq!(buddy.status("GET", "/invoices/1").await, StatusCode::NOT_FOUND);
+    admin.post(&format!("/admin/clients/{jo}"), "name=Jo&email=jo3%40x.de&company=&address=").await;
+    assert_eq!(buddy.status("GET", "/admin/tickets").await, StatusCode::FORBIDDEN, "the role can be taken away again");
+
+    // Closing an account: not while something runs; afterwards the personal data is gone, the invoices stay.
+    assert!(client.send("POST", "/profile/close", "current=nope", None).await.body.contains("stimmt nicht"));
+    let (kim_email, kim_password): (String, String) = sqlx::query_as("SELECT email, password_hash FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
+    assert_eq!(admin.send("POST", "/admin/clients/2/close", "", None).await.status, StatusCode::BAD_REQUEST, "services are still running");
+    assert_eq!(admin.send("POST", "/admin/clients/1/close", "", None).await.status, StatusCode::BAD_REQUEST, "never the team");
+    let mut leaver = Browser::new(&app);
+    leaver.post("/register", "name=Lea+Weg&email=lea%40x.de&password=supersecret1").await;
+    let lea: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = 'lea@x.de'").fetch_one(&app.db).await.unwrap();
+    let bill = crate::billing::manual_invoice(&app, lea, "Beratung", 1000, "2026-01-01").await.unwrap();
+    leaver.post("/tickets", "subject=Frage&body=Geheim").await;
+    assert!(leaver.send("POST", "/profile/close", "current=supersecret1", None).await.body.contains("noch nicht geschlossen"), "an invoice is open");
+    admin.post(&format!("/admin/invoices/{bill}/paid"), "").await;
+    assert_eq!(leaver.post("/profile/close", "current=supersecret1").await, "/");
+    assert_eq!(leaver.status("GET", "/dashboard").await, StatusCode::SEE_OTHER, "logged out");
+    let left: (String, String, i64, i64) = sqlx::query_as(
+        "SELECT email, name, (SELECT count(*) FROM tickets WHERE user_id = ?1), (SELECT count(*) FROM emails WHERE to_addr = 'lea@x.de') FROM users WHERE id = ?1",
+    )
+    .bind(lea).fetch_one(&app.db).await.unwrap();
+    assert_eq!(left, (format!("closed-{lea}@invalid"), format!("#{lea}"), 0, 0));
+    assert!(admin.page(&format!("/invoices/{bill}")).await.contains("Lea Weg"), "the invoice keeps who it was written to");
+    let mut again = Browser::new(&app);
+    assert!(!again.send("POST", "/login", "email=lea%40x.de&password=supersecret1", None).await.body.contains("Kundenbereich"));
+    assert_eq!(again.post("/register", "name=Lea&email=lea%40x.de&password=supersecret1").await, "/dashboard", "the address is free again");
+    assert_eq!((kim_email, kim_password), sqlx::query_as("SELECT email, password_hash FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap());
+
+    // The invoice as a PDF: for its client and the admin, nobody else; mails about invoices carry it.
+    let pdf = client.send("GET", &format!("{with_option}/pdf"), "", None).await;
+    assert!(pdf.status == StatusCode::OK && pdf.body.starts_with("%PDF-1.4") && pdf.body.contains("/Type /Page "), "{}", &pdf.body[..pdf.body.len().min(300)]);
+    assert_eq!(stranger.status("GET", "/invoices/1/pdf").await, StatusCode::NOT_FOUND);
+    assert!(admin.send("GET", "/invoices/1/pdf", "", None).await.body.starts_with("%PDF"));
+    // No e-invoice while the company's details are missing: the admin reads which, the client nothing.
+    assert_eq!(client.status("GET", &format!("{with_option}/xml")).await, StatusCode::BAD_REQUEST);
+    assert!(admin.page(&with_option).await.contains("Für eine E-Rechnung fehlen Angaben") && !client.page(&with_option).await.contains("E-Rechnung"));
+    assert_eq!(stranger.status("GET", "/invoices/1/xml").await, StatusCode::NOT_FOUND);
+    let attached: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE invoice_id IS NOT NULL AND subject LIKE 'Neue Rechnung%'").fetch_one(&app.db).await.unwrap();
+    assert!(attached > 0);
+
+    // News: the menu links to them once there are some, and the client area points to a fresh post.
+    assert!(!visitor.page("/").await.contains("href=\"/news\""));
+    admin.post("/admin/news", "title=Wartung+am+Sonntag&body=Von+2+bis+4+Uhr.%0A%3Cb%3EKurz%3C%2Fb%3E").await;
+    assert!(visitor.page("/").await.contains("href=\"/news\""));
+    let news = visitor.page("/news").await;
+    assert!(news.contains("Wartung am Sonntag") && news.contains("&lt;b&gt;Kurz") && !news.contains("<b>Kurz"), "{news}");
+    assert!(client.page("/dashboard").await.contains("Wartung am Sonntag"));
+    assert_eq!(client.send("POST", "/admin/news", "title=x&body=y", None).await.status, StatusCode::FORBIDDEN);
+    admin.post("/admin/news/1/delete", "").await;
+    assert!(!client.page("/dashboard").await.contains("Wartung am Sonntag"));
+    admin.post("/admin/news", "title=Neu&body=Text").await;
+
+    // The admin's lists can be searched: by client, by what the row says, by number.
+    let found = admin.page("/admin/invoices?q=kim").await;
+    assert!(found.contains("/invoices/1\"") && found.contains("value=\"kim\""), "{found}");
+    assert!(!admin.page("/admin/invoices?q=niemand").await.contains("/invoices/1\""));
+    let numbered = admin.page("/admin/invoices?q=RE-00002").await;
+    assert!(numbered.contains("/invoices/2\"") && !numbered.contains("/invoices/1\""), "{numbered}");
+    assert!(admin.page("/admin/tickets?q=hilfe").await.contains("/tickets/1\"") && !admin.page("/admin/tickets?q=xyz").await.contains("/tickets/1\""));
+    assert!(admin.page("/admin/services?q=opt.de").await.contains("Keine") || admin.page("/admin/services?q=kim").await.contains("/services/1\""));
+
+    // The overview tells a new operator what is still missing, and stops once it is all there.
+    let overview = admin.page("/admin").await;
+    assert!(overview.contains("Erste Schritte") && overview.contains("Rechtstexte"), "{overview}");
+
+    // A client with more than a page of invoices reaches the older ones.
+    sqlx::query("INSERT INTO invoices (user_id, total_cents, tax_cents, tax_rate_bp, small_business, due_date) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60) SELECT (SELECT user_id FROM invoices WHERE id = 1), 100, 0, 0, 0, '2020-01-01' FROM n")
+        .execute(&app.db).await.unwrap();
+    assert_eq!(client.status("GET", "/dashboard?page=9223372036854775807").await, StatusCode::OK, "a page far beyond the end is just empty");
+    let first = client.page("/dashboard").await;
+    assert!(first.contains("dashboard?page=2&") && !first.contains("/invoices/1\""), "the oldest invoice is not on page 1");
+    let second = client.page("/dashboard?page=2").await;
+    assert!(second.contains("/invoices/1\"") && second.contains("dashboard?page=1&") && !second.contains("page=3"), "{second}");
+    assert_eq!(client.page("/profile/export").await.matches("\"due_date\": \"2020-01-01\"").count(), 60, "the export has every page");
+    sqlx::query("DELETE FROM invoices WHERE due_date = '2020-01-01'").execute(&app.db).await.unwrap();
+
+    // Bank transfers: a statement line with an open invoice's number and exact amount pays it;
+    // a longer number, another amount or a stranger's line pays nothing.
+    let written = admin.post("/admin/clients/2/invoice", "description=Einrichtung&amount=1234%2C50").await;
+    let id: i64 = written.trim_start_matches("/invoices/").parse().unwrap();
+    let number = crate::settings::invoice_number(&crate::settings::load(&app.db).await.unwrap(), id);
+    let statement = format!("02.01.2027;Kim;{number};234,50\n31.12.2026;Fremd;{number}0;1.234,50\n30.12.2026;Kim GmbH;Rechnung {};1.234,50;EUR\n", number.to_lowercase());
+    assert_eq!(client.send("POST", "/admin/bank", "lines=x", None).await.status, StatusCode::FORBIDDEN);
+    let booked = admin.send("POST", "/admin/bank", &format!("lines={}", statement.replace(';', "%3B").replace('\n', "%0D%0A").replace(' ', "+")), None).await;
+    assert!(booked.status == StatusCode::OK && booked.body.contains("Als bezahlt gebuchte Rechnungen: 1") && booked.body.contains("Fremd") && !booked.body.contains("Kim GmbH"), "{}", booked.body);
+    let paid: (String, String) = sqlx::query_as("SELECT status, gateway FROM invoices WHERE id = ?").bind(id).fetch_one(&app.db).await.unwrap();
+    assert_eq!(paid, ("paid".into(), "bank".into()));
+
+    // The cart: products put aside, one taken out again, the rest ordered with one invoice.
+    assert!(!client.page("/dashboard").await.contains("href=\"/cart\""));
+    for form in ["label=cart-a.de&cart=1", "label=cart-b.de&cart=1"] {
+        assert_eq!(client.post("/order/2", form).await, "/cart");
+    }
+    assert_eq!(client.post("/order/1", "cart=1&option_999=1").await, "/cart");
+    assert_eq!(client.send("POST", "/order/2", "label=&cart=1", None).await.status, StatusCode::BAD_REQUEST, "the product's question still wants an answer");
+    let cart = client.page("/cart").await;
+    assert!(cart.contains("cart-a.de") && cart.contains("cart-b.de") && cart.contains("Warenkorb (3)"), "{cart}");
+    let first: i64 = sqlx::query_scalar("SELECT min(id) FROM cart").fetch_one(&app.db).await.unwrap();
+    stranger.post(&format!("/cart/{first}/remove"), "").await;
+    assert!(client.page("/cart").await.contains("cart-a.de"), "only its owner empties a cart");
+    client.post(&format!("/cart/{first}/remove"), "").await;
+    let ordered = client.post("/cart", "").await;
+    let cart_invoice: i64 = ordered.trim_start_matches("/invoices/").parse().unwrap();
+    let lines: Vec<String> = sqlx::query_scalar("SELECT s.label FROM invoice_items i JOIN services s ON s.id = i.service_id WHERE i.invoice_id = ? ORDER BY i.id")
+        .bind(cart_invoice).fetch_all(&app.db).await.unwrap();
+    assert_eq!(lines, ["cart-b.de", ""]);
+    assert!(client.page("/cart").await.contains("Warenkorb ist leer") && client.page(&ordered).await.contains("cart-b.de"));
+    assert_eq!(client.send("POST", "/cart", "", None).await.status, StatusCode::BAD_REQUEST, "an empty cart orders nothing");
+    admin.post(&format!("/admin/invoices/{cart_invoice}/cancel"), "").await;
+
+    // Every admin page renders.
+    for path in [
+        "/admin", "/admin/invoices", "/admin/invoices?status=paid&page=1", "/admin/services?status=active",
+        "/admin/tickets", "/admin/clients", "/admin/clients/2", "/admin/products", "/admin/emails",
+        "/admin/news", "/admin/cancellations", "/admin/sepa", "/news", "/cancel", "/admin/bank",
+        "/admin/clients?page=2", "/admin/log?page=2", "/admin/invoices?page=2&q=kim", "/admin/tickets?page=2", "/admin/services?page=2",
+    ] {
+        admin.page(path).await;
+    }
+    admin.post("/admin/run", "").await;
+    assert!(admin.page("/admin/emails").await.contains("Neue Rechnung RE-00001"));
+
+    // Profile and password change: other sessions die, this one continues.
+    let mut phone = Browser::new(&app);
+    phone.post("/login", "email=kim%40x.de&password=supersecret1").await;
+    client.post("/profile", "name=Kim+K&company=KK+GmbH&address=Weg+1%0A50667+K%C3%B6ln").await;
+    assert!(client.page("/profile").await.contains("KK GmbH"));
+    let open = admin.post("/admin/clients/2/invoice", "description=Offen&amount=1").await;
+    assert!(client.page(&open).await.contains("50667 Köln"), "umlauts survive the round trip");
+    assert!(admin.page(&open).await.contains("KK GmbH"));
+    assert!(!client.page("/invoices/1").await.contains("KK GmbH"), "a paid invoice keeps the details it was issued with");
+    let wrong = client.send("POST", "/profile/password", "current=nope&password=anothersecret1", None).await;
+    assert!(wrong.body.contains("stimmt nicht"));
+    assert_eq!(client.post("/profile/password", "current=supersecret1&password=anothersecret1").await, "/profile");
+    client.page("/dashboard").await;
+    assert_eq!(phone.send("GET", "/dashboard", "", None).await.location, "/login");
+
+    // Forgotten password.
+    stranger.page("/forgot").await;
+    let sent = stranger.send("POST", "/forgot", "email=kim%40x.de", None).await;
+    assert!(sent.body.contains("unterwegs"));
+    let mail: String = sqlx::query_scalar("SELECT body FROM emails WHERE subject = 'Passwort zurücksetzen'")
+        .fetch_one(&app.db).await.unwrap();
+    let link = mail.split("http://test").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
+    assert!(stranger.page(&link).await.contains("name=\"password\""));
+    assert!(stranger.page("/reset/bogus").await.contains("ungültig"));
+    assert_eq!(stranger.post(&link, "password=thirdsecret123").await, "/login");
+    assert!(stranger.page(&link).await.contains("ungültig"), "reset links work once");
+    assert_eq!(phone.post("/login", "email=kim%40x.de&password=thirdsecret123").await, "/dashboard");
+
+    // Two-factor login: set up with a code from the app, then the password alone no longer logs in.
+    assert_eq!(phone.post("/profile/2fa/start", "").await, "/profile");
+    let secret: String = sqlx::query_scalar("SELECT totp_pending FROM users WHERE email = 'kim@x.de'").fetch_one(&app.db).await.unwrap();
+    let setup = phone.page("/profile").await;
+    assert!(setup.contains(&secret) && setup.contains("<svg"));
+    let wrong = phone.send("POST", "/profile/2fa/confirm", "code=000000", None).await;
+    assert!(wrong.body.contains("Der Code stimmt nicht"));
+    let now = crate::auth::now_unix().unwrap();
+    phone.post("/profile/2fa/confirm", &format!("code={}", crate::totp::current(&secret, now))).await;
+    assert!(phone.page("/profile").await.contains("Zwei-Faktor-Anmeldung ist an"));
+    let mut laptop = Browser::new(&app);
+    let asked = laptop.send("POST", "/login", "email=kim%40x.de&password=thirdsecret123", None).await;
+    assert!(asked.status == StatusCode::OK && asked.body.contains("6-stelligen Code"));
+    // The code used for setup is spent, so the next login uses the following one.
+    let next = crate::totp::current(&secret, now + 30);
+    assert_eq!(laptop.post("/login", &format!("email=kim%40x.de&password=thirdsecret123&code={next}")).await, "/dashboard");
+    assert!(admin.page("/admin/clients/2").await.contains("/admin/clients/2/no-2fa"));
+    admin.post("/admin/clients/2/no-2fa", "").await;
+    assert_eq!(Browser::new(&app).post("/login", "email=kim%40x.de&password=thirdsecret123").await, "/dashboard");
+
+    // Webhooks of gateways that are off don't exist.
+    assert_eq!(stranger.status("POST", "/gateways/stripe/webhook").await, StatusCode::NOT_FOUND);
+    assert_eq!(stranger.status("POST", "/gateways/nope/webhook").await, StatusCode::NOT_FOUND);
+
+    // Static files: only plain names from the static directory.
+    assert!(stranger.page("/static/app.css").await.contains("--ink"));
+    for path in ["/static/nope.css", "/static/..%2FCargo.toml", "/static/app.rs"] {
+        assert_eq!(stranger.status("GET", path).await, StatusCode::NOT_FOUND, "{path}");
+    }
+
+    // Logout.
+    assert_eq!(admin.post("/logout", "").await, "/");
+    assert_eq!(admin.send("GET", "/admin", "", None).await.location, "/login");
+
+}
+
+/// A signed Stripe event pays exactly the invoice it names, and only with the right amount.
+#[tokio::test]
+async fn stripe_webhook_pays_the_invoice() {
+    let app = crate::test_app().await;
+    sqlx::query("INSERT INTO settings VALUES ('stripe_secret_key', 'sk_test'), ('stripe_webhook_secret', 'whsec_test')").execute(&app.db).await.unwrap();
+    Browser::new(&app).post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    let invoice = crate::billing::manual_invoice(&app, 1, "Setup", 1500, "2026-01-01").await.unwrap();
+    let status = || async { sqlx::query_scalar::<_, String>("SELECT status FROM invoices WHERE id = ?").bind(invoice).fetch_one(&app.db).await.unwrap() };
+    let event = |amount: i64| {
+        format!(r#"{{"type":"checkout.session.completed","data":{{"object":{{"payment_status":"paid","client_reference_id":"{invoice}","amount_total":{amount}}}}}}}"#)
+    };
+    let hook = |body: String, signature: String| {
+        let req = Request::builder().method("POST").uri("/gateways/stripe/webhook").header("stripe-signature", signature);
+        super::router(app.clone()).oneshot(req.body(Body::from(body)).unwrap())
+    };
+    let now = webnoobs_module::unix_now();
+    let signed = |body: &str, secret: &str, at: i64| webnoobs_module::sign(secret, at, body.as_bytes());
+
+    assert_eq!(hook(event(1500), signed(&event(1500), "wrong", now)).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    assert_eq!(hook(event(1500), signed(&event(1500), "whsec_test", now - 3600)).await.unwrap().status(), StatusCode::BAD_REQUEST, "an old event is a replay");
+    assert_eq!(hook(event(1), signed(&event(1), "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(status().await, "unpaid", "the amount has to match");
+    assert_eq!(hook(event(1500), signed(&event(1500), "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(status().await, "paid");
+
+    // Money for an invoice that was cancelled meanwhile is not lost in silence: the team is told.
+    let late = crate::billing::manual_invoice(&app, 1, "Late", 700, "2026-01-01").await.unwrap();
+    crate::billing::cancel_invoice(&app, late, None).await.unwrap();
+    let body = event(700).replace(&format!("\"{invoice}\""), &format!("\"{late}\""));
+    assert_eq!(hook(body.clone(), signed(&body, "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%which is cancelled%'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(noted, 1);
+}
+
+/// Stripe keeps the payment method of the first checkout; later invoices are charged to it on
+/// their due date, once. Runs against a stand-in for Stripe's API that records what it is sent.
+#[tokio::test]
+async fn saved_payment_method_pays_due_invoices() {
+    use axum::extract::Path;
+    use axum::routing::{delete, get, post};
+    use axum::{Form, Json};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (a, b, c, d) = (calls.clone(), calls.clone(), calls.clone(), calls.clone());
+    let stripe = Router::new()
+        .route("/v1/checkout/sessions", post(move |body: String| async move {
+            a.lock().unwrap().push(format!("checkout {body}"));
+            Json(json!({ "url": "https://pay.test/session" }))
+        }))
+        .route("/v1/customers/{customer}/payment_methods", get(|| async { Json(json!({ "data": [{ "id": "pm_1" }] })) }))
+        .route("/v1/payment_intents", post(move |headers: axum::http::HeaderMap, Form(form): Form<HashMap<String, String>>| async move {
+            let key = headers["idempotency-key"].to_str().unwrap().to_owned();
+            b.lock().unwrap().push(format!("intent {key} {} {} {} {}", form["customer"], form["payment_method"], form["off_session"], form["metadata[invoice_id]"]));
+            Json(json!({ "id": "pi_auto", "status": "succeeded", "amount_received": form["amount"].parse::<i64>().unwrap() }))
+        }))
+        .route("/v1/refunds", post(move |headers: axum::http::HeaderMap, Form(form): Form<HashMap<String, String>>| async move {
+            let key = headers["idempotency-key"].to_str().unwrap().to_owned();
+            d.lock().unwrap().push(format!("refund {key} {}", form["payment_intent"]));
+            if form["payment_intent"] == "pi_gone" {
+                return Json(json!({ "error": { "message": "This payment has already been refunded." } }));
+            }
+            Json(json!({ "id": "re_1", "status": "succeeded" }))
+        }))
+        .route("/v1/customers/{customer}", delete(move |Path(customer): Path<String>| async move {
+            c.lock().unwrap().push(format!("delete {customer}"));
+            Json(json!({ "deleted": true }))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, stripe).await.unwrap() });
+    let last = || calls.lock().unwrap().last().cloned().unwrap_or_default();
+
+    let app = crate::test_app().await;
+    sqlx::query("INSERT INTO settings VALUES ('stripe_secret_key', 'sk_test'), ('stripe_webhook_secret', 'whsec_test'), ('stripe_api_base', ?)")
+        .bind(&base).execute(&app.db).await.unwrap();
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    let status = |id: i64| {
+        let db = app.db.clone();
+        async move { sqlx::query_as::<_, (String, Option<String>)>("SELECT status, gateway FROM invoices WHERE id = ?").bind(id).fetch_one(&db).await.unwrap() }
+    };
+
+    // First payment through the checkout page: Stripe is asked to keep the payment method.
+    let first = crate::billing::manual_invoice(&app, 1, "Setup", 1500, "2026-01-01").await.unwrap();
+    assert_eq!(kim.post(&format!("/invoices/{first}/pay/stripe"), "").await, "https://pay.test/session");
+    assert!(last().contains("customer_creation=always") && last().contains("setup_future_usage%5D=off_session"), "{}", last());
+    let event: Value = json!({"type": "checkout.session.completed", "data": {"object": {
+        "payment_status": "paid", "client_reference_id": first.to_string(), "amount_total": 1500, "customer": "cus_1", "payment_intent": "pi_first"}}});
+    let body = event.to_string();
+    let req = Request::builder().method("POST").uri("/gateways/stripe/webhook")
+        .header("stripe-signature", webnoobs_module::sign("whsec_test", webnoobs_module::unix_now(), body.as_bytes()));
+    assert_eq!(super::router(app.clone()).oneshot(req.body(Body::from(body)).unwrap()).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(status(first).await.0, "paid");
+    assert!(kim.page("/profile").await.contains("Gespeichertes Zahlungsmittel"));
+
+    // The next invoice: nothing before its due date (2026-01-15), then one charge, never a second.
+    let second = crate::billing::manual_invoice(&app, 1, "Extra", 700, "2026-01-01").await.unwrap();
+    let mail: String = sqlx::query_scalar("SELECT body FROM emails ORDER BY id DESC").fetch_one(&app.db).await.unwrap();
+    assert!(mail.contains("gespeicherten Zahlungsmittel"), "{mail}");
+    crate::billing::run(&app, "2026-01-14").await.unwrap();
+    assert_eq!(status(second).await.0, "unpaid");
+    crate::billing::run(&app, "2026-01-15").await.unwrap();
+    assert_eq!(status(second).await, ("paid".into(), Some("stripe".into())));
+    assert_eq!(last(), format!("intent webnoobs-invoice-{second} cus_1 pm_1 true {second}"));
+    crate::billing::run(&app, "2026-01-16").await.unwrap();
+    assert_eq!(calls.lock().unwrap().iter().filter(|c| c.starts_with("intent")).count(), 1);
+
+    // Refunds: cancelling a paid invoice sends the money back through Stripe, once. If Stripe
+    // refuses, the invoice stays as it is and the admin is told why.
+    let mut boss = Browser::new(&app);
+    boss.post("/register", "name=Boss&email=boss%40x.de&password=supersecret1").await;
+    sqlx::query("UPDATE users SET is_admin = 1 WHERE email = 'boss@x.de'").execute(&app.db).await.unwrap();
+    assert!(boss.page(&format!("/invoices/{second}")).await.contains("über den Zahlungsanbieter"));
+    boss.post(&format!("/admin/invoices/{second}/refund"), "").await;
+    assert_eq!(last(), format!("refund webnoobs-refund-{second} pi_auto"));
+    assert_eq!(status(second).await.0, "cancelled");
+    let logged: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%über stripe erstattet%' OR text LIKE '%refunded through stripe%'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(logged, 1);
+    sqlx::query("UPDATE invoices SET payment_ref = 'pi_gone' WHERE id = ?").bind(first).execute(&app.db).await.unwrap();
+    let refused = boss.send("POST", &format!("/admin/invoices/{first}/refund"), "", None).await;
+    assert!(refused.status == StatusCode::BAD_REQUEST && refused.body.contains("already been refunded"), "{}", refused.body);
+    assert_eq!(status(first).await.0, "paid", "no refund, no cancellation");
+
+    // A later checkout reuses the customer; removing the method deletes it at Stripe too.
+    let third = crate::billing::manual_invoice(&app, 1, "More", 100, "2026-01-01").await.unwrap();
+    kim.post(&format!("/invoices/{third}/pay/stripe"), "").await;
+    assert!(last().contains("customer=cus_1") && !last().contains("customer_creation"), "{}", last());
+    kim.post("/profile/payment-method/remove", "").await;
+    assert_eq!(last(), "delete cus_1");
+    assert!(!kim.page("/profile").await.contains("Gespeichertes Zahlungsmittel"));
+    crate::billing::run(&app, "2026-02-01").await.unwrap();
+    assert_eq!(status(third).await.0, "unpaid", "nothing saved, nothing charged");
+}

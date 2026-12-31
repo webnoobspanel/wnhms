@@ -1,0 +1,24 @@
+{% if withdrawal %}We have received your withdrawal
+
+Hello {{ name }},
+
+we received your withdrawal on {{ received[:10]|date }} at {{ received[11:16] }} (UTC):
+
+Contract: {{ contract }}
+Declaration: I withdraw from this contract.
+
+We will check it and get back to you about the next steps.
+{% else %}We have received your cancellation
+
+Hello {{ name }},
+
+we received your cancellation on {{ received[:10]|date }} at {{ received[11:16] }} (UTC):
+
+Contract: {{ contract }}
+Kind: {{ "for cause (extraordinary)" if extraordinary else "ordinary" }}
+{% if reason %}Reason: {{ reason }}
+{% endif %}Cancel as of: {{ wanted|date if wanted else "the earliest possible date" }}
+
+We will confirm the end date of the contract separately.
+{% endif %}
+{{ site }}

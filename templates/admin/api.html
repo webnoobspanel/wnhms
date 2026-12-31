@@ -1,0 +1,28 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>{{ _("API tokens") }}</h1>
+<p>{{ _("Programs use a token to work with the JSON API in your name. The API is described in docs/api.md.") }}</p>
+{% if new_token %}
+<div class="note" role="status">
+  <p>{{ _("Your new token. Copy it now; it is not shown again.") }}</p>
+  <p><code id="new-token">{{ new_token }}</code></p>
+  <pre>curl -H "Authorization: Bearer {{ new_token }}" {{ base_url }}/api/v1/invoices?status=unpaid</pre>
+</div>
+{% endif %}
+<table>
+  <tr><th>{{ _("Name") }}</th><th>{{ _("Made by") }}</th><th>{{ _("Created") }}</th><th>{{ _("Last used") }}</th><th></th></tr>
+  {% for id, name, owner, created_at, last_used_at in tokens %}
+  <tr>
+    <td>{{ name }}</td><td>{{ owner }}</td><td>{{ created_at|date }}</td><td>{{ last_used_at|date if last_used_at else _("never") }}</td>
+    <td><form class="inline" method="post" action="/admin/api/{{ id }}/delete"><button class="danger">{{ _("Delete") }}</button></form></td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5">{{ _("No tokens yet.") }}</td></tr>
+  {% endfor %}
+</table>
+<h2>{{ _("New token") }}</h2>
+<form class="stack" method="post">
+  <label>{{ _("What is it for?") }} <input name="name" required></label>
+  <button>{{ _("Create token") }}</button>
+</form>
+{% endblock %}

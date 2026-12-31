@@ -1,0 +1,916 @@
+//! The admin area. Every handler takes the `Admin` extractor, which rejects everyone else; the
+//! three that support staff may open take `Staff`.
+
+use super::{bad, invoices, list, redirect, render, Error, ListQuery, Page, Product, Service, Ticket, PAGE_SIZE, SERVICES, TICKETS};
+use crate::auth::{Admin, Staff};
+use crate::plugins::{http, Action};
+use crate::settings::{self, Kind, Settings, DEFS};
+use crate::i18n::{self, tr};
+use crate::{billing, logf, mail, parse_cents, App};
+use axum::extract::{Path, Query, State};
+use axum::routing::{get, post};
+use axum::{Form, Router};
+use minijinja::{context, value::Serde};
+use serde::Deserialize;
+use std::collections::HashMap;
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/admin", get(overview))
+        .route("/admin/run", post(run_now))
+        .route("/admin/invoices", get(invoice_list))
+        .route("/admin/bank", get(bank_form).post(bank_book))
+        .route("/admin/invoices/{id}/paid", post(invoice_paid))
+        .route("/admin/invoices/{id}/cancel", post(invoice_cancel))
+        .route("/admin/invoices/{id}/refund", post(invoice_refund))
+        .route("/admin/services", get(service_list))
+        .route("/admin/services/{id}/billing", post(service_billing))
+        .route("/admin/services/{id}/module", post(service_module))
+        .route("/admin/services/{id}/{action}", post(service_action))
+        .route("/admin/tickets", get(ticket_list))
+        .route("/admin/clients", get(client_list))
+        .route("/admin/clients/{id}", get(client).post(client_save))
+        .route("/admin/clients/{id}/order", post(client_order))
+        .route("/admin/clients/{id}/no-2fa", post(client_no_2fa))
+        .route("/admin/clients/{id}/credit", post(client_credit))
+        .route("/admin/clients/{id}/close", post(client_close))
+        .route("/admin/log", get(activity))
+        .route("/admin/news", get(news_list).post(news_new))
+        .route("/admin/news/{id}/delete", post(news_delete))
+        .route("/admin/cancellations", get(cancellations))
+        .route("/admin/cancellations/{id}/done", post(cancellation_done))
+        .route("/admin/clients/{id}/invoice", post(client_invoice))
+        .route("/admin/products", get(product_list).post(product_save_new))
+        .route("/admin/products/{id}", get(product_edit).post(product_save))
+        .route("/admin/products/{id}/options", post(option_new))
+        .route("/admin/products/{id}/options/{option}/toggle", post(option_toggle))
+        .route("/admin/settings", get(settings_form).post(settings_save))
+        .route("/admin/emails", get(email_list).post(email_clients))
+        .route("/admin/promos", get(promo_list).post(promo_new))
+        .route("/admin/promos/{code}/toggle", post(promo_toggle))
+        .route("/admin/reports", get(reports))
+        .route("/admin/reports/{month}", get(invoices_csv))
+        .route("/admin/api", get(token_list).post(token_new))
+        .route("/admin/api/{id}/delete", post(token_delete))
+}
+
+async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
+    let stats: (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT
+           (SELECT count(*) FROM invoices WHERE status = 'unpaid'),
+           (SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE status = 'unpaid'),
+           (SELECT coalesce(sum(total_cents), 0) FROM invoices
+              WHERE status = 'paid' AND paid_at >= date('now', 'localtime', 'start of month')),
+           (SELECT count(*) FROM services WHERE status = 'active'),
+           (SELECT count(*) FROM services WHERE status = 'pending'),
+           (SELECT count(*) FROM tickets WHERE status = 'open'),
+           (SELECT count(*) FROM users WHERE NOT is_admin),
+           (SELECT count(*) FROM emails WHERE sent_at IS NULL),
+           (SELECT count(*) FROM cancellations WHERE NOT handled),
+           (SELECT count(*) FROM events WHERE sent_at IS NULL AND tries > 0)",
+    )
+    .fetch_one(&app.db)
+    .await?;
+    let s = settings::load(&app.db).await?;
+    let has_product: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM products WHERE active)").fetch_one(&app.db).await?;
+    // What a new installation needs before the first client can order and pay. Shown until all is done.
+    let setup = [
+        (!s["company_address"].is_empty() && !s["tax_id"].is_empty(), tr("Company address and tax number, for the invoices"), "/admin/settings"),
+        (
+            !s["bank_details"].is_empty() || !s["stripe_secret_key"].is_empty() || crate::sepa::enabled(&s),
+            tr("A way to get paid: bank details, Stripe or SEPA direct debit"),
+            "/admin/settings",
+        ),
+        (!s["smtp_url"].is_empty() && !s["mail_from"].is_empty(), tr("Mail delivery (until then mails wait in the queue)"), "/admin/settings"),
+        (!s["legal_links"].trim().is_empty(), tr("Legal pages: imprint, privacy policy, terms"), "/admin/settings"),
+        (has_product, tr("A product to sell"), "/admin/products"),
+    ];
+    let ctx = context! {
+        setup => Serde(setup.iter().any(|step| !step.0).then_some(setup)),
+        unpaid_count => stats.0, unpaid_cents => stats.1, month_cents => stats.2, active_services => stats.3,
+        pending_services => stats.4, open_tickets => stats.5, clients => stats.6, queued_mails => stats.7,
+        open_cancellations => stats.8, stuck_events => stats.9,
+        two_factor => sqlx::query_scalar::<_, bool>("SELECT totp_secret != '' FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?,
+    };
+    render(&app, "admin/overview.html", Some(&user), ctx).await
+}
+
+/// Runs the billing job now instead of waiting for the hourly tick.
+async fn run_now(State(app): State<App>, _: Admin) -> Page {
+    billing::run(&app, &billing::today(&app.db).await?).await?;
+    mail::send_pending(&app).await?;
+    crate::hooks::deliver(&app).await?;
+    redirect("/admin")
+}
+
+async fn invoice_list(State(app): State<App>, Admin(user): Admin, Query(q): Query<ListQuery>) -> Page {
+    let s = settings::load(&app.db).await?;
+    let ctx = context! { list => Serde(invoices(&app.db, &s, None, &q).await?) };
+    render(&app, "admin/invoices.html", Some(&user), ctx).await
+}
+
+async fn bank_form(State(app): State<App>, Admin(user): Admin) -> Page {
+    render(&app, "admin/bank.html", Some(&user), context! {}).await
+}
+
+/// Whether `line` holds `needle` as a number of its own, not as a piece of a longer one:
+/// "RE-00012" is not in "RE-000123", and "11,90" is in neither "111,90" nor "1.011,90".
+fn mentions(line: &str, needle: &str) -> bool {
+    line.match_indices(needle).any(|(at, _)| {
+        let before = line[..at].chars().next_back();
+        let after = line[at + needle.len()..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_digit() || c == '.' || c == ',') && !after.is_some_and(|c| c.is_ascii_digit())
+    })
+}
+
+/// The ways a bank writes an amount: 1190,00 and 1190.00, and from a thousand on 1.190,00 and 1,190.00.
+fn amount_spellings(cents: i64) -> Vec<String> {
+    let (whole, frac) = (cents / 100, cents % 100);
+    let mut spellings = vec![format!("{whole},{frac:02}"), format!("{whole}.{frac:02}")];
+    // shortcut: no grouping from a million on; such a transfer is booked by hand.
+    if (1000..1_000_000).contains(&whole) {
+        spellings.push(format!("{}.{:03},{frac:02}", whole / 1000, whole % 1000));
+        spellings.push(format!("{},{:03}.{frac:02}", whole / 1000, whole % 1000));
+    }
+    spellings
+}
+
+/// Whether a statement line is money coming in for this invoice: its number and its exact amount,
+/// and the amount not as a debit (a returned direct debit names the invoice too).
+fn pays(line: &str, number: &str, cents: i64) -> bool {
+    let line = line.to_lowercase();
+    let incoming = |amount: &String| mentions(&line, amount) && !["-", "- ", "−", "− "].iter().any(|minus| line.contains(&format!("{minus}{amount}")));
+    mentions(&line, &number.to_lowercase()) && amount_spellings(cents).iter().any(incoming)
+}
+
+#[derive(Deserialize)]
+struct Statement {
+    lines: String,
+}
+
+/// Books bank transfers from pasted statement lines: an unpaid invoice whose number and exact
+/// amount stand together on one line is marked as paid. Anything less certain is left alone and
+/// shown back, for the admin to book by hand.
+async fn bank_book(State(app): State<App>, Admin(user): Admin, Form(form): Form<Statement>) -> Page {
+    let s = settings::load(&app.db).await?;
+    let open: Vec<(i64, i64)> = sqlx::query_as("SELECT id, total_cents FROM invoices WHERE status = 'unpaid' AND total_cents > 0 ORDER BY id").fetch_all(&app.db).await?;
+    let lines: Vec<&str> = form.lines.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let (mut booked, mut used) = (vec![], vec![false; lines.len()]);
+    for (id, cents) in open {
+        let number = settings::invoice_number(&s, id);
+        // One line pays one invoice.
+        let hit = (0..lines.len()).find(|&n| !used[n] && pays(lines[n], &number, cents));
+        if let Some(n) = hit {
+            used[n] = true;
+            billing::mark_paid(&app, id, "bank", Some(user.id)).await?;
+            booked.push((id, number, cents));
+        }
+    }
+    let unmatched: Vec<&str> = lines.iter().zip(&used).filter(|(_, used)| !**used).map(|(line, _)| *line).collect();
+    render(&app, "admin/bank.html", Some(&user), context! { booked, unmatched => unmatched.join("\n") }).await
+}
+
+async fn invoice_paid(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
+    billing::mark_paid(&app, id, "manual", Some(user.id)).await?;
+    redirect(&format!("/invoices/{id}"))
+}
+
+async fn invoice_cancel(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
+    billing::cancel_invoice(&app, id, Some(user.id)).await?;
+    redirect(&format!("/invoices/{id}"))
+}
+
+async fn invoice_refund(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
+    billing::refund_invoice(&app, id, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))?;
+    redirect(&format!("/invoices/{id}"))
+}
+
+async fn service_list(State(app): State<App>, Admin(user): Admin, Query(q): Query<ListQuery>) -> Page {
+    let ctx = context! { list => Serde(list::<Service>(&app.db, SERVICES, None, &q).await?) };
+    render(&app, "admin/services.html", Some(&user), ctx).await
+}
+
+async fn service_action(State(app): State<App>, Admin(user): Admin, Path((id, action)): Path<(i64, String)>) -> Page {
+    let action = Action::parse(&action).ok_or(Error::NotFound)?;
+    // Module failures (wrong state, unreachable server) are the admin's to read, not a 500.
+    billing::service_action(&app, id, action, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))?;
+    redirect(&format!("/services/{id}"))
+}
+
+#[derive(Deserialize)]
+struct ServiceBilling {
+    price: String,
+    #[serde(default)]
+    next_due: String,
+}
+
+/// Sets what a service costs from its next renewal on and when that is: a negotiated price, a
+/// free month as goodwill. Not while an invoice of the service is open: paying it would move the
+/// due date on from the old one.
+async fn service_billing(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ServiceBilling>) -> Page {
+    let price = parse_cents(&form.price).ok_or_else(|| bad(tr("Please enter the price like 9.99.")))?;
+    let changed = sqlx::query(
+        "UPDATE services SET price_cents = ?1, next_due = CASE WHEN next_due IS NULL THEN NULL ELSE ?2 END
+         WHERE id = ?3 AND status IN ('active', 'suspended') AND (next_due IS NULL OR date(?2) = ?2)
+           AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id WHERE i.service_id = ?3 AND v.status = 'unpaid')",
+    )
+    .bind(price)
+    .bind(form.next_due.trim())
+    .bind(id)
+    .execute(&app.db)
+    .await?;
+    if changed.rows_affected() == 0 {
+        return Err(bad(tr("Not changed: the service needs to be running, without an open invoice, and the date a valid one.")));
+    }
+    let line = logf("Service #{}: price {} and next due date {} set by hand", &[&id.to_string(), &i18n::money(&i18n::default(), price), form.next_due.trim()]);
+    crate::log(&app.db, Some(user.id), &line).await?;
+    redirect(&format!("/services/{id}"))
+}
+
+#[derive(Deserialize)]
+struct ServiceModule {
+    module: String,
+}
+
+/// Hands a service to another module, for an account that was moved to another server by hand
+/// or a module that got a new name. Nothing is called: this only says who is asked from now on.
+async fn service_module(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ServiceModule>) -> Page {
+    let s = settings::load(&app.db).await?;
+    if !modules(&app, &s).contains(&form.module) {
+        return Err(bad(tr("Unknown provisioning module.")));
+    }
+    let changed = sqlx::query("UPDATE services SET module = ? WHERE id = ?").bind(&form.module).bind(id).execute(&app.db).await?;
+    if changed.rows_affected() == 0 {
+        return Err(Error::NotFound);
+    }
+    crate::log(&app.db, Some(user.id), &logf("Service #{} handed to module {}", &[&id.to_string(), &form.module])).await?;
+    redirect(&format!("/services/{id}"))
+}
+
+async fn ticket_list(State(app): State<App>, Staff(user): Staff, Query(q): Query<ListQuery>) -> Page {
+    let ctx = context! { list => Serde(list::<Ticket>(&app.db, TICKETS, None, &q).await?) };
+    render(&app, "admin/tickets.html", Some(&user), ctx).await
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+pub struct Client {
+    id: i64,
+    email: String,
+    name: String,
+    company: String,
+    address: String,
+    is_admin: bool,
+    created_at: String,
+    vat_id: String,
+    buyer_reference: String,
+    country: String,
+    reverse_charge: bool,
+    notes: String,
+    is_support: bool,
+}
+
+async fn client_list(State(app): State<App>, Staff(user): Staff, Query(q): Query<ListQuery>) -> Page {
+    let page = q.page();
+    let search = q.q.as_deref().unwrap_or_default().trim();
+    let (rows, has_next) = client_rows(&app.db, page, search).await?;
+    let ctx = context! { search, list => context! { rows => Serde(rows), page, has_next, status => "", q => search } };
+    render(&app, "admin/clients.html", Some(&user), ctx).await
+}
+
+/// One page of clients, newest first, and whether another page follows. `search` matches part
+/// of a name, company or email address; empty lists everyone.
+pub async fn client_rows(db: &sqlx::SqlitePool, page: i64, search: &str) -> sqlx::Result<(Vec<Client>, bool)> {
+    let mut rows: Vec<Client> = sqlx::query_as(
+        "SELECT id, email, name, company, address, is_admin, created_at, vat_id, buyer_reference, country, reverse_charge, notes, is_support FROM users
+         WHERE ?1 = '' OR instr(lower(name || char(10) || company || char(10) || email), lower(?1)) > 0
+         ORDER BY id DESC LIMIT ?2 OFFSET ?3",
+    )
+    .bind(search)
+    .bind(PAGE_SIZE + 1)
+    .bind((page - 1) * PAGE_SIZE)
+    .fetch_all(db)
+    .await?;
+    let has_next = rows.len() as i64 > PAGE_SIZE;
+    rows.truncate(PAGE_SIZE as usize);
+    Ok((rows, has_next))
+}
+
+// ---- promo codes ----------------------------------------------------------------------------
+
+async fn promo_list(State(app): State<App>, Admin(user): Admin) -> Page {
+    let promos: Vec<(String, i64, i64, i64, bool)> =
+        sqlx::query_as("SELECT code, percent, uses, max_uses, active FROM promo_codes ORDER BY created_at DESC, code")
+            .fetch_all(&app.db)
+            .await?;
+    render(&app, "admin/promos.html", Some(&user), context! { promos => Serde(promos) }).await
+}
+
+#[derive(Deserialize)]
+struct PromoForm {
+    code: String,
+    percent: i64,
+    #[serde(default)]
+    max_uses: String,
+}
+
+async fn promo_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<PromoForm>) -> Page {
+    let code = form.code.trim().to_uppercase();
+    let max_uses = if form.max_uses.trim().is_empty() { Some(0) } else { form.max_uses.trim().parse().ok().filter(|n| *n >= 0) };
+    let (true, true, Some(max_uses)) =
+        (!code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'), (1..=100).contains(&form.percent), max_uses)
+    else {
+        return Err(bad(tr("A code is letters and digits, the discount 1 to 100 percent, the limit a number.")));
+    };
+    let inserted = sqlx::query("INSERT INTO promo_codes (code, percent, max_uses) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
+        .bind(&code)
+        .bind(form.percent)
+        .bind(max_uses)
+        .execute(&app.db)
+        .await?;
+    if inserted.rows_affected() == 0 {
+        return Err(bad(tr("This code exists already.")));
+    }
+    crate::log(&app.db, Some(user.id), &logf("Promo code {} created", &[&code])).await?;
+    redirect("/admin/promos")
+}
+
+async fn promo_toggle(State(app): State<App>, Admin(_): Admin, Path(code): Path<String>) -> Page {
+    sqlx::query("UPDATE promo_codes SET active = NOT active WHERE code = ?").bind(code).execute(&app.db).await?;
+    redirect("/admin/promos")
+}
+
+// ---- reports --------------------------------------------------------------------------------
+
+/// Per month: what was invoiced (cancellation documents count negative, so cancelled invoices
+/// drop out) and what was received.
+async fn reports(State(app): State<App>, Admin(user): Admin) -> Page {
+    let months: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT month, sum(documents), sum(invoiced), sum(tax), sum(received) FROM (
+            SELECT substr(created_at, 1, 7) AS month, 1 AS documents, total_cents AS invoiced, tax_cents AS tax, 0 AS received
+              FROM invoices
+            UNION ALL
+            SELECT substr(paid_at, 1, 7), 0, 0, 0, total_cents FROM invoices WHERE status = 'paid'
+         ) GROUP BY month ORDER BY month DESC LIMIT 36",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    render(&app, "admin/reports.html", Some(&user), context! { months => Serde(months) }).await
+}
+
+/// A spreadsheet cell: quoted, and text that a spreadsheet would run as a formula is defused.
+pub(super) fn csv_cell(text: &str) -> String {
+    let guard = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
+    format!("\"{guard}{}\"", text.replace('"', "\"\""))
+}
+
+/// All documents of one month (`2026-12`) for the bookkeeper, as a CSV file a spreadsheet opens.
+async fn invoices_csv(State(app): State<App>, Admin(_): Admin, Path(month): Path<String>) -> Page {
+    // Digits and a dash only: the month also goes into the file name header.
+    let month = month
+        .strip_suffix(".csv")
+        .filter(|m| m.len() == 7 && m.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+        .ok_or(Error::NotFound)?;
+    let s = settings::load(&app.db).await?;
+    let rows: Vec<(i64, String, String, String, i64, i64, i64, String, Option<String>, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT v.id, substr(v.created_at, 1, 10), u.name, u.company, v.total_cents, v.tax_cents, v.tax_rate_bp,
+                v.status, substr(v.paid_at, 1, 10), v.gateway, v.cancels
+         FROM invoices v JOIN users u ON u.id = v.user_id WHERE substr(v.created_at, 1, 7) = ? ORDER BY v.id",
+    )
+    .bind(month)
+    .fetch_all(&app.db)
+    .await?;
+    // German spreadsheets expect semicolons and decimal commas, the rest of the world commas and points.
+    let (sep, point) = if crate::i18n::current() == "de" { (";", ",") } else { (",", ".") };
+    let amount = |cents: i64| format!("{}{}{point}{:02}", if cents < 0 { "-" } else { "" }, cents.abs() / 100, cents.abs() % 100);
+    let head = ["Number", "Date", "Client", "Company", "Net", "VAT rate %", "VAT", "Gross", "Status", "Paid on", "Paid with", "Cancels"];
+    // The BOM makes Excel read the file as UTF-8.
+    let mut csv = format!("\u{feff}{}\r\n", head.map(|h| csv_cell(&tr(h))).join(sep));
+    for (id, date, name, company, total, tax, rate, status, paid_at, gateway, cancels) in rows {
+        let cells = [
+            csv_cell(&settings::invoice_number(&s, id)),
+            csv_cell(&date),
+            csv_cell(&name),
+            csv_cell(&company),
+            amount(total - tax),
+            amount(rate),
+            amount(tax),
+            amount(total),
+            csv_cell(&tr(&status)),
+            csv_cell(paid_at.as_deref().unwrap_or("")),
+            csv_cell(gateway.as_deref().unwrap_or("")),
+            csv_cell(&cancels.map(|c| settings::invoice_number(&s, c)).unwrap_or_default()),
+        ];
+        csv += &cells.join(sep);
+        csv += "\r\n";
+    }
+    let headers = [
+        (axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
+        (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"invoices-{month}.csv\"")),
+    ];
+    Ok(axum::response::IntoResponse::into_response((headers, csv)))
+}
+
+// ---- API tokens ---------------------------------------------------------------------------
+
+async fn token_page(app: &App, user: &crate::auth::User, new_token: &str) -> Page {
+    let tokens: Vec<(i64, String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT t.id, t.name, u.name, t.created_at, t.last_used_at FROM api_tokens t JOIN users u ON u.id = t.user_id ORDER BY t.id",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let ctx = context! { tokens => Serde(tokens), new_token, base_url => &*app.base_url };
+    render(app, "admin/api.html", Some(user), ctx).await
+}
+
+async fn token_list(State(app): State<App>, Admin(user): Admin) -> Page {
+    token_page(&app, &user, "").await
+}
+
+#[derive(Deserialize)]
+struct TokenForm {
+    name: String,
+}
+
+/// Makes a token and shows it once; only its hash is kept.
+async fn token_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<TokenForm>) -> Page {
+    if form.name.trim().is_empty() {
+        return Err(bad(tr("The name must not be empty.")));
+    }
+    let token = crate::random_token()?;
+    sqlx::query("INSERT INTO api_tokens (user_id, name, token_hash) VALUES (?, ?, ?)")
+        .bind(user.id)
+        .bind(form.name.trim())
+        .bind(crate::sha256_hex(&token))
+        .execute(&app.db)
+        .await?;
+    crate::log(&app.db, Some(user.id), &logf("API token {} created", &[form.name.trim()])).await?;
+    token_page(&app, &user, &token).await
+}
+
+async fn token_delete(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
+    sqlx::query("DELETE FROM api_tokens WHERE id = ?").bind(id).execute(&app.db).await?;
+    crate::log(&app.db, Some(user.id), &logf("API token #{} deleted", &[&id.to_string()])).await?;
+    redirect("/admin/api")
+}
+
+/// Support staff see this page too, without its forms (the template leaves them out).
+async fn client(State(app): State<App>, Staff(user): Staff, Path(id): Path<i64>) -> Page {
+    let client: Client =
+        sqlx::query_as("SELECT id, email, name, company, address, is_admin, created_at, vat_id, buyer_reference, country, reverse_charge, notes, is_support FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or(Error::NotFound)?;
+    let s = settings::load(&app.db).await?;
+    let (owner, q) = (Some(id), ListQuery::default());
+    let products: Vec<(i64, String, String)> =
+        sqlx::query_as("SELECT id, name, ask FROM products WHERE active ORDER BY name").fetch_all(&app.db).await?;
+    let two_factor: bool =
+        sqlx::query_scalar("SELECT totp_secret != '' FROM users WHERE id = ?").bind(id).fetch_one(&app.db).await?;
+    let credits: Vec<(i64, String, String)> =
+        sqlx::query_as("SELECT amount_cents, note, created_at FROM credits WHERE user_id = ? ORDER BY id DESC LIMIT 20").bind(id).fetch_all(&app.db).await?;
+    let ctx = context! {
+        two_factor,
+        credits => Serde(credits),
+        credit_cents => billing::credit_balance(&app.db, id).await?,
+        products => Serde(products),
+        client => Serde(client),
+        services => Serde(list::<Service>(&app.db, SERVICES, owner, &q).await?),
+        invoices => Serde(invoices(&app.db, &s, owner, &q).await?),
+        tickets => Serde(list::<Ticket>(&app.db, TICKETS, owner, &q).await?),
+    };
+    render(&app, "admin/client.html", Some(&user), ctx).await
+}
+
+async fn client_close(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>) -> Page {
+    sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    if !crate::auth::close_account(&app, id).await.map_err(|e| bad(format!("{e:#}")))? {
+        return Err(bad(tr("This account cannot be closed yet: it still has running services, open invoices or credit, or it belongs to the team.")));
+    }
+    redirect(&format!("/admin/clients/{id}"))
+}
+
+/// For a client who lost their authenticator app.
+async fn client_no_2fa(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
+    sqlx::query("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ?").bind(id).execute(&app.db).await?;
+    crate::log(&app.db, Some(user.id), &logf("Two-factor login switched off for client #{}", &[&id.to_string()])).await?;
+    redirect(&format!("/admin/clients/{id}"))
+}
+
+#[derive(Deserialize)]
+struct ClientForm {
+    name: String,
+    email: String,
+    company: String,
+    address: String,
+    #[serde(default)]
+    vat_id: String,
+    #[serde(default)]
+    buyer_reference: String,
+    #[serde(default)]
+    country: String,
+    #[serde(default)]
+    reverse_charge: Option<String>,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    is_support: Option<String>,
+}
+
+async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ClientForm>) -> Page {
+    let (name, email) = (form.name.trim(), form.email.trim());
+    if name.is_empty() || !email.contains('@') {
+        return Err(bad(tr("Please enter your name and a valid email address.")));
+    }
+    let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;
+    let saved = sqlx::query("UPDATE users SET name = ?, email = ?, company = ?, address = ?, vat_id = ?, reverse_charge = ?, notes = ?, is_support = ?, buyer_reference = ?, country = ? WHERE id = ?")
+        .bind(name)
+        .bind(email)
+        .bind(form.company.trim())
+        .bind(form.address.trim())
+        .bind(form.vat_id.trim())
+        .bind(form.reverse_charge.is_some() && !form.vat_id.trim().is_empty())
+        .bind(form.notes.trim())
+        .bind(form.is_support.is_some())
+        .bind(form.buyer_reference.trim())
+        .bind(country)
+        .bind(id)
+        .execute(&app.db)
+        .await;
+    match saved {
+        Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => {
+            return Err(bad(tr("This email address belongs to another account.")))
+        }
+        other => other?,
+    };
+    crate::log(&app.db, Some(user.id), &logf("Client #{} edited", &[&id.to_string()])).await?;
+    redirect(&format!("/admin/clients/{id}"))
+}
+
+#[derive(Deserialize)]
+struct AdminOrder {
+    product_id: i64,
+    #[serde(default)]
+    label: String,
+}
+
+/// Orders a product on the client's behalf; they get the invoice like for their own order.
+async fn client_order(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<AdminOrder>) -> Page {
+    let invoice_id = order_for(&app, &user, id, form.product_id, &form.label, &[]).await?;
+    redirect(&format!("/invoices/{invoice_id}"))
+}
+
+/// An admin orders a product for a client. Returns the invoice id.
+pub async fn order_for(app: &App, admin: &crate::auth::User, client_id: i64, product_id: i64, label: &str, options: &[i64]) -> Result<i64, Error> {
+    let product: Product = sqlx::query_as("SELECT * FROM products WHERE id = ? AND active")
+        .bind(product_id)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE id = ?").bind(client_id).fetch_optional(&app.db).await?;
+    exists.ok_or(Error::NotFound)?;
+    let label = super::client::order_label(&product, label)?;
+    let today = billing::today(&app.db).await?;
+    let invoice_id = billing::order(app, client_id, product.id, &label, &today, "", options).await.map_err(|e| bad(format!("{e:#}")))?;
+    crate::log(&app.db, Some(admin.id), &logf("{} ordered for client #{}", &[&product.name, &client_id.to_string()])).await?;
+    Ok(invoice_id)
+}
+
+async fn news_list(State(app): State<App>, Admin(user): Admin) -> Page {
+    let posts: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, title, created_at FROM news ORDER BY id DESC LIMIT 100").fetch_all(&app.db).await?;
+    render(&app, "admin/news.html", Some(&user), context! { posts => Serde(posts) }).await
+}
+
+#[derive(Deserialize)]
+struct NewsForm {
+    title: String,
+    body: String,
+}
+
+async fn news_new(State(app): State<App>, Admin(_): Admin, Form(form): Form<NewsForm>) -> Page {
+    if form.title.trim().is_empty() || form.body.trim().is_empty() {
+        return Err(bad(tr("Subject and message must not be empty.")));
+    }
+    sqlx::query("INSERT INTO news (title, body) VALUES (?, ?)").bind(form.title.trim()).bind(form.body.trim()).execute(&app.db).await?;
+    redirect("/admin/news")
+}
+
+async fn news_delete(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>) -> Page {
+    sqlx::query("DELETE FROM news WHERE id = ?").bind(id).execute(&app.db).await?;
+    redirect("/admin/news")
+}
+
+/// Cancellations from the public form, the open ones first.
+async fn cancellations(State(app): State<App>, Admin(user): Admin) -> Page {
+    let rows: Vec<(i64, String, String, String, bool, String, String, Option<i64>, bool, String, bool)> = sqlx::query_as(
+        "SELECT id, name, email, contract, extraordinary, reason, wanted, user_id, handled, created_at, withdrawal
+         FROM cancellations ORDER BY handled, id DESC LIMIT 100",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    render(&app, "admin/cancellations.html", Some(&user), context! { rows => Serde(rows) }).await
+}
+
+async fn cancellation_done(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>) -> Page {
+    sqlx::query("UPDATE cancellations SET handled = NOT handled WHERE id = ?").bind(id).execute(&app.db).await?;
+    redirect("/admin/cancellations")
+}
+
+async fn activity(State(app): State<App>, Admin(user): Admin, Query(q): Query<ListQuery>) -> Page {
+    let page = q.page();
+    let mut rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT a.at, u.name, a.text FROM activity a LEFT JOIN users u ON u.id = a.user_id
+         ORDER BY a.id DESC LIMIT ? OFFSET ?",
+    )
+    .bind(PAGE_SIZE + 1)
+    .bind((page - 1) * PAGE_SIZE)
+    .fetch_all(&app.db)
+    .await?;
+    let has_next = rows.len() as i64 > PAGE_SIZE;
+    rows.truncate(PAGE_SIZE as usize);
+    let ctx = context! { list => context! { rows => Serde(rows), page, has_next, status => "", q => "" } };
+    render(&app, "admin/log.html", Some(&user), ctx).await
+}
+
+#[derive(Deserialize)]
+struct CreditForm {
+    amount: String,
+    note: String,
+    #[serde(default)]
+    take: Option<String>,
+}
+
+/// Books money the client paid in advance (or takes some back out). Never below zero.
+async fn client_credit(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<CreditForm>) -> Page {
+    let amount = parse_cents(&form.amount).filter(|a| *a > 0).ok_or_else(|| bad(tr("Please enter the amount like 9.99.")))?;
+    let amount = if form.take.is_some() { -amount } else { amount };
+    if form.note.trim().is_empty() {
+        return Err(bad(tr("The description must not be empty.")));
+    }
+    let booked = sqlx::query(
+        "INSERT INTO credits (user_id, amount_cents, note)
+         SELECT id, ?1, ?2 FROM users WHERE id = ?3 AND (SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = ?3) + ?1 >= 0",
+    )
+    .bind(amount)
+    .bind(form.note.trim())
+    .bind(id)
+    .execute(&app.db)
+    .await?;
+    if booked.rows_affected() == 0 {
+        return Err(bad(tr("The client does not have that much credit.")));
+    }
+    crate::log(&app.db, Some(user.id), &logf("Credit of client #{} changed by {}", &[&id.to_string(), &i18n::money(&i18n::default(), amount)])).await?;
+    redirect(&format!("/admin/clients/{id}"))
+}
+
+#[derive(Deserialize)]
+struct ManualInvoice {
+    description: String,
+    amount: String,
+}
+
+async fn client_invoice(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ManualInvoice>) -> Page {
+    let amount = parse_cents(&form.amount).filter(|a| *a > 0).ok_or_else(|| bad(tr("Please enter the amount like 9.99.")))?;
+    if form.description.trim().is_empty() {
+        return Err(bad(tr("The description must not be empty.")));
+    }
+    let today = billing::today(&app.db).await?;
+    let invoice_id = billing::manual_invoice(&app, id, form.description.trim(), amount, &today).await?;
+    crate::log(&app.db, Some(user.id), &logf("Invoice #{} written for client #{}", &[&invoice_id.to_string(), &id.to_string()])).await?;
+    redirect(&format!("/invoices/{invoice_id}"))
+}
+
+/// Module keys a product can use: built-in modules plus every configured HTTP module.
+pub fn modules(app: &App, s: &Settings) -> Vec<String> {
+    app.plugins
+        .provisioners
+        .iter()
+        .map(|p| p.key().to_owned())
+        .filter(|key| key != "http")
+        .chain(http::names(s).map(|name| format!("http:{name}")))
+        .collect()
+}
+
+async fn product_list(State(app): State<App>, Admin(user): Admin) -> Page {
+    let products: Vec<Product> = sqlx::query_as("SELECT * FROM products ORDER BY id").fetch_all(&app.db).await?;
+    let s = settings::load(&app.db).await?;
+    let ctx = context! { products => Serde(products), modules => modules(&app, &s) };
+    render(&app, "admin/products.html", Some(&user), ctx).await
+}
+
+async fn product_edit(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
+    let product: Product = sqlx::query_as("SELECT * FROM products WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let s = settings::load(&app.db).await?;
+    // Prices go back into the form the way parse_cents reads them, whatever the display language.
+    let plain = |cents: i64| format!("{}.{:02}", cents / 100, cents % 100);
+    let price = plain(product.price_cents);
+    let setup = if product.setup_cents > 0 { plain(product.setup_cents) } else { String::new() };
+    let options: Vec<(i64, String, i64, bool)> =
+        sqlx::query_as("SELECT id, name, price_cents, active FROM product_options WHERE product_id = ? ORDER BY id").bind(id).fetch_all(&app.db).await?;
+    let ctx = context! { product => Serde(product), modules => modules(&app, &s), price, setup, options => Serde(options) };
+    render(&app, "admin/product.html", Some(&user), ctx).await
+}
+
+#[derive(Deserialize)]
+struct OptionForm {
+    name: String,
+    price: String,
+}
+
+async fn option_new(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>, Form(form): Form<OptionForm>) -> Page {
+    let price = parse_cents(&form.price).ok_or_else(|| bad(tr("Please enter the amount like 9.99.")))?;
+    if form.name.trim().is_empty() {
+        return Err(bad(tr("The name must not be empty.")));
+    }
+    sqlx::query("INSERT INTO product_options (product_id, name, price_cents) SELECT id, ?, ? FROM products WHERE id = ?")
+        .bind(form.name.trim())
+        .bind(price)
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    redirect(&format!("/admin/products/{id}"))
+}
+
+/// Options are switched off rather than deleted or edited: running services keep what they booked.
+async fn option_toggle(State(app): State<App>, Admin(_): Admin, Path((id, option)): Path<(i64, i64)>) -> Page {
+    sqlx::query("UPDATE product_options SET active = NOT active WHERE id = ? AND product_id = ?").bind(option).bind(id).execute(&app.db).await?;
+    redirect(&format!("/admin/products/{id}"))
+}
+
+#[derive(Deserialize)]
+struct ProductForm {
+    name: String,
+    description: String,
+    price: String,
+    cycle: String,
+    module: String,
+    #[serde(default)]
+    config: String,
+    #[serde(default)]
+    ask: String,
+    #[serde(default)]
+    setup: String,
+    #[serde(default)]
+    category: String,
+    active: Option<String>,
+}
+
+/// Validates the form and writes the product; `id` None inserts.
+async fn save_product(app: &App, actor: i64, id: Option<i64>, form: ProductForm) -> Page {
+    let price = parse_cents(&form.price).ok_or_else(|| bad(tr("Please enter the price like 9.99.")))?;
+    let setup = if form.setup.trim().is_empty() { Some(0) } else { parse_cents(&form.setup) }
+        .ok_or_else(|| bad(tr("Please enter the setup fee like 9.99.")))?;
+    if form.name.trim().is_empty() || !billing::CYCLES.contains(&form.cycle.as_str()) {
+        return Err(bad(tr("Name or billing cycle is invalid.")));
+    }
+    let s = settings::load(&app.db).await?;
+    if !modules(app, &s).contains(&form.module) {
+        return Err(bad(tr("Unknown provisioning module.")));
+    }
+    let config = if form.config.trim().is_empty() { "{}" } else { form.config.trim() };
+    if !serde_json::from_str::<serde_json::Value>(config).is_ok_and(|v| v.is_object()) {
+        return Err(bad(tr("The module configuration must be a JSON object.")));
+    }
+    // Existing services keep their own price; only new orders and the shop see the change.
+    sqlx::query(
+        "INSERT INTO products (id, name, description, price_cents, cycle, module, config, active, ask, setup_cents, category)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT (id) DO UPDATE SET name = ?2, description = ?3, price_cents = ?4, cycle = ?5,
+             module = ?6, config = ?7, active = ?8, ask = ?9, setup_cents = ?10, category = ?11",
+    )
+    .bind(id)
+    .bind(form.name.trim())
+    .bind(form.description.trim())
+    .bind(price)
+    .bind(&form.cycle)
+    .bind(&form.module)
+    .bind(config)
+    .bind(id.is_none() || form.active.is_some())
+    .bind(form.ask.trim())
+    .bind(setup)
+    .bind(form.category.trim())
+    .execute(&app.db)
+    .await?;
+    crate::log(&app.db, Some(actor), &logf("Product {} saved", &[form.name.trim()])).await?;
+    redirect("/admin/products")
+}
+
+async fn product_save_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<ProductForm>) -> Page {
+    save_product(&app, user.id, None, form).await
+}
+
+async fn product_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ProductForm>) -> Page {
+    save_product(&app, user.id, Some(id), form).await
+}
+
+async fn settings_form(State(app): State<App>, Admin(user): Admin) -> Page {
+    let s = settings::load(&app.db).await?;
+    // Secrets are never sent back to the browser, only whether one is stored.
+    let fields: Vec<_> = DEFS
+        .iter()
+        .map(|d| {
+            let secret = d.kind == Kind::Secret;
+            context! {
+                key => d.key, label => d.label, kind => Serde(d.kind),
+                value => if secret { "" } else { s[d.key].as_str() },
+                is_set => secret && !s[d.key].is_empty(),
+            }
+        })
+        .collect();
+    let webhook_url = format!("{}/gateways/stripe/webhook", app.base_url);
+    render(&app, "admin/settings.html", Some(&user), context! { fields, webhook_url }).await
+}
+
+async fn settings_save(State(app): State<App>, Admin(user): Admin, Form(form): Form<HashMap<String, String>>) -> Page {
+    if let Some(rate) = form.get("tax_rate") {
+        parse_cents(rate).filter(|bp| *bp <= 10_000).ok_or_else(|| bad(tr("Please enter the VAT rate as a number, e.g. 19.")))?;
+    }
+    // shortcut: numbers are prefix + id and not stored, so the prefix is fixed once an invoice
+    // exists; store the number on the invoice when someone wants a new prefix per year.
+    let current = settings::load(&app.db).await?;
+    if form.get("invoice_prefix").is_some_and(|prefix| prefix.trim() != current["invoice_prefix"])
+        && sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM invoices)").fetch_one(&app.db).await?
+    {
+        return Err(bad(tr("The invoice number prefix cannot change any more: the numbers of the invoices already written would change with it.")));
+    }
+    if form.get("theme").is_some_and(|theme| !theme.trim().is_empty() && crate::theme_dir(theme.trim()).is_none()) {
+        return Err(bad(tr("There is no theme of that name. A theme is a folder in the themes directory; its name has letters, digits, - and _ only.")));
+    }
+    // Checked here, or every later mail run fails on them.
+    if form.get("mail_from").is_some_and(|from| !from.is_empty() && from.parse::<lettre::message::Mailbox>().is_err()) {
+        return Err(bad(tr("The sender is not a valid address. Write it like Webnoobs <billing@example.com>.")));
+    }
+    // An empty field keeps the stored secret.
+    if form.get("smtp_url").is_some_and(|url| !url.is_empty() && lettre::AsyncSmtpTransport::<lettre::Tokio1Executor>::from_url(url).is_err()) {
+        return Err(bad(tr("The SMTP URL is not valid. Write it like smtps://user:password@mail.example.com:465.")));
+    }
+    settings::save(&app.db, &form).await?;
+    crate::log(&app.db, Some(user.id), &logf("Settings changed", &[])).await?;
+    redirect("/admin/settings")
+}
+
+#[derive(Deserialize)]
+struct Announcement {
+    subject: String,
+    body: String,
+    #[serde(default)]
+    everyone: Option<String>,
+}
+
+/// Queues one mail to every client with a running service (or to all clients): maintenance
+/// windows, price changes and the like.
+async fn email_clients(State(app): State<App>, Admin(user): Admin, Form(form): Form<Announcement>) -> Page {
+    let (subject, body) = (form.subject.trim(), form.body.trim());
+    if subject.is_empty() || body.is_empty() || subject.contains(['\r', '\n']) {
+        return Err(bad(tr("Subject and message must not be empty.")));
+    }
+    let s = settings::load(&app.db).await?;
+    let queued = sqlx::query(
+        "INSERT INTO emails (to_addr, subject, body)
+         SELECT email, ?1, ?2 FROM users u WHERE NOT is_admin AND password_hash != '' -- '' = closed account
+           AND (?3 OR EXISTS (SELECT 1 FROM services WHERE user_id = u.id AND status IN ('active', 'suspended')))",
+    )
+    .bind(subject)
+    .bind(format!("{body}\n\n{}", s["company_name"]))
+    .bind(form.everyone.is_some())
+    .execute(&app.db)
+    .await?;
+    crate::log(&app.db, Some(user.id), &logf("Mail to {} clients queued: {}", &[&queued.rows_affected().to_string(), subject])).await?;
+    redirect("/admin/emails")
+}
+
+async fn email_list(State(app): State<App>, Admin(user): Admin) -> Page {
+    let emails: Vec<(String, String, String, Option<String>, i64, Option<String>)> = sqlx::query_as(
+        "SELECT to_addr, subject, created_at, sent_at, attempts, last_error FROM emails ORDER BY id DESC LIMIT 100",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    render(&app, "admin/emails.html", Some(&user), context! { emails => Serde(emails) }).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statement_lines_match_whole_numbers_only() {
+        assert!(mentions("30.12.;kim gmbh;rechnung re-00012;11,90;eur", "re-00012"));
+        assert!(!mentions("rechnung re-000123", "re-00012") && !mentions("kd 7re-00012", "00012x"));
+        assert!(mentions("betrag 11,90 eur", "11,90") && mentions("\"11.90\"", "11.90"));
+        for other in ["111,90", "1.011,90", "11,905", "30.11.90"] {
+            assert!(!mentions(other, "11,90") && !mentions(other, "11.90"), "{other}");
+        }
+        assert!(pays("30.12.2026;Kim GmbH;Rechnung re-00012;+11,90;EUR", "RE-00012", 1190));
+        assert!(pays("\"RE-00012\",\"1,234.50\"", "RE-00012", 123450));
+        for no in ["Rücklastschrift RE-00012;-11,90", "RE-00012;- 11.90", "RE-00012;−11,90", "RE-00012;12,90", "RE-00013;11,90"] {
+            assert!(!pays(no, "RE-00012", 1190), "{no}");
+        }
+        assert_eq!(amount_spellings(1190), ["11,90", "11.90"]);
+        assert_eq!(amount_spellings(123450), ["1234,50", "1234.50", "1.234,50", "1,234.50"]);
+        assert_eq!(amount_spellings(100005)[2], "1.000,05");
+    }
+}

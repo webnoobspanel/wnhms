@@ -1,0 +1,875 @@
+//! The client area: dashboard, orders, invoices, services, tickets, profile.
+
+use super::{bad, invoices, list, redirect, render, Error, Invoice, ListQuery, Page, Product, Service, Ticket, SERVICES, TICKETS};
+use crate::auth::{self, User, MIN_PASSWORD_CHARS};
+use crate::i18n::{self, tr, trf};
+use crate::{billing, mail, settings, totp, App};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Redirect};
+use axum::routing::{get, post};
+use axum::{Form, Router};
+use minijinja::{context, value::Serde};
+use serde::Deserialize;
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/dashboard", get(dashboard))
+        .route("/verify", post(verify_resend))
+        .route("/order/{id}", get(order_form).post(order))
+        .route("/cart", get(cart).post(cart_order))
+        .route("/cart/{id}/remove", post(cart_remove))
+        .route("/invoices/{id}", get(invoice))
+        .route("/invoices/{id}/pdf", get(invoice_pdf))
+        .route("/invoices/{id}/xml", get(invoice_xml))
+        .route("/invoices/{id}/pay/{gateway}", post(pay))
+        .route("/invoices/{id}/credit", post(pay_credit))
+        .route("/services/{id}", get(service))
+        .route("/services/{id}/cancel", post(service_cancel))
+        .route("/services/{id}/password", post(service_password))
+        .route("/services/{id}/plan", post(service_plan))
+        .route("/services/{id}/action/{name}", post(service_custom))
+        .route("/tickets", post(ticket_new))
+        .route("/tickets/{id}", get(ticket).post(ticket_reply))
+        .route("/tickets/{id}/file", post(ticket_file).layer(DefaultBodyLimit::max(MAX_FILE_BYTES + 64 * 1024)))
+        .route("/tickets/{id}/files/{message}", get(ticket_file_get))
+        .route("/profile", get(profile).post(profile_save))
+        .route("/profile/password", post(password_change))
+        .route("/profile/payment-method/remove", post(payment_method_remove))
+        .route("/profile/email", post(email_change))
+        .route("/profile/export", get(export))
+        .route("/profile/close", post(account_close))
+        .route("/profile/2fa/{step}", post(two_factor))
+}
+
+async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery>) -> Page {
+    let s = settings::load(&app.db).await?;
+    // The three lists turn their pages together: page 2 is the next 50 of each.
+    let me = Some(user.id);
+    let services = list::<Service>(&app.db, SERVICES, me, &q).await?;
+    let invoices = invoices(&app.db, &s, me, &q).await?;
+    let tickets = list::<Ticket>(&app.db, TICKETS, me, &q).await?;
+    let ctx = context! {
+        more => context! { page => invoices.page, has_next => services.has_next || invoices.has_next || tickets.has_next, status => "", q => "" },
+        services => Serde(services),
+        invoices => Serde(invoices),
+        tickets => Serde(tickets),
+        must_verify => auth::must_verify(&app, &user).await?,
+        credit_cents => billing::credit_balance(&app.db, user.id).await?,
+        // What is new in the last two weeks is pointed out here.
+        news => sqlx::query_scalar::<_, String>("SELECT title FROM news WHERE created_at > datetime('now', '-14 days') ORDER BY id DESC LIMIT 1")
+            .fetch_optional(&app.db)
+            .await?,
+    };
+    render(&app, "dashboard.html", Some(&user), ctx).await
+}
+
+async fn verify_resend(State(app): State<App>, user: User) -> Page {
+    if auth::must_verify(&app, &user).await? {
+        auth::send_verification(&app, user.id).await?;
+    }
+    redirect("/dashboard")
+}
+
+async fn orderable(app: &App, id: i64) -> Result<Product, Error> {
+    sqlx::query_as("SELECT * FROM products WHERE id = ? AND active").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)
+}
+
+/// The order summary with the binding "order now" button.
+/// "Update total" sends the ticked options here, so the client sees the full price before ordering.
+async fn order_form(State(app): State<App>, user: User, Path(product_id): Path<i64>, Query(form): Query<Order>) -> Page {
+    let product = orderable(&app, product_id).await?;
+    let promos: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM promo_codes WHERE active)").fetch_one(&app.db).await?;
+    let options: Vec<(i64, String, i64)> =
+        sqlx::query_as("SELECT id, name, price_cents FROM product_options WHERE product_id = ? AND active ORDER BY id").bind(product_id).fetch_all(&app.db).await?;
+    let options: Vec<_> = options.into_iter().map(|(id, name, cents)| (id, name, cents, form.rest.contains_key(&format!("option_{id}")))).collect();
+    let total = product.price_cents + product.setup_cents + options.iter().filter(|o| o.3).map(|o| o.2).sum::<i64>();
+    let ctx = context! { product => Serde(product), promos, options => Serde(options), total, label => form.label, promo => form.promo };
+    render(&app, "order.html", Some(&user), ctx).await
+}
+
+#[derive(Deserialize)]
+struct Order {
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    accept: String,
+    #[serde(default)]
+    promo: String,
+    /// The "Add to cart" button: put it aside instead of ordering now.
+    cart: Option<String>,
+    /// Ticked options arrive as `option_<id>=1`.
+    #[serde(flatten)]
+    rest: std::collections::HashMap<String, String>,
+}
+
+/// Checks the client's answer to a product's question. Modules validate the details (e.g. domain syntax).
+pub fn order_label(product: &Product, label: &str) -> Result<String, Error> {
+    let label = label.trim();
+    if product.ask.is_empty() {
+        return Ok(String::new());
+    }
+    if label.is_empty() || label.len() > 253 || label.chars().any(char::is_control) {
+        return Err(bad(trf("Please enter: {}", &[&product.ask])));
+    }
+    Ok(label.into())
+}
+
+/// At most this many products wait in one cart.
+const CART_LINES: i64 = 20;
+
+async fn order(State(app): State<App>, user: User, Path(product_id): Path<i64>, Form(form): Form<Order>) -> Page {
+    let label = order_label(&orderable(&app, product_id).await?, &form.label)?;
+    if form.cart.is_some() {
+        // Only options of this product that can be booked get into the cart.
+        let options: Vec<i64> = form.rest.keys().filter_map(|key| key.strip_prefix("option_")?.parse().ok()).collect();
+        let added = sqlx::query(
+            "INSERT INTO cart (user_id, product_id, label, options)
+             SELECT ?1, ?2, ?3, (SELECT json_group_array(id) FROM product_options WHERE product_id = ?2 AND active AND id IN (SELECT value FROM json_each(?4)))
+             WHERE (SELECT count(*) FROM cart WHERE user_id = ?1) < ?5",
+        )
+        .bind(user.id)
+        .bind(product_id)
+        .bind(&label)
+        .bind(serde_json::to_string(&options)?)
+        .bind(CART_LINES)
+        .execute(&app.db)
+        .await?;
+        if added.rows_affected() == 0 {
+            return Err(bad(tr("Your cart is full. Please order what is in it first.")));
+        }
+        return redirect("/cart");
+    }
+    // With legal pages configured, an order needs the client's consent to them.
+    if form.accept.is_empty() && !settings::load(&app.db).await?["legal_links"].trim().is_empty() {
+        return Err(bad(tr("Please accept the terms to order.")));
+    }
+    if auth::must_verify(&app, &user).await? {
+        return Err(bad(tr("Please confirm your email address first: open the link in the mail we sent you.")));
+    }
+    if !form.promo.trim().is_empty() && billing::promo_percent(&app.db, &form.promo).await?.is_none() {
+        return Err(bad(tr("This promo code is not valid.")));
+    }
+    let today = billing::today(&app.db).await?;
+    let options: Vec<i64> = form.rest.keys().filter_map(|key| key.strip_prefix("option_")?.parse().ok()).collect();
+    let invoice_id = billing::order(&app, user.id, product_id, &label, &today, &form.promo, &options).await.map_err(|e| bad(format!("{e:#}")))?;
+    redirect(&format!("/invoices/{invoice_id}"))
+}
+
+/// The cart: what waits there, with the options' names and what each line costs per period.
+async fn cart(State(app): State<App>, user: User) -> Page {
+    let lines: Vec<(i64, String, String, String, i64, i64, String)> = sqlx::query_as(
+        "SELECT c.id, p.name, c.label, p.cycle, p.setup_cents,
+                p.price_cents + (SELECT coalesce(sum(o.price_cents), 0) FROM product_options o WHERE o.id IN (SELECT value FROM json_each(c.options))),
+                (SELECT coalesce(group_concat(o.name, ', '), '') FROM product_options o WHERE o.id IN (SELECT value FROM json_each(c.options)))
+         FROM cart c JOIN products p ON p.id = c.product_id WHERE c.user_id = ? ORDER BY c.id",
+    )
+    .bind(user.id)
+    .fetch_all(&app.db)
+    .await?;
+    let total: i64 = lines.iter().map(|line| line.4 + line.5).sum();
+    let promos: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM promo_codes WHERE active)").fetch_one(&app.db).await?;
+    render(&app, "cart.html", Some(&user), context! { lines => Serde(lines), total, promos }).await
+}
+
+async fn cart_remove(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    sqlx::query("DELETE FROM cart WHERE id = ? AND user_id = ?").bind(id).bind(user.id).execute(&app.db).await?;
+    redirect("/cart")
+}
+
+/// Orders everything in the cart: one invoice for all of it.
+async fn cart_order(State(app): State<App>, user: User, Form(form): Form<Order>) -> Page {
+    if form.accept.is_empty() && !settings::load(&app.db).await?["legal_links"].trim().is_empty() {
+        return Err(bad(tr("Please accept the terms to order.")));
+    }
+    if auth::must_verify(&app, &user).await? {
+        return Err(bad(tr("Please confirm your email address first: open the link in the mail we sent you.")));
+    }
+    if !form.promo.trim().is_empty() && billing::promo_percent(&app.db, &form.promo).await?.is_none() {
+        return Err(bad(tr("This promo code is not valid.")));
+    }
+    let rows: Vec<(i64, String, String)> = sqlx::query_as("SELECT product_id, label, options FROM cart WHERE user_id = ? ORDER BY id").bind(user.id).fetch_all(&app.db).await?;
+    let lines: Vec<billing::Line> = rows
+        .into_iter()
+        .map(|(product_id, label, options)| billing::Line { product_id, label, options: serde_json::from_str(&options).unwrap_or_default() })
+        .collect();
+    if lines.is_empty() {
+        return Err(bad(tr("Your cart is empty.")));
+    }
+    let today = billing::today(&app.db).await?;
+    // A product that left the shop meanwhile stops the order; the client removes it and orders the rest.
+    let invoice_id = billing::order_lines(&app, user.id, &lines, &today, &form.promo, true).await.map_err(|e| bad(format!("{e:#}")))?;
+    redirect(&format!("/invoices/{invoice_id}"))
+}
+
+const INVOICE: &str = "SELECT v.id, v.user_id, u.email, v.status, v.total_cents, v.tax_cents, v.tax_rate_bp,
+            v.small_business, v.reverse_charge, v.sepa_file_id, v.due_date, v.created_at, v.paid_at, v.gateway, v.cancels
+     FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?";
+
+/// Any invoice, with its printed number. Does not ask who wants it.
+pub async fn invoice_any(app: &App, s: &settings::Settings, id: i64) -> anyhow::Result<Option<Invoice>> {
+    let invoice: Option<Invoice> = sqlx::query_as(INVOICE).bind(id).fetch_optional(&app.db).await?;
+    Ok(invoice.map(|mut v| {
+        v.number = settings::invoice_number(s, id);
+        v
+    }))
+}
+
+/// Loads an invoice the user may see: their own, or any for admins.
+async fn load_invoice(app: &App, user: &User, id: i64) -> Result<Invoice, Error> {
+    let s = settings::load(&app.db).await?;
+    invoice_any(app, &s, id).await?.filter(|v| v.user_id == user.id || user.is_admin).ok_or(Error::NotFound)
+}
+
+#[derive(serde::Serialize)]
+struct PayOption<'a> {
+    key: &'a str,
+    name: &'a str,
+    instructions: Option<String>,
+    online: bool,
+}
+
+/// What an invoice document shows; the page and the PDF are both made from this.
+pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -> anyhow::Result<minijinja::Value> {
+    let id = invoice.id;
+    let items: Vec<(String, i64, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT description, amount_cents, details, period, period_end FROM invoice_items WHERE invoice_id = ? ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&app.db)
+    .await?;
+    // Closed invoices show seller and buyer as they were then, open ones as they are now.
+    let (name, company, address, vat_id, parties): (String, String, String, String, String) = sqlx::query_as(
+        "SELECT u.name, u.company, u.address, u.vat_id, v.parties FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await?;
+    let frozen: serde_json::Value = serde_json::from_str(&parties).unwrap_or_default();
+    let then_or = |key: &str, now: &str| frozen[key].as_str().unwrap_or(now).to_owned();
+    let buyer = (then_or("name", &name), then_or("company", &company), then_or("address", &address), then_or("vat_id", &vat_id));
+    let cancelled_by: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM invoices WHERE cancels = ?").bind(id).fetch_optional(&app.db).await?;
+    let refs = context! {
+        cancels => invoice.cancels.map(|n| settings::invoice_number(s, n)),
+        cancelled_by,
+        cancelled_by_number => cancelled_by.map(|n| settings::invoice_number(s, n)),
+    };
+    Ok(context! {
+        net_cents => invoice.total_cents - invoice.tax_cents,
+        // 1900 -> "19", 750 -> "7,5"
+        tax_percent => format!("{}", invoice.tax_rate_bp as f64 / 100.0).replace('.', ","),
+        invoice => Serde(invoice),
+        items => Serde(items),
+        buyer => Serde(buyer),
+        refs,
+        // Only what an invoice shows; the settings map also holds secrets.
+        seller => context! {
+            name => then_or("seller_name", &s["company_name"]),
+            address => then_or("seller_address", &s["company_address"]),
+            tax_id => then_or("seller_tax_id", &s["tax_id"]),
+            footer => s["invoice_footer"].as_str(),
+        },
+    })
+}
+
+async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    let s = settings::load(&app.db).await?;
+    let invoice = load_invoice(&app, &user, id).await?;
+    let doc = invoice_doc(&app, &s, &invoice).await?;
+    let ictx = billing::invoice_ctx(&app, &s, invoice.id, i18n::current()).await?;
+    // An invoice that is collected by direct debit offers no other way to pay, or it gets paid twice.
+    let debit = match (invoice.status.as_str(), invoice.sepa_file_id) {
+        ("unpaid", None | Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(&app, &s, invoice.user_id).await?,
+        _ => None,
+    };
+    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && debit.is_none() {
+        app.plugins
+            .gateways
+            .iter()
+            .filter(|g| g.enabled(&s))
+            .map(|g| PayOption { key: g.key(), name: g.name(), instructions: g.instructions(&s, &ictx), online: g.online() })
+            .collect()
+    } else {
+        vec![]
+    };
+    let ctx = context! {
+        credit_cents => if debit.is_some() { 0 } else { billing::credit_balance(&app.db, invoice.user_id).await? },
+        // Whether cancelling this paid invoice sends the money back by itself.
+        payment_ref => sqlx::query_scalar::<_, bool>("SELECT payment_ref != '' FROM invoices WHERE id = ?").bind(id).fetch_one(&app.db).await?,
+        // None = the e-invoice can be made; else what the admin has to fill in first.
+        e_invoice_missing => crate::einvoice::xml(&app, &s, &invoice, i18n::current()).await?.err().map(|missing| e_invoice_missing(&missing)),
+        debit => Serde(debit),
+        gateways => Serde(gateways),
+        ..doc
+    };
+    render(&app, "invoice.html", Some(&user), ctx).await
+}
+
+async fn invoice_pdf(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    let s = settings::load(&app.db).await?;
+    let invoice = load_invoice(&app, &user, id).await?;
+    let (name, file) = crate::pdf::invoice(&app, &s, &invoice, i18n::current()).await?;
+    let headers = [(header::CONTENT_TYPE, "application/pdf".to_owned()), (header::CONTENT_DISPOSITION, format!("inline; filename=\"{name}\""))];
+    Ok((headers, file).into_response())
+}
+
+/// The invoice as an e-invoice (XRechnung).
+async fn invoice_xml(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    let s = settings::load(&app.db).await?;
+    let invoice = load_invoice(&app, &user, id).await?;
+    let (name, file) = crate::einvoice::xml(&app, &s, &invoice, i18n::current()).await?.map_err(|missing| bad(e_invoice_missing(&missing)))?;
+    let headers = [(header::CONTENT_TYPE, "application/xml".to_owned()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned())];
+    Ok((headers, file).into_response())
+}
+
+fn e_invoice_missing(missing: &[String]) -> String {
+    crate::i18n::trf("An e-invoice needs details that are missing: {}.", &[&missing.join("; ")])
+}
+
+async fn pay_credit(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    load_invoice(&app, &user, id).await?;
+    if !billing::pay_from_credit(&app, id, Some(user.id)).await? {
+        return Err(bad(tr("The credit does not cover this invoice.")));
+    }
+    redirect(&format!("/invoices/{id}"))
+}
+
+/// Sends the client to the gateway's hosted payment page.
+async fn pay(State(app): State<App>, user: User, Path((id, key)): Path<(i64, String)>) -> Page {
+    let s = settings::load(&app.db).await?;
+    let invoice = load_invoice(&app, &user, id).await?;
+    if invoice.status != "unpaid" {
+        return redirect(&format!("/invoices/{id}"));
+    }
+    let gateway = app.plugins.gateway(&key).filter(|g| g.enabled(&s) && g.online()).ok_or(Error::NotFound)?;
+    let url = gateway.checkout(&s, &billing::invoice_ctx(&app, &s, invoice.id, i18n::current()).await?).await?;
+    Ok(Redirect::to(&url).into_response())
+}
+
+async fn load_service(app: &App, user: &User, id: i64) -> Result<Service, Error> {
+    sqlx::query_as(
+        "SELECT s.id, s.user_id, p.name AS product, u.email, s.status, s.next_due, s.price_cents,
+                p.cycle, s.cancel_at_period_end, s.data, s.label
+         FROM services s JOIN products p ON p.id = s.product_id JOIN users u ON u.id = s.user_id
+         WHERE s.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?
+    .filter(|s: &Service| s.user_id == user.id || user.is_admin)
+    .ok_or(Error::NotFound)
+}
+
+async fn service(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    let service = load_service(&app, &user, id).await?;
+    // Module data is a JSON object; show it as a key/value list.
+    let stored = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&service.data).unwrap_or_default();
+    // Keys starting with "_" are for us, not for display: "_actions" lists what the module lets the client do.
+    let actions: Vec<(&str, &str, &str)> = module_actions(&stored).collect();
+    let data: Vec<(String, String)> = stored
+        .iter()
+        .filter(|(k, _)| !k.starts_with('_'))
+        .map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_owned)))
+        .collect();
+    // Only modules that hand out a password can issue a new one.
+    let has_password = data.iter().any(|(key, _)| key == "Password");
+    let plans = billing::plan_options(&app.db, id).await?;
+    let options: String =
+        sqlx::query_scalar("SELECT coalesce(group_concat(json_extract(value, '$.name'), ', '), '') FROM services s, json_each(s.options) WHERE s.id = ?").bind(id).fetch_one(&app.db).await?;
+    let price_plain = format!("{}.{:02}", service.price_cents / 100, service.price_cents % 100);
+    // For the admin: which module (server) looks after this service, and where it could go.
+    let module: String = sqlx::query_scalar("SELECT module FROM services WHERE id = ?").bind(id).fetch_one(&app.db).await?;
+    let modules = if user.is_admin { super::admin::modules(&app, &settings::load(&app.db).await?) } else { vec![] };
+    let ctx = context! { actions => Serde(actions), data => Serde(data), has_password, options, plans => Serde(plans), service => Serde(&service), price_plain, module, modules };
+    render(&app, "service.html", Some(&user), ctx).await
+}
+
+/// Toggles "cancel at the end of the paid period". Only recurring, running services can be cancelled this way.
+async fn service_cancel(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    let service = load_service(&app, &user, id).await?;
+    if service.next_due.is_none() || !matches!(service.status.as_str(), "active" | "suspended") {
+        return Err(bad(tr("This service cannot be cancelled to the end of its term.")));
+    }
+    sqlx::query("UPDATE services SET cancel_at_period_end = NOT cancel_at_period_end WHERE id = ?")
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    redirect(&format!("/services/{id}"))
+}
+
+/// The module's own actions as (name, button label, question or "").
+fn module_actions(data: &serde_json::Map<String, serde_json::Value>) -> impl Iterator<Item = (&str, &str, &str)> {
+    data.get("_actions")
+        .and_then(|a| a.as_array())
+        .into_iter()
+        .flatten()
+        .map(|a| (a["name"].as_str().unwrap_or_default(), a["label"].as_str().unwrap_or_default(), a["ask"].as_str().unwrap_or_default()))
+        .filter(|(name, label, _)| !name.is_empty() && !label.is_empty())
+}
+
+#[derive(Deserialize)]
+struct PlanForm {
+    product_id: i64,
+}
+
+/// Moves the service to another plan; an upgrade leads to the invoice for the difference.
+async fn service_plan(State(app): State<App>, user: User, Path(id): Path<i64>, Form(form): Form<PlanForm>) -> Page {
+    load_service(&app, &user, id).await?;
+    let today = billing::today(&app.db).await?;
+    match billing::change_plan(&app, id, form.product_id, &today, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))? {
+        Some(invoice_id) => redirect(&format!("/invoices/{invoice_id}")),
+        None => redirect(&format!("/services/{id}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct ActionInput {
+    #[serde(default)]
+    input: String,
+}
+
+/// Runs an action the service's module offers to the client (e.g. "add a domain").
+async fn service_custom(State(app): State<App>, user: User, Path((id, name)): Path<(i64, String)>, Form(form): Form<ActionInput>) -> Page {
+    let service = load_service(&app, &user, id).await?;
+    let stored = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&service.data).unwrap_or_default();
+    // Only what the module itself put on offer.
+    module_actions(&stored).find(|(offered, ..)| *offered == name).ok_or(Error::NotFound)?;
+    let input = form.input.trim();
+    if input.len() > 253 || input.chars().any(char::is_control) {
+        return Err(bad(tr("This input is too long or has characters that are not allowed.")));
+    }
+    billing::service_custom(&app, id, &name, input, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))?;
+    redirect(&format!("/services/{id}"))
+}
+
+/// Has the module issue new credentials; they appear on the service page.
+async fn service_password(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    load_service(&app, &user, id).await?;
+    billing::service_action(&app, id, crate::plugins::Action::Password, Some(user.id))
+        .await
+        .map_err(|e| bad(format!("{e:#}")))?;
+    redirect(&format!("/services/{id}"))
+}
+
+#[derive(Deserialize)]
+struct NewTicket {
+    subject: String,
+    body: String,
+}
+
+/// Tells the team about client activity on a ticket, if a team address is configured.
+async fn notify_team(app: &App, ticket_id: i64, subject: &str, body: &str) -> anyhow::Result<()> {
+    let s = settings::load(&app.db).await?;
+    if !s["admin_email"].is_empty() {
+        let ctx = context! { id => ticket_id, subject, body };
+        mail::send(&app.db, app, &s, mail::To::Addr(&s["admin_email"]), &i18n::default(), "ticket", ctx).await?;
+    }
+    Ok(())
+}
+
+async fn ticket_new(State(app): State<App>, user: User, Form(form): Form<NewTicket>) -> Page {
+    let (subject, body) = (form.subject.trim(), form.body.trim());
+    if subject.is_empty() || body.is_empty() {
+        return Err(bad(tr("Subject and message must not be empty.")));
+    }
+    let mut tx = app.tx().await?;
+    let id = sqlx::query("INSERT INTO tickets (user_id, subject) VALUES (?, ?)")
+        .bind(user.id)
+        .bind(subject)
+        .execute(&mut *tx)
+        .await?
+        .last_insert_rowid();
+    sqlx::query("INSERT INTO ticket_messages (ticket_id, user_id, body) VALUES (?, ?, ?)")
+        .bind(id)
+        .bind(user.id)
+        .bind(body)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    notify_team(&app, id, subject, body).await?;
+    redirect(&format!("/tickets/{id}"))
+}
+
+/// Loads a ticket the user may see: their own, or any for admins.
+async fn load_ticket(app: &App, user: &User, id: i64) -> Result<Ticket, Error> {
+    sqlx::query_as(
+        "SELECT t.id, t.user_id, u.email, t.subject, t.status
+         FROM tickets t JOIN users u ON u.id = t.user_id WHERE t.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?
+    .filter(|t: &Ticket| t.user_id == user.id || user.is_admin || user.is_support)
+    .ok_or(Error::NotFound)
+}
+
+async fn ticket(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    ticket_page(&app, &user, id, "").await
+}
+
+/// The ticket with `draft` in the reply field.
+async fn ticket_page(app: &App, user: &User, id: i64, draft: &str) -> Page {
+    let ticket = load_ticket(app, user, id).await?;
+    let messages: Vec<(String, bool, String, String, i64, String, i64)> = sqlx::query_as(
+        "SELECT u.name, u.is_admin OR u.is_support, m.body, m.created_at, m.id, m.file_name, coalesce(length(m.file), 0) / 1024 + 1
+         FROM ticket_messages m
+         JOIN users u ON u.id = m.user_id WHERE m.ticket_id = ? ORDER BY m.id",
+    )
+    .bind(id)
+    .fetch_all(&app.db)
+    .await?;
+    // The team's reply templates; clients have none.
+    let s = settings::load(&app.db).await?;
+    let templates = if user.is_admin || user.is_support { settings::reply_templates(&s["reply_templates"]) } else { vec![] };
+    let titles: Vec<String> = templates.into_iter().map(|(title, _)| title).collect();
+    render(app, "ticket.html", Some(user), context! { ticket => Serde(ticket), messages => Serde(messages), draft, templates => titles }).await
+}
+
+#[derive(Deserialize)]
+struct Reply {
+    body: String,
+    close: Option<String>,
+    /// The "Insert" button: put the chosen reply template into the field instead of sending.
+    insert: Option<String>,
+    #[serde(default)]
+    template: String,
+}
+
+async fn ticket_reply(State(app): State<App>, user: User, Path(id): Path<i64>, Form(form): Form<Reply>) -> Page {
+    let ticket = load_ticket(&app, &user, id).await?;
+    let body = form.body.trim();
+    if form.insert.is_some() {
+        // No scripts, so the page comes back with the template added to what is typed so far.
+        let s = settings::load(&app.db).await?;
+        let templates = settings::reply_templates(&s["reply_templates"]);
+        let text = form.template.parse::<usize>().ok().and_then(|n| templates.get(n)).filter(|_| user.id != ticket.user_id);
+        let draft = [body, text.map_or("", |(_, text)| text.as_str())].join("\n\n");
+        return ticket_page(&app, &user, id, draft.trim()).await;
+    }
+    if body.is_empty() && form.close.is_none() {
+        return Err(bad(tr("The message must not be empty.")));
+    }
+    if !body.is_empty() {
+        post_message(&app, &user, &ticket, body, None).await?;
+    }
+    if form.close.is_some() {
+        sqlx::query("UPDATE tickets SET status = 'closed' WHERE id = ?").bind(id).execute(&app.db).await?;
+    }
+    redirect(&format!("/tickets/{id}"))
+}
+
+/// Adds a message (for a file: its name as the text) to a ticket, tells the other side by mail
+/// and sets whose turn it is.
+async fn post_message(app: &App, user: &User, ticket: &Ticket, body: &str, file: Option<&[u8]>) -> Result<(), Error> {
+    sqlx::query("INSERT INTO ticket_messages (ticket_id, user_id, body, file_name, file) VALUES (?, ?, ?, ?, ?)")
+        .bind(ticket.id)
+        .bind(user.id)
+        .bind(body)
+        .bind(if file.is_some() { body } else { "" })
+        .bind(file)
+        .execute(&app.db)
+        .await?;
+    if user.id == ticket.user_id {
+        notify_team(app, ticket.id, &ticket.subject, body).await?;
+    } else {
+        let s = settings::load(&app.db).await?;
+        let ctx = context! { id => ticket.id, subject => ticket.subject.as_str(), body };
+        let lang = mail::user_lang(&app.db, ticket.user_id).await?;
+        mail::send(&app.db, app, &s, mail::To::User(ticket.user_id), &lang, "ticket", ctx).await?;
+    }
+    let status = if user.id == ticket.user_id { "open" } else { "answered" };
+    sqlx::query("UPDATE tickets SET status = ? WHERE id = ?").bind(status).bind(ticket.id).execute(&app.db).await?;
+    Ok(())
+}
+
+const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
+/// Per account and day, so that nobody fills the database with uploads.
+const FILES_PER_DAY: i64 = 10;
+
+/// A file name that is harmless in a header and on any disk: ASCII letters, digits, dot, dash
+/// and underscore; everything else becomes an underscore.
+fn safe_file_name(name: &str) -> String {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = name.chars().take(100).map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
+    name.trim_matches('.').to_owned()
+}
+
+/// Attaches a file to a ticket, as a message of its own.
+async fn ticket_file(State(app): State<App>, user: User, Path(id): Path<i64>, mut form: Multipart) -> Page {
+    let ticket = load_ticket(&app, &user, id).await?;
+    // The body limit of this route cuts larger uploads off, which the parser reports as an error.
+    let too_big = || bad(tr("The file is too large (5 MB at most)."));
+    let mut file = None;
+    while let Some(field) = form.next_field().await.map_err(|_| too_big())? {
+        if field.name() == Some("file") {
+            file = Some((safe_file_name(field.file_name().unwrap_or_default()), field.bytes().await.map_err(|_| too_big())?));
+        }
+    }
+    let Some((name, bytes)) = file.filter(|(name, bytes)| !name.is_empty() && !bytes.is_empty()) else {
+        return Err(bad(tr("Please choose a file.")));
+    };
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(too_big());
+    }
+    let today: i64 = sqlx::query_scalar("SELECT count(*) FROM ticket_messages WHERE user_id = ? AND file IS NOT NULL AND created_at > datetime('now', '-1 day')")
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
+    if today >= FILES_PER_DAY {
+        return Err(bad(tr("That is enough files for today. Please send further ones tomorrow.")));
+    }
+    post_message(&app, &user, &ticket, &name, Some(&bytes)).await?;
+    redirect(&format!("/tickets/{id}"))
+}
+
+async fn ticket_file_get(State(app): State<App>, user: User, Path((id, message)): Path<(i64, i64)>) -> Page {
+    load_ticket(&app, &user, id).await?;
+    let (name, file): (String, Vec<u8>) = sqlx::query_as("SELECT file_name, file FROM ticket_messages WHERE id = ? AND ticket_id = ? AND file IS NOT NULL")
+        .bind(message)
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    // Always a download of unnamed type: an uploaded HTML page must never open as one of ours.
+    let headers = [(header::CONTENT_TYPE, "application/octet-stream".to_owned()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))];
+    Ok((headers, file).into_response())
+}
+
+#[derive(Deserialize)]
+struct Profile {
+    name: String,
+    company: String,
+    address: String,
+    #[serde(default)]
+    vat_id: String,
+    #[serde(default)]
+    buyer_reference: String,
+    #[serde(default)]
+    country: String,
+}
+
+async fn profile_page(app: &App, user: &User, message: &str) -> Page {
+    let (company, address, secret, pending, vat_id, saved_method, buyer_reference, country): (String, String, String, String, String, bool, String, String) =
+        sqlx::query_as("SELECT company, address, totp_secret, totp_pending, vat_id, pay_customer != '', buyer_reference, country FROM users WHERE id = ?")
+            .bind(user.id)
+            .fetch_one(&app.db)
+            .await?;
+    // While two-factor login is being set up, show the new secret as QR code and as text.
+    let qr = if pending.is_empty() {
+        String::new()
+    } else {
+        let site = settings::load(&app.db).await?.remove("company_name").filter(|n| !n.is_empty());
+        totp::qr_svg(&totp::uri(site.as_deref().unwrap_or("webnoobs"), &user.email, &pending))?
+    };
+    let sepa = crate::sepa::profile_ctx(app, user).await?;
+    let ctx = context! { company, address, vat_id, buyer_reference, country, message, two_factor => !secret.is_empty(), pending, qr, sepa, saved_method };
+    render(app, "profile.html", Some(user), ctx).await
+}
+
+async fn profile(State(app): State<App>, user: User) -> Page {
+    profile_page(&app, &user, "").await
+}
+
+async fn profile_save(State(app): State<App>, user: User, Form(form): Form<Profile>) -> Page {
+    if form.name.trim().is_empty() {
+        return Err(bad(tr("The name must not be empty.")));
+    }
+    let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;
+    // A new VAT ID has not been checked yet, so reverse charge is off until the admin looks at it.
+    sqlx::query(
+        "UPDATE users SET name = ?1, company = ?2, address = ?3, vat_id = ?4,
+                reverse_charge = reverse_charge AND vat_id = ?4, buyer_reference = ?6, country = ?7 WHERE id = ?5",
+    )
+        .bind(form.name.trim())
+        .bind(form.company.trim())
+        .bind(form.address.trim())
+        .bind(form.vat_id.trim())
+        .bind(user.id)
+        .bind(form.buyer_reference.trim())
+        .bind(country)
+        .execute(&app.db)
+        .await?;
+    redirect("/profile")
+}
+
+/// Everything we store about the client, as a JSON file (GDPR Art. 15 and 20).
+async fn export(State(app): State<App>, user: User) -> Page {
+    let s = settings::load(&app.db).await?;
+    // The lists come a page at a time; the export wants all of them.
+    let (mut services, mut invoice_rows, mut tickets) = (vec![], vec![], vec![]);
+    for page in 1.. {
+        let q = ListQuery { page: Some(page), ..Default::default() };
+        let (s_page, v_page, t_page) = (
+            list::<Service>(&app.db, SERVICES, Some(user.id), &q).await?,
+            invoices(&app.db, &s, Some(user.id), &q).await?,
+            list::<Ticket>(&app.db, TICKETS, Some(user.id), &q).await?,
+        );
+        let more = s_page.has_next || v_page.has_next || t_page.has_next;
+        services.extend(s_page.rows);
+        invoice_rows.extend(v_page.rows);
+        tickets.extend(t_page.rows);
+        if !more {
+            break;
+        }
+    }
+    let profile: (String, String, String, String, String, String, String, String, String) =
+        sqlx::query_as("SELECT name, email, company, address, created_at, vat_id, notes, buyer_reference, country FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+    let items: Vec<(i64, String, String, i64)> = sqlx::query_as(
+        "SELECT i.invoice_id, i.description, i.details, i.amount_cents FROM invoice_items i
+         JOIN invoices v ON v.id = i.invoice_id WHERE v.user_id = ? ORDER BY i.id",
+    )
+    .bind(user.id)
+    .fetch_all(&app.db)
+    .await?;
+    let messages: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT m.ticket_id, m.created_at, m.body FROM ticket_messages m
+         JOIN tickets t ON t.id = m.ticket_id WHERE t.user_id = ?1 AND m.user_id = ?1 ORDER BY m.id",
+    )
+    .bind(user.id)
+    .fetch_all(&app.db)
+    .await?;
+    let data = serde_json::json!({
+        "profile": { "name": profile.0, "email": profile.1, "company": profile.2, "address": profile.3, "registered": profile.4, "vat_id": profile.5, "invoice_reference": profile.7, "country": profile.8, "notes_about_you": profile.6 },
+        "sepa_mandates": sqlx::query_as::<_, (String, String, String, Option<String>)>("SELECT iban, holder, signed_at, revoked_at FROM mandates WHERE user_id = ? ORDER BY id")
+            .bind(user.id).fetch_all(&app.db).await?.into_iter()
+            .map(|(iban, holder, given, revoked)| serde_json::json!({ "iban": iban, "holder": holder, "given": given, "revoked": revoked })).collect::<Vec<_>>(),
+        "credit": sqlx::query_as::<_, (i64, String, String)>("SELECT amount_cents, note, created_at FROM credits WHERE user_id = ? ORDER BY id")
+            .bind(user.id).fetch_all(&app.db).await?.into_iter()
+            .map(|(amount_cents, note, at)| serde_json::json!({ "amount_cents": amount_cents, "note": note, "at": at })).collect::<Vec<_>>(),
+        "services": services,
+        "invoices": invoice_rows,
+        "invoice_items": items.iter().map(|(invoice, description, details, cents)| serde_json::json!({ "invoice_id": invoice, "description": description, "details": details, "amount_cents": cents })).collect::<Vec<_>>(),
+        "tickets": tickets,
+        // shortcut: attached files appear by name only; add them (a zip) when someone asks for them.
+        "my_ticket_messages": messages.iter().map(|(ticket, at, body)| serde_json::json!({ "ticket_id": ticket, "at": at, "text": body })).collect::<Vec<_>>(),
+    });
+    let headers = [
+        (header::CONTENT_TYPE, "application/json"),
+        (header::CONTENT_DISPOSITION, "attachment; filename=\"my-data.json\""),
+    ];
+    Ok((headers, serde_json::to_string_pretty(&data)?).into_response())
+}
+
+#[derive(Deserialize)]
+struct TwoFactor {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    current: String,
+}
+
+/// Two-factor login: `start` shows a new secret, `confirm` switches it on once a code proves the
+/// app has it, `off` switches it off again (needs the password).
+async fn two_factor(State(app): State<App>, user: User, Path(step): Path<String>, Form(form): Form<TwoFactor>) -> Page {
+    match step.as_str() {
+        "start" => {
+            sqlx::query("UPDATE users SET totp_pending = ? WHERE id = ? AND totp_secret = ''")
+                .bind(totp::new_secret()?)
+                .bind(user.id)
+                .execute(&app.db)
+                .await?;
+        }
+        "confirm" => {
+            let pending: String =
+                sqlx::query_scalar("SELECT totp_pending FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+            let Some(step) = totp::verify(&pending, &form.code, auth::now_unix()?, 0).filter(|_| !pending.is_empty()) else {
+                return profile_page(&app, &user, &tr("That code is not right. Please try the current one.")).await;
+            };
+            sqlx::query("UPDATE users SET totp_secret = totp_pending, totp_pending = '', totp_last_step = ? WHERE id = ?")
+                .bind(step as i64)
+                .bind(user.id)
+                .execute(&app.db)
+                .await?;
+            crate::log(&app.db, Some(user.id), &crate::logf("Two-factor login switched on", &[])).await?;
+        }
+        "off" => {
+            let hash: String =
+                sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+            if !auth::verify_password(&form.current, &hash) {
+                return profile_page(&app, &user, &tr("The current password is wrong.")).await;
+            }
+            sqlx::query("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ?")
+                .bind(user.id)
+                .execute(&app.db)
+                .await?;
+            crate::log(&app.db, Some(user.id), &crate::logf("Two-factor login switched off", &[])).await?;
+        }
+        _ => return Err(Error::NotFound),
+    }
+    redirect("/profile")
+}
+
+/// Deletes the payment method saved at the gateway; invoices are then paid by hand again.
+async fn payment_method_remove(State(app): State<App>, user: User) -> Page {
+    let s = settings::load(&app.db).await?;
+    let (key, customer): (String, String) = sqlx::query_as("SELECT pay_gateway, pay_customer FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+    if let Some(gateway) = app.plugins.gateway(&key).filter(|_| !customer.is_empty()) {
+        gateway.forget(&s, &customer).await.map_err(|e| bad(format!("{e:#}")))?;
+    }
+    sqlx::query("UPDATE users SET pay_gateway = '', pay_customer = '' WHERE id = ?").bind(user.id).execute(&app.db).await?;
+    redirect("/profile")
+}
+
+#[derive(Deserialize)]
+struct EmailForm {
+    email: String,
+    current: String,
+}
+
+async fn email_change(State(app): State<App>, user: User, Form(form): Form<EmailForm>) -> Page {
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+    if !auth::verify_password(&form.current, &hash) {
+        return profile_page(&app, &user, &tr("The current password is wrong.")).await;
+    }
+    let new = form.email.trim();
+    if !new.contains('@') || new.len() > 254 || new.chars().any(char::is_whitespace) {
+        return profile_page(&app, &user, &tr("Please enter a valid email address.")).await;
+    }
+    match auth::change_email(&app, &user, new).await? {
+        auth::EmailChange::Done => redirect("/profile"),
+        auth::EmailChange::Mailed => profile_page(&app, &user, &trf("We sent a link to {}. The new address counts once you open it.", &[new])).await,
+        auth::EmailChange::Taken => profile_page(&app, &user, &tr("This email address is already registered.")).await,
+    }
+}
+
+#[derive(Deserialize)]
+struct CloseForm {
+    current: String,
+}
+
+async fn account_close(State(app): State<App>, user: User, Form(form): Form<CloseForm>) -> Page {
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+    if !auth::verify_password(&form.current, &hash) {
+        return profile_page(&app, &user, &tr("The current password is wrong.")).await;
+    }
+    if !auth::close_account(&app, user.id).await? {
+        return profile_page(&app, &user, &tr("Your account cannot be closed yet: it still has running services, open invoices or credit. Cancel or settle those first, or write to us.")).await;
+    }
+    redirect("/")
+}
+
+#[derive(Deserialize)]
+struct PasswordChange {
+    current: String,
+    password: String,
+}
+
+async fn password_change(State(app): State<App>, user: User, Form(form): Form<PasswordChange>) -> Page {
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
+    if !auth::verify_password(&form.current, &hash) {
+        return profile_page(&app, &user, &tr("The current password is wrong.")).await;
+    }
+    if form.password.chars().count() < MIN_PASSWORD_CHARS {
+        return profile_page(&app, &user, &tr("The password needs at least 10 characters.")).await;
+    }
+    let mut tx = app.tx().await?;
+    auth::set_password(&mut tx, user.id, &form.password).await?;
+    tx.commit().await?;
+    // set_password ended every session, including this one; start a fresh one.
+    let cookie = auth::login(&app, user.id).await?;
+    Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/profile")).into_response())
+}

@@ -1,0 +1,7 @@
+[Ticket #{{ id }}] {{ subject }}
+
+{{ body }}
+
+View and reply: {{ base_url }}/tickets/{{ id }}
+
+{{ site }}

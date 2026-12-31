@@ -1,0 +1,11 @@
+Willkommen bei {{ site }}: Bitte E-Mail-Adresse bestätigen
+
+Guten Tag {{ name }},
+
+Ihr Kundenkonto wurde angelegt. Bitte bestätigen Sie Ihre E-Mail-Adresse über diesen Link:
+
+{{ base_url }}/verify/{{ token }}
+
+Falls Sie sich nicht registriert haben, ignorieren Sie diese Mail.
+
+{{ site }}

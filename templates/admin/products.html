@@ -1,0 +1,19 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>{{ _("Products") }}</h1>
+<table>
+  <tr><th>{{ _("Name") }}</th><th>{{ _("Billing cycle") }}</th><th>{{ _("Module") }}</th><th>{{ _("In the shop") }}</th><th class="num">{{ _("Price") }}</th></tr>
+  {% for p in products %}
+  <tr>
+    <td><a href="/admin/products/{{ p.id }}">{{ p.name }}</a></td><td>{{ p.cycle|label }}</td><td>{{ p.module }}</td>
+    <td>{{ _("yes") if p.active else _("no") }}</td><td class="num">{{ p.price_cents|money }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5">{{ _("There are no products yet.") }}</td></tr>
+  {% endfor %}
+</table>
+<h2>{{ _("New product") }}</h2>
+{% set p = {"name": "", "description": "", "cycle": "monthly", "module": "manual", "config": "", "ask": "", "category": ""} %}
+{% set price = "" %}{% set setup = "" %}{% set action = "/admin/products" %}{% set editing = false %}
+{% include "admin/_product_form.html" %}
+{% endblock %}

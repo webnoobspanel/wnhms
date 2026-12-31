@@ -1,0 +1,10 @@
+Die E-Mail-Adresse Ihres Kontos bei {{ site }} soll geändert werden
+
+Guten Tag {{ name }},
+
+für Ihr Kundenkonto wurde die neue E-Mail-Adresse {{ new }} angefordert. Sie gilt, sobald sie bestätigt wurde.
+
+Falls Sie das nicht waren: Melden Sie sich jetzt an, ändern Sie Ihr Passwort und schreiben Sie uns:
+{{ base_url }}/login
+
+{{ site }}

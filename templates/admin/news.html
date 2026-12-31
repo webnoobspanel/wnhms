@@ -1,0 +1,17 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>{{ _("News") }}</h1>
+<p class="muted">{{ _("Shown to everyone at /news; clients are pointed to a new post in their client area for two weeks. To reach clients by mail, use the service message under Emails.") }}</p>
+<table>
+  {% for id, title, created_at in posts %}
+  <tr><td>{{ created_at[:10]|date }}</td><td>{{ title }}</td>
+    <td><form class="inline" method="post" action="/admin/news/{{ id }}/delete"><button class="quiet">{{ _("Delete") }}</button></form></td></tr>
+  {% else %}<tr><td>{{ _("No news yet.") }}</td></tr>{% endfor %}
+</table>
+<h2>{{ _("Write a post") }}</h2>
+<form class="stack" method="post">
+  <label>{{ _("Subject") }} <input name="title" required maxlength="150"></label>
+  <label>{{ _("Message") }} <textarea name="body" rows="8" required></textarea></label>
+  <button>{{ _("Publish") }}</button>
+</form>
+{% endblock %}

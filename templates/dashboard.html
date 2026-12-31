@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% from "_macros.html" import st, pager %}
+{% block main %}
+<h1>{{ _("Client area") }}</h1>
+{% if credit_cents %}<p>{{ _("Your credit: {}", credit_cents|money) }}</p>{% endif %}
+{% if news %}<p class="note">{{ _("News") }}: <a href="/news">{{ news }}</a></p>{% endif %}
+{% if must_verify %}
+<form class="note" method="post" action="/verify">
+  <p>{{ _("Please confirm your email address first: open the link in the mail we sent you.") }}</p>
+  <p class="actions"><button class="quiet">{{ _("Send the mail again") }}</button></p>
+</form>
+{% endif %}
+
+<h2>{{ _("Services") }}</h2>
+<table>
+  <tr><th>{{ _("Product") }}</th><th>{{ _("Status") }}</th><th>{{ _("Next due date") }}</th><th class="num">{{ _("Price") }}</th></tr>
+  {% for s in services.rows %}
+  <tr>
+    <td><a href="/services/{{ s.id }}">{{ s.product }}</a>{% if s.label %} <span class="muted">{{ s.label }}</span>{% endif %}</td>
+    <td>{{ st(s.status) }}{% if s.cancel_at_period_end and s.status != "cancelled" %} {{ _("(cancellation requested)") }}{% endif %}</td>
+    <td>{{ (s.next_due or "–")|date }}</td><td class="num">{{ s.price_cents|money }}</td>
+  </tr>
+  {% else %}
+  {% if more.page == 1 %}<tr><td colspan="4">{{ _("You have no services yet.") }} <a href="/">{{ _("Go to the shop") }}</a></td></tr>{% endif %}
+  {% endfor %}
+</table>
+
+<h2>{{ _("Invoices") }}</h2>
+<table>
+  <tr><th>{{ _("No.") }}</th><th>{{ _("Status") }}</th><th>{{ _("Due") }}</th><th class="num">{{ _("Amount") }}</th></tr>
+  {% for v in invoices.rows %}
+  <tr><td><a href="/invoices/{{ v.id }}">{{ v.number }}</a></td><td>{{ st(v.status) }}</td><td>{{ v.due_date|date }}</td><td class="num">{{ v.total_cents|money }}</td></tr>
+  {% else %}
+  {% if more.page == 1 %}<tr><td colspan="4">{{ _("No invoices.") }}</td></tr>{% endif %}
+  {% endfor %}
+</table>
+
+<h2>{{ _("Tickets") }}</h2>
+{% if tickets.rows %}
+<table>
+  {% for t in tickets.rows %}
+  <tr><td><a href="/tickets/{{ t.id }}">#{{ t.id }} {{ t.subject }}</a></td><td>{{ st(t.status) }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{{ pager(more, "/dashboard") }}
+<h3>{{ _("New ticket") }}</h3>
+<form class="stack" method="post" action="/tickets">
+  <label>{{ _("Subject") }} <input name="subject" required></label>
+  <label>{{ _("Message") }} <textarea name="body" rows="5" required></textarea></label>
+  <button>{{ _("Open ticket") }}</button>
+</form>
+{% endblock %}

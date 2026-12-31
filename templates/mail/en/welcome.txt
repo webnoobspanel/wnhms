@@ -1,0 +1,11 @@
+Welcome to {{ site }}: please confirm your email address
+
+Hello {{ name }},
+
+your client account has been created. Please confirm your email address with this link:
+
+{{ base_url }}/verify/{{ token }}
+
+If you did not register, ignore this mail.
+
+{{ site }}

@@ -1,0 +1,9 @@
+Zahlung für {{ number }} erhalten
+
+Hallo,
+
+vielen Dank, deine Zahlung für die Rechnung {{ number }} ist eingegangen.
+
+Rechnung: {{ base_url }}/invoices/{{ id }}
+
+{{ site }}

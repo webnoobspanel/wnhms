@@ -1,0 +1,9 @@
+Payment received for {{ number }}
+
+Hello,
+
+thank you, we have received your payment for invoice {{ number }}.
+
+Invoice: {{ base_url }}/invoices/{{ id }}
+
+{{ site }}

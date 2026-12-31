@@ -1,0 +1,21 @@
+{% extends "admin/base.html" %}
+{% from "_macros.html" import pager, status_filter, st %}
+{% block admin %}
+<h1>{{ _("Invoices") }}</h1>
+<p class="noprint"><a href="/admin/bank">{{ _("Book bank transfers") }}</a></p>
+{{ status_filter(list, ["unpaid", "paid", "cancelled"]) }}
+<table>
+  <tr><th>{{ _("No.") }}</th><th>{{ _("Client") }}</th><th>{{ _("Status") }}</th><th>{{ _("Due") }}</th><th>{{ _("Paid with") }}</th><th class="num">{{ _("Amount") }}</th></tr>
+  {% for v in list.rows %}
+  <tr>
+    <td><a href="/invoices/{{ v.id }}">{{ v.number }}</a></td>
+    <td><a href="/admin/clients/{{ v.user_id }}">{{ v.email }}</a></td>
+    <td>{{ st(v.status) }}</td><td>{{ v.due_date|date }}</td><td>{{ v.gateway or "" }}</td>
+    <td class="num">{{ v.total_cents|money }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6">{{ _("No invoices.") }}</td></tr>
+  {% endfor %}
+</table>
+{{ pager(list, "/admin/invoices") }}
+{% endblock %}

@@ -1,0 +1,4 @@
+{# The example theme: the built-in page with one more style sheet. A theme overrides any
+   template by putting a file of the same name here; "default/<name>" is the built-in one. #}
+{% extends "default/base.html" %}
+{% block head %}<link rel="stylesheet" href="/static/theme.css?t={{ theme }}">{% endblock %}

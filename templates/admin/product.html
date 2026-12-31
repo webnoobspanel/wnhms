@@ -1,0 +1,24 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>{{ _("Edit product") }}</h1>
+{% set p = product %}
+{% set action = "/admin/products/" ~ product.id %}{% set editing = true %}
+{% include "admin/_product_form.html" %}
+<p class="muted">{{ _("Existing services keep their price. The change applies to new orders.") }}</p>
+
+<h2>{{ _("Options") }}</h2>
+<p class="muted">{{ _("Extras the client can tick when ordering. The price is added for every billing period; the module finds the booked ones in its configuration, as a list named options.") }}</p>
+{% if options %}
+<table>
+  {% for id, name, cents, active in options %}
+  <tr><td>{{ name }} <span class="muted">#{{ id }}</span></td><td class="num">{{ cents|money }}</td>
+    <td><form class="inline" method="post" action="/admin/products/{{ product.id }}/options/{{ id }}/toggle"><button class="quiet">{{ _("Switch off") if active else _("Switch on") }}</button></form></td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+<form class="stack" method="post" action="/admin/products/{{ product.id }}/options">
+  <label>{{ _("Name") }} <input name="name" required maxlength="100"></label>
+  <label>{{ _("Price in € (gross)") }} <input name="price" required inputmode="decimal"></label>
+  <button>{{ _("Add option") }}</button>
+</form>
+{% endblock %}

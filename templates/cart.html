@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import per_cycle %}
+{% block main %}
+<h1>{{ _("Cart") }}</h1>
+{% if not lines %}
+<p>{{ _("Your cart is empty.") }} <a href="/">{{ _("Go to the shop") }}</a></p>
+{% else %}
+<table>
+  {% for id, name, label, cycle, setup, price, options in lines %}
+  <tr>
+    <th scope="row">{{ name }}{% if label %} <span class="muted">{{ label }}</span>{% endif %}{% if options %}<br><span class="muted">+ {{ options }}</span>{% endif %}</th>
+    <td class="num">{{ price|money }}{{ per_cycle(cycle) }}{% if setup %}<br><span class="muted">{{ _("+ {} setup", setup|money) }}</span>{% endif %}
+      {# In the price cell, so it stays on screen on a phone. #}
+      <form method="post" action="/cart/{{ id }}/remove"><button class="quiet">{{ _("Remove") }}</button></form></td>
+  </tr>
+  {% endfor %}
+  <tr><th scope="row">{{ _("Due today") }}</th><th class="num">{{ total|money }}</th></tr>
+</table>
+<p>{{ _("Recurring products renew at the end of their period. You can cancel each of them at any time to the end of the paid period.") }}</p>
+<form class="stack" method="post" action="/cart">
+  {% if promos %}<label>{{ _("Promo code (optional)") }} <input name="promo" maxlength="40" autocomplete="off"></label>{% endif %}
+  {% if legal_links %}
+  <label class="check"><input type="checkbox" name="accept" value="1" required>
+    <span>{{ _("I have read and accept:") }}
+    {% for label, url in legal_links %}<a href="{{ url }}" target="_blank" rel="noopener">{{ label }}</a>{{ ", " if not loop.last }}{% endfor %}</span></label>
+  {% endif %}
+  <button>{{ _("Order and pay") }}</button>
+</form>
+<p><a href="/">{{ _("Add more from the shop") }}</a></p>
+{% endif %}
+{% endblock %}

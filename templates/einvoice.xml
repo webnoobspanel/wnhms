@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+{#- An invoice as XRechnung 3.0 (EN 16931, UBL). The order of the elements is fixed by the standard; src/einvoice.rs supplies the values. -#}
+<ubl:Invoice xmlns:ubl="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0</cbc:CustomizationID>
+  <cbc:ProfileID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</cbc:ProfileID>
+  <cbc:ID>{{ number }}</cbc:ID>
+  <cbc:IssueDate>{{ date }}</cbc:IssueDate>
+  {% if not cancels %}<cbc:DueDate>{{ due }}</cbc:DueDate>{% endif %}
+  {#- 380 = invoice, 384 = corrected invoice (our cancellation document) #}
+  <cbc:InvoiceTypeCode>{{ 384 if cancels else 380 }}</cbc:InvoiceTypeCode>
+  <cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
+  <cbc:BuyerReference>{{ reference }}</cbc:BuyerReference>
+  {% if cancels %}<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>{{ cancels }}</cbc:ID></cac:InvoiceDocumentReference></cac:BillingReference>{% endif %}
+  <cac:AccountingSupplierParty>
+    <cac:Party>
+      <cbc:EndpointID schemeID="EM">{{ seller.email }}</cbc:EndpointID>
+      {#- A seller without VAT ID still has to be identifiable: the tax number serves. #}
+      {% if not seller.vat %}<cac:PartyIdentification><cbc:ID>{{ seller.tax_id }}</cbc:ID></cac:PartyIdentification>{% endif %}
+      <cac:PostalAddress>
+        {% if seller.street %}<cbc:StreetName>{{ seller.street }}</cbc:StreetName>{% endif %}
+        <cbc:CityName>{{ seller.city }}</cbc:CityName>
+        <cbc:PostalZone>{{ seller.postcode }}</cbc:PostalZone>
+        <cac:Country><cbc:IdentificationCode>{{ seller.country }}</cbc:IdentificationCode></cac:Country>
+      </cac:PostalAddress>
+      <cac:PartyTaxScheme>
+        <cbc:CompanyID>{{ seller.tax_id }}</cbc:CompanyID>
+        <cac:TaxScheme><cbc:ID>{{ "VAT" if seller.vat else "FC" }}</cbc:ID></cac:TaxScheme>
+      </cac:PartyTaxScheme>
+      <cac:PartyLegalEntity><cbc:RegistrationName>{{ seller.name }}</cbc:RegistrationName></cac:PartyLegalEntity>
+      <cac:Contact>
+        <cbc:Name>{{ seller.name }}</cbc:Name>
+        <cbc:Telephone>{{ seller.phone }}</cbc:Telephone>
+        <cbc:ElectronicMail>{{ seller.email }}</cbc:ElectronicMail>
+      </cac:Contact>
+    </cac:Party>
+  </cac:AccountingSupplierParty>
+  <cac:AccountingCustomerParty>
+    <cac:Party>
+      <cbc:EndpointID schemeID="EM">{{ buyer.email }}</cbc:EndpointID>
+      <cac:PostalAddress>
+        {% if buyer.street %}<cbc:StreetName>{{ buyer.street }}</cbc:StreetName>{% endif %}
+        <cbc:CityName>{{ buyer.city }}</cbc:CityName>
+        <cbc:PostalZone>{{ buyer.postcode }}</cbc:PostalZone>
+        <cac:Country><cbc:IdentificationCode>{{ buyer.country }}</cbc:IdentificationCode></cac:Country>
+      </cac:PostalAddress>
+      {% if buyer.vat %}<cac:PartyTaxScheme>
+        <cbc:CompanyID>{{ buyer.tax_id }}</cbc:CompanyID>
+        <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>
+      </cac:PartyTaxScheme>{% endif %}
+      <cac:PartyLegalEntity><cbc:RegistrationName>{{ buyer.name }}</cbc:RegistrationName></cac:PartyLegalEntity>
+    </cac:Party>
+  </cac:AccountingCustomerParty>
+  {#- As the page and the PDF say: unless an item names its period, the service date is the invoice date. #}
+  {% if not lines|map(attribute="from")|select|list|length == lines|length %}<cac:Delivery><cbc:ActualDeliveryDate>{{ date }}</cbc:ActualDeliveryDate></cac:Delivery>{% endif %}
+  <cac:PaymentMeans>
+    {#- 58 = SEPA credit transfer, 1 = not specified #}
+    <cbc:PaymentMeansCode>{{ 58 if iban else 1 }}</cbc:PaymentMeansCode>
+    {% if iban %}<cbc:PaymentID>{{ number }}</cbc:PaymentID>
+    <cac:PayeeFinancialAccount><cbc:ID>{{ iban }}</cbc:ID></cac:PayeeFinancialAccount>{% endif %}
+  </cac:PaymentMeans>
+  <cac:TaxTotal>
+    <cbc:TaxAmount currencyID="EUR">{{ tax }}</cbc:TaxAmount>
+    <cac:TaxSubtotal>
+      <cbc:TaxableAmount currencyID="EUR">{{ net }}</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="EUR">{{ tax }}</cbc:TaxAmount>
+      <cac:TaxCategory>
+        <cbc:ID>{{ category }}</cbc:ID>
+        <cbc:Percent>{{ percent }}</cbc:Percent>
+        {% if reason %}<cbc:TaxExemptionReason>{{ _(reason) }}</cbc:TaxExemptionReason>{% endif %}
+        <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>
+      </cac:TaxCategory>
+    </cac:TaxSubtotal>
+  </cac:TaxTotal>
+  <cac:LegalMonetaryTotal>
+    <cbc:LineExtensionAmount currencyID="EUR">{{ net }}</cbc:LineExtensionAmount>
+    <cbc:TaxExclusiveAmount currencyID="EUR">{{ net }}</cbc:TaxExclusiveAmount>
+    <cbc:TaxInclusiveAmount currencyID="EUR">{{ total }}</cbc:TaxInclusiveAmount>
+    <cbc:PrepaidAmount currencyID="EUR">{{ paid }}</cbc:PrepaidAmount>
+    <cbc:PayableAmount currencyID="EUR">{{ payable }}</cbc:PayableAmount>
+  </cac:LegalMonetaryTotal>
+  {% for line in lines %}
+  <cac:InvoiceLine>
+    <cbc:ID>{{ loop.index }}</cbc:ID>
+    <cbc:InvoicedQuantity unitCode="C62">{{ line.quantity }}</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="EUR">{{ line.net }}</cbc:LineExtensionAmount>
+    {% if line.from %}<cac:InvoicePeriod>
+      <cbc:StartDate>{{ line.from }}</cbc:StartDate>
+      <cbc:EndDate>{{ line.to }}</cbc:EndDate>
+    </cac:InvoicePeriod>{% endif %}
+    <cac:Item>
+      {% if line.details %}<cbc:Description>{{ line.details }}</cbc:Description>{% endif %}
+      <cbc:Name>{{ line.name }}</cbc:Name>
+      <cac:ClassifiedTaxCategory>
+        <cbc:ID>{{ category }}</cbc:ID>
+        <cbc:Percent>{{ percent }}</cbc:Percent>
+        <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>
+      </cac:ClassifiedTaxCategory>
+    </cac:Item>
+    <cac:Price><cbc:PriceAmount currencyID="EUR">{{ line.price }}</cbc:PriceAmount></cac:Price>
+  </cac:InvoiceLine>
+  {% endfor %}
+</ubl:Invoice>

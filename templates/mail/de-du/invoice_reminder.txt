@@ -1,0 +1,9 @@
+{{ "Letzte Zahlungserinnerung" if last else "Zahlungserinnerung" }}: Rechnung {{ number }}
+
+Hallo,
+
+die Rechnung {{ number }} über {{ total_cents|money }} ist noch offen. Bitte begleiche sie, damit deine Dienste nicht gesperrt werden.
+
+{{ base_url }}/invoices/{{ id }}
+
+{{ site }}

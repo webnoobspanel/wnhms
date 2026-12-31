@@ -1,0 +1,243 @@
+#!/bin/sh
+# Runs inside the e2e container: starts nginx, PHP-FPM, MariaDB and the agent, then plays a service's life.
+set -eu
+
+PHPV=$(ls /etc/php | head -1)
+mkdir -p /run/php
+"php-fpm$PHPV" --daemonize
+nginx
+service mariadb start >/dev/null
+cron
+# Mail, set up the way the README tells admins to.
+[ -f /etc/postfix/main.cf ] || cp /usr/share/postfix/main.cf.debian /etc/postfix/main.cf
+newaliases
+sh agent/mail/setup.sh
+postconf -e maillog_file=/var/log/postfix.log
+service postfix start >/dev/null
+dovecot
+export MAIL_DIR=/etc/webnoobs-mail
+export MAIL_UPDATE="postmap /etc/webnoobs-mail/mailboxes /etc/webnoobs-mail/domains /etc/webnoobs-mail/forwards"
+
+# Disk quotas need a filesystem of our own, which needs a privileged container.
+if dd if=/dev/zero of=/quota.img bs=1M count=128 2>/dev/null && mkfs.ext4 -q -O quota /quota.img \
+    && mount -o loop,usrquota /quota.img /var/www 2>/dev/null; then
+    export QUOTA_FILESYSTEM=/var/www
+fi
+
+export AGENT_SECRET="$(openssl rand -hex 32)"
+export PHP_POOL_DIR="/etc/php/$PHPV/fpm/pool.d"
+export NGINX_RELOAD="nginx -s reload"
+export PHP_RELOAD="kill -USR2 \$(cat /run/php/php$PHPV-fpm.pid)"
+export MYSQL="mariadb"
+export CERTBOT_EMAIL="admin@example.net"
+/src/target/release/webnoobs-agent &
+sleep 1
+
+# call <action> <service id> <label> [secret] -> prints body, then the HTTP status on its own line
+call() {
+    body="{\"action\":\"$1\",\"service\":{\"service_id\":$2,\"module\":\"http:panel\",\"client_id\":1,\"client_email\":\"a@b.c\",\"client_name\":\"A\",\"product\":\"Web\",\"label\":\"$3\",\"config\":${CONFIG:-{\}},\"data\":${DATA:-{\}},\"custom_action\":\"${CA:-}\",\"custom_input\":\"${CI:-}\"}}"
+    t=$(date +%s)
+    sig=$(printf '%s.%s' "$t" "$body" | openssl dgst -sha256 -hmac "${4:-$AGENT_SECRET}" -r | cut -d' ' -f1)
+    curl -s -w '\n%{http_code}\n' -H "X-Webnoobs-Signature: t=$t,v1=$sig" -d "$body" http://127.0.0.1:8090/
+}
+# site: over HTTPS (the fake certbot's certificate is self-signed, hence -k); plain: over HTTP
+site() { sleep 1; curl -sk -o /tmp/out -w '%{http_code}' --resolve "$1:443:127.0.0.1" "https://$1$2"; }
+plain() { sleep 1; curl -s -o /tmp/out -w '%{http_code}' -H "Host: $1" "http://127.0.0.1$2"; }
+field() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\1/p"; }
+db() { mariadb -u "$1" -p"$2" "$3" -e 'SELECT 1' >/dev/null 2>&1 && echo db-ok || echo db-denied; }
+fail() { echo "FAIL: $*"; tail -n 15 /var/log/postfix.log 2>/dev/null; doveadm log errors 2>/dev/null | tail -n 5; exit 1; }
+expect() { # expect <description> <actual> <wanted substring>
+    case "$2" in *"$3"*) echo "ok: $1" ;; *) fail "$1: got '$2', wanted '$3'" ;; esac
+}
+
+expect "unsigned request is refused" "$(call create 7 example.org wrong-secret)" "401"
+created=$(call create 7 example.org)
+expect "create" "$created" '"User":"wn7"'
+expect "site is served over HTTPS" "$(site example.org /; cat /tmp/out)" "coming soon"
+expect "HTTP redirects to HTTPS" "$(plain example.org /)" "301"
+expect "certificate is for the domain" "$(openssl x509 -noout -subject -in /etc/letsencrypt/live/example.org/fullchain.pem)" "example.org"
+DBPW=$(field "$created" "Database password")
+expect "database works" "$(db wn7 "$DBPW" wn7)" "db-ok"
+expect "home is private" "$(stat -c %a /var/www/wn7)" "750"
+
+echo '<?php echo "php-as-" . posix_getpwuid(posix_geteuid())["name"];' > /var/www/wn7/public/who.php
+echo '<?php echo "db-password";' > /var/www/wn7/public/secret.php
+chown wn7:wn7 /var/www/wn7/public/*.php
+chmod 640 /var/www/wn7/public/secret.php
+expect "PHP runs as the account" "$(site example.org /who.php; cat /tmp/out)" "php-as-wn7"
+
+created8=$(call create 8 other.org)
+expect "second account" "$created8" '"User":"wn8"'
+expect "accounts can't use each other's database" "$(db wn8 "$(field "$created8" "Database password")" wn7)" "db-denied"
+echo "<?php try { new mysqli('localhost', 'wn8', '$(field "$created8" "Database password")', 'wn8'); echo 'php-db-ok'; } catch (Exception \$e) { echo 'php-db-fail'; }" > /var/www/wn8/public/db.php
+chown wn8:wn8 /var/www/wn8/public/db.php
+expect "PHP reaches its database" "$(site other.org /db.php; cat /tmp/out)" "php-db-ok"
+echo '<?php echo @file_get_contents("/var/www/wn7/public/secret.php") === false ? "denied" : "LEAK";' > /var/www/wn8/public/spy.php
+chown wn8:wn8 /var/www/wn8/public/spy.php
+expect "accounts can't read each other" "$(site other.org /spy.php; cat /tmp/out)" "denied"
+expect "domain is unique" "$(call create 9 example.org)" "already in use"
+expect "bad domain is refused" "$(call create 9 'x;y')" "422"
+
+# The client's own actions: additional domains.
+CA=add-domain; CI=shop.example.com
+expect "add a domain" "$(call custom 7 example.org)" '"Additional domains":"shop.example.com"'
+expect "added domain is served" "$(site shop.example.com /who.php; cat /tmp/out)" "php-as-wn7"
+expect "a taken domain is refused" "$(call custom 8 other.org)" "already in use"
+CI=nodns.example.com
+expect "a domain that points elsewhere is refused" "$(call custom 7 example.org)" "Point the domain at this server first"
+expect "and is not served" "$(plain nodns.example.com /; cat /tmp/out)" "nginx"
+
+expect "suspend" "$(call suspend 7 example.org)" "200"
+expect "suspended site answers 503" "$(site example.org /)" "503"
+expect "suspended database is locked" "$(db wn7 "$DBPW" wn7)" "db-denied"
+expect "other account unaffected" "$(site other.org /)" "200"
+expect "unsuspend" "$(call unsuspend 7 example.org)" "200"
+expect "site is back" "$(site example.org /who.php; cat /tmp/out)" "php-as-wn7"
+expect "database is back" "$(db wn7 "$DBPW" wn7)" "db-ok"
+expect "added domain survived the suspension" "$(site shop.example.com /who.php; cat /tmp/out)" "php-as-wn7"
+CA=new-database-password; CI=
+NEWPW=$(call custom 7 example.org | sed -n 's/.*"Database password":"\([^"]*\)".*/\1/p')
+[ -n "$NEWPW" ] && [ "$NEWPW" != "$DBPW" ] || fail "no new database password"
+expect "new database password works" "$(db wn7 "$NEWPW" wn7)" "db-ok"
+expect "old database password is dead" "$(db wn7 "$DBPW" wn7)" "db-denied"
+# A scheduled task; real cron gets until the end of this script to run it.
+CA=set-cron; CI='* * * * * touch public/cron-ran'
+expect "set a scheduled task" "$(call custom 7 example.org)" '"Scheduled task":"* * * * * touch public/cron-ran"'
+CI='* * * * * root id'
+call custom 8 other.org >/dev/null
+grep -q ' wn8 cd /var/www/wn8 && root id' /etc/cron.d/webnoobs-wn8 || fail "a task must run as its account, whatever it says"
+CI='@reboot touch /tmp/x'
+expect "a task that is no schedule is refused" "$(call custom 7 example.org)" "five time fields"
+
+# Backup and restore: files and database come back, made and unpacked with the account's own rights.
+echo v1 > /var/www/wn7/public/marker.txt; chown wn7:wn7 /var/www/wn7/public/marker.txt
+mariadb wn7 -e "CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('v1')"
+CA=backup; CI=
+BACKUP=$(field "$(call custom 7 example.org)" "Backups")
+case "$BACKUP" in site-*.tar.gz) echo "ok: backup $BACKUP" ;; *) fail "no backup: '$BACKUP'" ;; esac
+expect "backup belongs to the account and is private" "$(stat -c '%U %a' "/var/www/wn7/backups/$BACKUP")" "wn7 600"
+expect "backup holds the site and the database" "$(tar -tzf "/var/www/wn7/backups/$BACKUP" | tr '\n' ' ')" "./public/marker.txt"
+tar -tzf "/var/www/wn7/backups/$BACKUP" | grep -q '^./database.sql$' || fail "no database dump in the backup"
+[ -e /var/www/wn7/database.sql ] && fail "the dump was left lying in the home directory"
+CA=usage
+call custom 7 example.org | grep -Eq '"Disk usage":"[0-9]+ MB"' && echo "ok: disk usage is measured" || fail "disk usage was not measured"
+[ -e /run/webnoobs-usage-wn7 ] && fail "the measurement was left lying in /run"
+echo v2 > /var/www/wn7/public/marker.txt; mariadb wn7 -e "UPDATE t SET v = 'v2'"
+CA=restore-backup; CI="site-19990101-000000.tar.gz"
+expect "unknown backup is refused" "$(call custom 7 example.org)" "There is no backup named"
+CI='site-20260101-000000.tar.gz; id'
+expect "a name that is no backup name is refused" "$(DATA='{}' call custom 7 example.org)" "There is no backup named"
+CI=$BACKUP; DATA="{\"Database password\":\"$NEWPW\"}"
+expect "restore" "$(call custom 7 example.org)" "200"
+DATA=
+expect "files are restored" "$(cat /var/www/wn7/public/marker.txt)" "v1"
+expect "database is restored" "$(mariadb -N wn7 -e 'SELECT v FROM t')" "v1"
+expect "restored files belong to the account" "$(stat -c '%U' /var/www/wn7/public/marker.txt)" "wn7"
+
+# Mailboxes: Postfix takes the mail in, Dovecot stores it in the account's home and serves it.
+printf 'Subject: hello\n\nfirst mail\n' > /tmp/mail.txt
+# smtp <port> <from> <to> [curl options] -> "exit 0" if the server took the mail
+smtp() { port=$1; from=$2; to=$3; shift 3; curl -sk --max-time 30 "$@" "smtp://127.0.0.1:$port" --mail-from "$from" --mail-rcpt "$to" -T /tmp/mail.txt >/dev/null 2>&1 && echo "exit 0" || echo "exit $?"; }
+imap() { curl -sk --max-time 30 --user "$1:$2" "imaps://127.0.0.1/INBOX;MAILINDEX=${3:-1}" 2>&1 && echo "exit 0" || echo "exit $?"; }
+# arrived <mailbox directory> <count> -> the number of mails in it, after waiting for <count> (read mail moves from new/ to cur/)
+count() { ls "$1/Maildir/new" "$1/Maildir/cur" 2>/dev/null | grep -c '^[0-9]' || true; }
+arrived() { i=0; while [ "$(count "$1")" -lt "$2" ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done; count "$1"; }
+CA=add-mailbox; CI=Info@Example.org
+added=$(call custom 7 example.org)
+MPW=$(field "$added" "info@example.org")
+expect "add a mailbox" "$added" '"Mail server (user name: the address)":"localhost, IMAP 993, SMTP 587"'
+expect "a mailbox at someone else's domain is refused" "$(CI=info@other.org call custom 7 example.org)" "not a mailbox address of this account"
+CI=post@other.org
+OPW=$(field "$(call custom 8 other.org)" "post@other.org")
+expect "mail from outside is taken" "$(smtp 25 someone@elsewhere.test info@example.org)" "exit 0"
+BOX=/var/www/wn7/mail/example.org/info
+expect "and arrives" "$(arrived $BOX 1)" "1"
+expect "in the account's home, as its user" "$(stat -c %U $BOX/Maildir/new/* | head -n 1)" "wn7"
+expect "the owner reads it over IMAP" "$(imap info@example.org "$MPW")" "first mail"
+# Sending comes before the failed logins below: Dovecot slows down an address that guesses passwords.
+expect "the owner sends on port 587" "$(smtp 587 info@example.org post@other.org --ssl-reqd --user "info@example.org:$MPW")" "exit 0"
+expect "which arrives at the other account" "$(arrived /var/www/wn8/mail/other.org/post 1)" "1"
+expect "but not under someone else's address" "$(smtp 587 post@other.org info@example.org --ssl-reqd --user "info@example.org:$MPW")" "exit 55"
+expect "and nobody sends without logging in" "$(smtp 587 info@example.org post@other.org --ssl-reqd)" "exit 55"
+expect "a wrong password is refused" "$(imap info@example.org wrong)" "exit 67"
+expect "the other account's password does not open it" "$(imap info@example.org "$OPW")" "exit 67"
+expect "a system user is no mailbox" "$(imap wn7 "$(field "$created" "Password")")" "exit 67"
+expect "an address that does not exist is refused at the door" "$(smtp 25 someone@elsewhere.test nobody@example.org)" "exit 55"
+expect "password hashes are out of the accounts' reach" "$(runuser -u wn8 -- cat /etc/webnoobs-mail/private/passwd 2>&1)" "Permission denied"
+expect "suspend with a mailbox" "$(call suspend 7 example.org)" "200"
+expect "a suspended account cannot log in" "$(imap info@example.org "$MPW")" "exit 67"
+expect "but its mail is still taken" "$(smtp 25 someone@elsewhere.test info@example.org; arrived $BOX 2)" "2"
+expect "unsuspend with a mailbox" "$(call unsuspend 7 example.org)" "200"
+expect "the owner is back in" "$(imap info@example.org "$MPW" 2)" "first mail"
+CA=new-mailbox-password; CI=info@example.org
+NEWMPW=$(field "$(call custom 7 example.org)" "info@example.org")
+expect "the new mailbox password works" "$(imap info@example.org "$NEWMPW")" "first mail"
+expect "the old one is dead" "$(imap info@example.org "$MPW")" "exit 67"
+CA=add-mailbox; CI=hi@shop.example.com
+expect "a mailbox at an additional domain" "$(call custom 7 example.org)" '"hi@shop.example.com"'
+CA=remove-domain; CI=shop.example.com
+expect "a domain with mailboxes stays" "$(call custom 7 example.org)" "still has mail addresses"
+CA=add-forward; CI='sales@example.org post@other.org'
+expect "add a forwarding address" "$(call custom 7 example.org)" '"sales@example.org":"→ post@other.org"'
+expect "mail to it is taken" "$(smtp 25 someone@elsewhere.test sales@example.org)" "exit 0"
+expect "and arrives where it points" "$(arrived /var/www/wn8/mail/other.org/post 2)" "2"
+CA=remove-mailbox; CI=sales@example.org
+expect "remove the forwarding address" "$(call custom 7 example.org)" "200"
+expect "then its mail is refused" "$(smtp 25 someone@elsewhere.test sales@example.org)" "exit 55"
+CA=add-forward; CI='*@example.org post@other.org'
+expect "add a catch-all" "$(call custom 7 example.org)" '@example.org":"→ post@other.org"'
+expect "any address of the domain is taken now" "$(smtp 25 someone@elsewhere.test whoever@example.org)" "exit 0"
+expect "and goes where the catch-all points" "$(arrived /var/www/wn8/mail/other.org/post 3)" "3"
+before=$(count $BOX)
+expect "a mailbox still takes its own mail" "$(smtp 25 someone@elsewhere.test info@example.org)" "exit 0"
+expect "into its own folder" "$(arrived $BOX $((before + 1)))" "$((before + 1))"
+expect "not into the catch-all's" "$(count /var/www/wn8/mail/other.org/post)" "3"
+CA=remove-mailbox; CI='*@example.org'
+expect "remove the catch-all" "$(call custom 7 example.org)" "200"
+expect "then unknown addresses are refused again" "$(smtp 25 someone@elsewhere.test whoever@example.org)" "exit 55"
+CA=remove-mailbox; CI=hi@shop.example.com
+expect "remove a mailbox" "$(call custom 7 example.org)" "200"
+CA=add-mailbox; CI=last@example.org
+expect "one more mailbox, to be terminated with the account" "$(call custom 7 example.org)" '"last@example.org"'
+CA=remove-mailbox; CI=info@example.org
+expect "remove the first mailbox" "$(call custom 7 example.org)" "200"
+[ -e $BOX ] && fail "the removed mailbox's mail is still there"
+expect "a removed mailbox takes no mail" "$(smtp 25 someone@elsewhere.test info@example.org)" "exit 55"
+expect "its neighbour still does" "$(smtp 25 someone@elsewhere.test last@example.org)" "exit 0"
+
+CA=remove-domain; CI=shop.example.com
+expect "remove a domain" "$(call custom 7 example.org)" "200"
+i=0; while [ ! -e /var/www/wn7/public/cron-ran ] && [ $i -lt 75 ]; do sleep 1; i=$((i+1)); done
+expect "cron ran the task as the account" "$(stat -c %U /var/www/wn7/public/cron-ran 2>&1)" "wn7"
+expect "removed domain is gone" "$(plain shop.example.com /; cat /tmp/out)" "nginx"
+
+expect "terminate" "$(call terminate 7 '')" "200"
+id wn7 2>/dev/null && fail "user wn7 still exists"
+[ -e /var/www/wn7 ] && fail "home of wn7 still exists"
+expect "terminated site is gone" "$(plain example.org /; cat /tmp/out)" "nginx"
+[ -e /etc/letsencrypt/live/example.org ] && fail "certificate of example.org still exists"
+mariadb -e 'SHOW DATABASES; SELECT user FROM mysql.user' | grep -q wn7 && fail "database or database user wn7 still exists"
+[ -e /etc/cron.d/webnoobs-wn7 ] && fail "the scheduled task of a terminated account is still there"
+grep -q wn7 /etc/webnoobs-mail/users && fail "a mailbox of the terminated account is still there"
+# (From this machine Postfix would relay mail for a domain it no longer knows, so ask its tables.)
+postmap -q last@example.org hash:/etc/webnoobs-mail/mailboxes >/dev/null && fail "Postfix still knows a mailbox of the terminated account"
+postmap -q example.org hash:/etc/webnoobs-mail/domains >/dev/null && fail "Postfix still takes mail for the terminated account's domain"
+expect "the other account's mailbox still works" "$(imap post@other.org "$OPW")" "first mail"
+expect "terminate again is harmless" "$(call terminate 7 '')" "200"
+expect "other account still up" "$(site other.org /)" "200"
+
+if [ -n "${QUOTA_FILESYSTEM:-}" ]; then
+    # Disk quota: the plan's limit holds, and a plan change moves it.
+    fill() { runuser -u wn9 -- dd if=/dev/zero of=/var/www/wn9/public/big bs=1M count=10 2>/dev/null || true; stat -c %s /var/www/wn9/public/big; }
+    CA=; CI=; CONFIG='{"disk_mb":5}'
+    expect "create with a disk limit" "$(call create 9 quota.example)" '"Disk space":"5 MB"'
+    [ "$(fill)" -lt 6000000 ] && echo "ok: 10 MB do not fit into 5 MB" || fail "the quota did not stop a 10 MB file"
+    CONFIG='{"disk_mb":50}'
+    expect "plan change raises the limit" "$(call change 9 quota.example)" '"Disk space":"50 MB"'
+    [ "$(fill)" -eq 10485760 ] && echo "ok: 10 MB fit into 50 MB" || fail "10 MB did not fit after the plan change"
+    CONFIG=
+    expect "terminate the quota account" "$(call terminate 9 '')" "200"
+else
+    echo "skipped: disk quotas (run the container with --privileged to test them)"
+fi
+echo "ALL OK"

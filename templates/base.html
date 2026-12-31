@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="{{ html_lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ site }}{% endblock %}</title>
+<link rel="stylesheet" href="/static/app.css{% if theme %}?t={{ theme }}{% endif %}">
+{% block head %}{% endblock %}
+</head>
+<body>
+<nav class="rail" aria-label="{{ _("Main navigation") }}">
+  <a class="brand" href="/">{{ site }}</a>
+  <a href="/">{{ _("Shop") }}</a>
+  {% if has_news %}<a href="/news">{{ _("News") }}</a>{% endif %}
+  {% if user %}
+    {% if cart_count %}<a href="/cart">{{ _("Cart ({})", cart_count) }}</a>{% endif %}
+    <a href="/dashboard">{{ _("Client area") }}</a>
+    <a href="/profile">{{ _("Profile") }}</a>
+    {% if user.is_support and not user.is_admin %}
+    <h2>{{ _("Administration") }}</h2>
+    <a href="/admin/tickets">{{ _("Tickets") }}</a>
+    <a href="/admin/clients">{{ _("Clients") }}</a>
+    {% endif %}
+    {% if user.is_admin %}
+    <h2>{{ _("Administration") }}</h2>
+    <a href="/admin">{{ _("Overview") }}</a>
+    <a href="/admin/invoices">{{ _("Invoices") }}</a>
+    <a href="/admin/services">{{ _("Services") }}</a>
+    <a href="/admin/tickets">{{ _("Tickets") }}</a>
+    <a href="/admin/clients">{{ _("Clients") }}</a>
+    <a href="/admin/products">{{ _("Products") }}</a>
+    <a href="/admin/promos">{{ _("Promo codes") }}</a>
+    <a href="/admin/reports">{{ _("Reports") }}</a>
+    <a href="/admin/sepa">{{ _("Direct debits") }}</a>
+    <a href="/admin/cancellations">{{ _("Cancellations") }}</a>
+    <a href="/admin/news">{{ _("News") }}</a>
+    <a href="/admin/emails">{{ _("Emails") }}</a>
+    <a href="/admin/log">{{ _("Activity log") }}</a>
+    <a href="/admin/api">{{ _("API tokens") }}</a>
+    <a href="/admin/settings">{{ _("Settings") }}</a>
+    {% endif %}
+  {% else %}
+    <a href="/login">{{ _("Log in") }}</a>
+    <a href="/register">{{ _("Register") }}</a>
+  {% endif %}
+  <div class="foot">
+    <div class="legal">{% for label, url in legal_links %}<a href="{{ url }}">{{ label }}</a>{% endfor %}<a href="/cancel">{{ _("Cancel contracts here") }}</a><a href="/withdraw">{{ _("Withdraw from contract here") }}</a></div>
+    <div class="langs" role="group" aria-label="{{ _("Language") }}">
+      {% for code, name in languages %}
+      <form method="post" action="/lang/{{ code }}"><button {% if code == lang %}aria-current="true"{% endif %}>{{ name }}</button></form>
+      {% endfor %}
+    </div>
+    {% if user %}
+    <form method="post" action="/logout">
+      <div class="who">{{ user.name }}</div>
+      <button>{{ _("Log out") }}</button>
+    </form>
+    {% endif %}
+  </div>
+</nav>
+<main>{% block main %}{% endblock %}</main>
+</body>
+</html>

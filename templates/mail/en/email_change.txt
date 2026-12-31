@@ -1,0 +1,11 @@
+Confirm your new email address for {{ site }}
+
+Hello {{ name }},
+
+you asked to use this address for your account. Confirm it with this link:
+
+{{ base_url }}/verify/{{ token }}
+
+If that was not you, ignore this mail; nothing changes.
+
+{{ site }}

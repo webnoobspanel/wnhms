@@ -1,0 +1,13 @@
+/* Forest: the built-in look in green, with square corners. Only these values change; a theme
+   that wants more ships its own app.css, which then replaces the built-in one. */
+:root {
+  --ink: #14342b;
+  --ink-soft: #1f5244;
+  --bench: #eef3ee;
+  --line: #d3ddd5;
+  --amber: #e8b23a;
+  --radius: 2px;
+}
+a { color: #1c6b4f; }
+.rail h2, .rail .legal a, .rail .who, .rail .langs button { color: #a9c4b8; }
+.rail button, .rail .langs button[aria-current] { border-color: #3d6b5c; }

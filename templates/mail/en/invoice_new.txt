@@ -1,0 +1,13 @@
+New invoice {{ number }}
+
+Hello,
+
+invoice {{ number }} for {{ total_cents|money }} has been created for you. It is due on {{ due_date|date }}.
+
+{% if sepa %}We collect the amount by SEPA direct debit from your account, on the due date at the earliest (mandate {{ sepa }}, creditor identifier {{ creditor_id }}). You do not need to do anything.
+
+View: {{ base_url }}/invoices/{{ id }}{% elif saved_method %}We charge the amount to your saved payment method on the due date. You do not need to do anything.
+
+View: {{ base_url }}/invoices/{{ id }}{% else %}View and pay: {{ base_url }}/invoices/{{ id }}{% endif %}
+
+{{ site }}

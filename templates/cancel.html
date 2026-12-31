@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block main %}
+{% if done %}
+<h1>{{ _("We have received your withdrawal") if done.withdrawal else _("We have received your cancellation") }}</h1>
+<div class="paper">
+  <p>{{ _("Received on {} at {} (UTC)", done.received[:10]|date, done.received[11:16]) }}</p>
+  <table>
+    <tr><th scope="row">{{ _("Name") }}</th><td>{{ done.name }}</td></tr>
+    <tr><th scope="row">{{ _("Email") }}</th><td>{{ done.email }}</td></tr>
+    <tr><th scope="row">{{ _("Contract") }}</th><td class="pre">{{ done.contract }}</td></tr>
+    {% if done.withdrawal %}
+    <tr><th scope="row">{{ _("Declaration") }}</th><td>{{ _("I withdraw from this contract.") }}</td></tr>
+    {% else %}
+    <tr><th scope="row">{{ _("Kind of cancellation") }}</th><td>{{ _("for cause (extraordinary)") if done.extraordinary else _("ordinary") }}</td></tr>
+    {% endif %}
+    {% if done.reason %}<tr><th scope="row">{{ _("Reason") }}</th><td class="pre">{{ done.reason }}</td></tr>{% endif %}
+    {% if not done.withdrawal %}<tr><th scope="row">{{ _("Cancel as of") }}</th><td>{{ done.wanted|date if done.wanted else _("the earliest possible date") }}</td></tr>{% endif %}
+  </table>
+</div>
+<p class="muted noprint">{{ _("We have also sent this confirmation to your email address. You can print this page or save it as a PDF.") }}</p>
+{% else %}
+{% if withdrawal %}
+<h1>{{ _("Withdraw from a contract") }}</h1>
+<p>{{ _("Consumers can withdraw from a contract within 14 days of ordering, without giving a reason and without logging in. We confirm receipt by email right away.") }}
+  <a href="/cancel">{{ _("Cancel a contract instead") }}</a></p>
+{% else %}
+<h1>{{ _("Cancel a contract") }}</h1>
+<p>{{ _("You can cancel here without logging in. We confirm receipt by email right away.") }}
+  <a href="/withdraw">{{ _("Withdraw from a contract instead (within 14 days of ordering)") }}</a></p>
+{% endif %}
+<form class="stack" method="post" action="/cancel">
+  {# Hidden from people; a program that fills in every field gives itself away. #}
+  <div class="hp" aria-hidden="true"><label>Leave this empty <input name="hp_note" tabindex="-1" autocomplete="off"></label></div>
+  <label>{{ _("Name") }} <input name="name" required maxlength="100" autocomplete="name" value="{{ user.name if user }}"></label>
+  <label>{{ _("Email") }} <input type="email" name="email" required maxlength="254" autocomplete="email" value="{{ user.email if user }}"></label>
+  <label>{{ _("Which contract? (product, domain, customer or service number)") }} <textarea name="contract" rows="2" required maxlength="300"></textarea></label>
+  {% if withdrawal %}
+  <input type="hidden" name="withdrawal" value="1">
+  <button>{{ _("Confirm withdrawal") }}</button>
+  {% else %}
+  <label>{{ _("Kind of cancellation") }}
+    <select name="extraordinary"><option value="0">{{ _("ordinary") }}</option><option value="1">{{ _("for cause (extraordinary)") }}</option></select>
+  </label>
+  <label>{{ _("Reason (needed for a cancellation for cause)") }} <textarea name="reason" rows="3" maxlength="1000"></textarea></label>
+  <label>{{ _("Cancel as of (empty = the earliest possible date)") }} <input type="date" name="wanted"></label>
+  <button>{{ _("Cancel now") }}</button>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}

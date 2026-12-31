@@ -1,0 +1,106 @@
+//! The outgoing webhook: tells one URL of the admin's choice what happened (invoice paid, service
+//! suspended, ...), so other systems can react without a plugin. The events themselves are written
+//! by database triggers (migration 0021).
+
+use crate::{settings, App};
+use anyhow::Result;
+use std::time::Duration;
+
+/// After this many failed deliveries an event is given up.
+const MAX_TRIES: i64 = 12;
+
+/// Sends the waiting events, oldest first, and stops at the first failure so the receiver sees
+/// them in order. A failed event is tried again later, with growing pauses (about 10 hours in all).
+pub async fn deliver(app: &App) -> Result<()> {
+    let s = settings::load(&app.db).await?;
+    if s["hook_url"].is_empty() {
+        // Nobody listens: do not let the table grow.
+        sqlx::query("DELETE FROM events").execute(&app.db).await?;
+        return Ok(());
+    }
+    sqlx::query("DELETE FROM events WHERE created_at < datetime('now', '-30 days')").execute(&app.db).await?;
+    let waiting: Vec<(i64, String, String, String, bool)> = sqlx::query_as(
+        "SELECT id, event, data, created_at, next_try <= datetime('now') FROM events WHERE sent_at IS NULL AND tries < ? ORDER BY id LIMIT 100",
+    )
+    .bind(MAX_TRIES)
+    .fetch_all(&app.db)
+    .await?;
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
+    for (id, event, data, created_at, due) in waiting {
+        // An event that failed and is not due yet holds back the ones behind it.
+        if !due {
+            break;
+        }
+        let data: serde_json::Value = serde_json::from_str(&data)?;
+        let body = serde_json::json!({ "id": id, "event": event, "created_at": created_at, "data": data }).to_string();
+        let sent = http
+            .post(&s["hook_url"])
+            .header("Content-Type", "application/json")
+            .header("X-Webnoobs-Signature", webnoobs_module::sign(&s["hook_secret"], webnoobs_module::unix_now(), body.as_bytes()))
+            .body(body)
+            .send()
+            .await;
+        if sent.is_ok_and(|res| res.status().is_success()) {
+            sqlx::query("UPDATE events SET sent_at = datetime('now') WHERE id = ?").bind(id).execute(&app.db).await?;
+        } else {
+            sqlx::query("UPDATE events SET tries = tries + 1, next_try = datetime('now', '+' || ((tries + 1) * (tries + 1)) || ' minutes') WHERE id = ?")
+                .bind(id)
+                .execute(&app.db)
+                .await?;
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{HeaderMap, StatusCode};
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test]
+    async fn events_reach_the_hook_signed_and_in_order() {
+        let got: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+        let (seen, fail) = (got.clone(), Arc::new(Mutex::new(false)));
+        let failing = fail.clone();
+        let receiver = axum::Router::new().route("/hook", axum::routing::post(move |headers: HeaderMap, body: String| async move {
+            if *failing.lock().unwrap() {
+                return StatusCode::INTERNAL_SERVER_ERROR;
+            }
+            seen.lock().unwrap().push((headers["x-webnoobs-signature"].to_str().unwrap().to_owned(), body));
+            StatusCode::OK
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, receiver).await.unwrap() });
+
+        let app = crate::test_app().await;
+        let count = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM events WHERE sent_at IS NULL").fetch_one(&app.db).await.unwrap() };
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        // Without a hook nothing piles up.
+        super::deliver(&app).await.unwrap();
+        assert_eq!(count().await, 0);
+
+        sqlx::query("INSERT INTO settings VALUES ('hook_url', ?), ('hook_secret', 's3cret')").bind(&url).execute(&app.db).await.unwrap();
+        let invoice = crate::billing::manual_invoice(&app, 1, "Setup", 1500, "2026-01-01").await.unwrap();
+        crate::billing::mark_paid(&app, invoice, "bank", None).await.unwrap();
+        *fail.lock().unwrap() = true;
+        super::deliver(&app).await.unwrap();
+        assert_eq!((count().await, got.lock().unwrap().len()), (2, 0), "a failed delivery keeps the events");
+        *fail.lock().unwrap() = false;
+        super::deliver(&app).await.unwrap();
+        assert_eq!(got.lock().unwrap().len(), 0, "and waits before the next try");
+        sqlx::query("UPDATE events SET next_try = datetime('now')").execute(&app.db).await.unwrap();
+        super::deliver(&app).await.unwrap();
+
+        let got = got.lock().unwrap();
+        let events: Vec<serde_json::Value> = got.iter().map(|(_, body)| serde_json::from_str(body).unwrap()).collect();
+        assert_eq!(events.iter().map(|e| e["event"].as_str().unwrap()).collect::<Vec<_>>(), ["invoice.created", "invoice.paid"]);
+        assert_eq!(events[1]["data"], serde_json::json!({ "invoice_id": invoice, "client_id": 1, "status": "paid" }));
+        for (signature, body) in got.iter() {
+            assert!(webnoobs_module::signature_ok("s3cret", signature, body.as_bytes(), webnoobs_module::unix_now()));
+            assert!(!webnoobs_module::signature_ok("wrong", signature, body.as_bytes(), webnoobs_module::unix_now()));
+        }
+        assert_eq!(count().await, 0);
+    }
+}

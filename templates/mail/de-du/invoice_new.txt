@@ -1,0 +1,13 @@
+Neue Rechnung {{ number }}
+
+Hallo,
+
+für dich wurde die Rechnung {{ number }} über {{ total_cents|money }} erstellt, fällig am {{ due_date|date }}.
+
+{% if sepa %}Wir ziehen den Betrag per SEPA-Lastschrift von deinem Konto ein, frühestens am Fälligkeitstag (Mandatsreferenz {{ sepa }}, Gläubiger-Identifikationsnummer {{ creditor_id }}). Du musst nichts weiter tun.
+
+Ansehen: {{ base_url }}/invoices/{{ id }}{% elif saved_method %}Wir buchen den Betrag am Fälligkeitstag von deinem gespeicherten Zahlungsmittel ab. Du musst nichts weiter tun.
+
+Ansehen: {{ base_url }}/invoices/{{ id }}{% else %}Ansehen und bezahlen: {{ base_url }}/invoices/{{ id }}{% endif %}
+
+{{ site }}

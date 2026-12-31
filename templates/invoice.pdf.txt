@@ -1,0 +1,60 @@
+{#- The invoice for pdf::render: every printed line starts with a marker (see src/pdf.rs). Keep it in step with invoice.html. -#}
+* {{ seller.name }}
+{% for line in seller.address|lines %}. {{ line }}
+{% endfor %}
+{% if seller.tax_id %}. {{ _("Tax number / VAT ID") }}: {{ seller.tax_id }}
+{% endif %}
+_
+_
+* {{ buyer[1] or buyer[0] }}
+{% if buyer[1] %}. {{ buyer[0] }}
+{% endif %}
+{% for line in buyer[2]|lines %}. {{ line }}
+{% endfor %}
+{% if buyer[3] %}. {{ _("VAT ID") }}: {{ buyer[3] }}
+{% endif %}
+. {{ invoice.email }}
+_
+_
+{% if invoice.cancels %}
+# {{ _("Cancellation document {}", invoice.number) }}
+. {{ _("Date: {}", invoice.created_at[:10]|date) }}
+. {{ _("This document cancels invoice") }} {{ refs.cancels }}.
+{% else %}
+# {{ _("Invoice {}", invoice.number) }}
+. {{ _("Invoice date: {}", invoice.created_at[:10]|date) }}
+. {{ _("Due on {}", invoice.due_date|date) }}
+{% if invoice.status != "unpaid" %}. {{ invoice.status|label|capitalize }}{% if invoice.paid_at %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
+{% endif %}
+{% if refs.cancelled_by %}. {{ _("Cancelled by") }} {{ refs.cancelled_by_number }}{% if invoice.paid_at %} ({{ _("the payment is refunded") }}){% endif %}
+{% endif %}
+{% endif %}
+_
+---
+* {{ _("Item") }}{{ "\t" }}{{ _("Amount") }}
+---
+{% for description, amount, details, period, period_end in items %}
+* {{ description }}{{ "\t" }}{{ amount|money }}
+{% for line in details|lines %}{% if line|trim %}- {{ line|trim }}
+{% endif %}{% endfor %}
+{% if period and period_end %}~ {{ _("Service period: {} to {}", period|date, period_end|date) }}
+{% elif period %}~ {{ _("Service date: {}", period|date) }}
+{% endif %}
+_
+{% endfor %}
+---
+{% if invoice.tax_rate_bp > 0 %}
+. {{ _("Net amount") }}{{ "\t" }}{{ net_cents|money }}
+. {{ _("VAT {} %", tax_percent) }}{{ "\t" }}{{ invoice.tax_cents|money }}
+{% endif %}
+* {{ _("Total") }}{{ "\t" }}{{ invoice.total_cents|money }}
+_
+{% if invoice.small_business %}. {{ _("Under § 19 UStG no VAT is charged.") }}
+{% endif %}
+{% if invoice.reverse_charge %}. {{ _("Reverse charge: the recipient of the service owes the VAT.") }}
+{% endif %}
+{% if not invoice.cancels %}~ {{ _("Unless stated otherwise, the service date is the invoice date.") }}
+{% endif %}
+_
+{% for line in seller.footer|lines %}~ {{ line }}
+{% endfor %}

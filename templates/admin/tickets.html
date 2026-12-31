@@ -1,0 +1,18 @@
+{% extends "admin/base.html" %}
+{% from "_macros.html" import pager, status_filter, st %}
+{% block admin %}
+<h1>{{ _("Tickets") }}</h1>
+{{ status_filter(list, ["open", "answered", "closed"]) }}
+<table>
+  <tr><th>{{ _("Ticket") }}</th><th>{{ _("Client") }}</th><th>{{ _("Status") }}</th></tr>
+  {% for t in list.rows %}
+  <tr>
+    <td><a href="/tickets/{{ t.id }}">#{{ t.id }} {{ t.subject }}</a></td>
+    <td><a href="/admin/clients/{{ t.user_id }}">{{ t.email }}</a></td><td>{{ st(t.status) }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="3">{{ _("No tickets.") }}</td></tr>
+  {% endfor %}
+</table>
+{{ pager(list, "/admin/tickets") }}
+{% endblock %}

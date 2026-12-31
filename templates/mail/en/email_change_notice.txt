@@ -1,0 +1,10 @@
+The email address of your {{ site }} account is about to change
+
+Hello {{ name }},
+
+someone asked to change the email address of your account to {{ new }}. It changes once that address is confirmed.
+
+If this was not you, log in now, change your password and write to us:
+{{ base_url }}/login
+
+{{ site }}

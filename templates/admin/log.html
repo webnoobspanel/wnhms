@@ -1,0 +1,14 @@
+{% extends "admin/base.html" %}
+{% from "_macros.html" import pager %}
+{% block admin %}
+<h1>{{ _("Activity log") }}</h1>
+<table>
+  <tr><th>{{ _("When (UTC)") }}</th><th>{{ _("Who") }}</th><th>{{ _("What") }}</th></tr>
+  {% for at, who, text in list.rows %}
+  <tr><td>{{ at|date }}</td><td>{{ who or _("System") }}</td><td>{{ text }}</td></tr>
+  {% else %}
+  <tr><td colspan="3">{{ _("Nothing has happened yet.") }}</td></tr>
+  {% endfor %}
+</table>
+{{ pager(list, "/admin/log") }}
+{% endblock %}

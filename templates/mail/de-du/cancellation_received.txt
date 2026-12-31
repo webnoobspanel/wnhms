@@ -1,0 +1,24 @@
+{% if withdrawal %}Eingangsbestätigung deines Widerrufs
+
+Hallo {{ name }},
+
+dein Widerruf ist am {{ received[:10]|date }} um {{ received[11:16] }} Uhr (UTC) bei uns eingegangen:
+
+Vertrag: {{ contract }}
+Erklärung: Ich widerrufe diesen Vertrag.
+
+Wir prüfen den Widerruf und melden uns zum weiteren Ablauf bei dir.
+{% else %}Eingangsbestätigung deiner Kündigung
+
+Hallo {{ name }},
+
+deine Kündigung ist am {{ received[:10]|date }} um {{ received[11:16] }} Uhr (UTC) bei uns eingegangen:
+
+Vertrag: {{ contract }}
+Art: {{ "außerordentliche Kündigung" if extraordinary else "ordentliche Kündigung" }}
+{% if reason %}Grund: {{ reason }}
+{% endif %}Kündigung zum: {{ wanted|date if wanted else "frühestmöglichen Zeitpunkt" }}
+
+Den Zeitpunkt, zu dem der Vertrag endet, bestätigen wir dir gesondert.
+{% endif %}
+{{ site }}

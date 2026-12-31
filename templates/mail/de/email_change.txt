@@ -1,0 +1,11 @@
+Neue E-Mail-Adresse für {{ site }} bestätigen
+
+Guten Tag {{ name }},
+
+Sie möchten diese Adresse für Ihr Kundenkonto verwenden. Bitte bestätigen Sie sie über diesen Link:
+
+{{ base_url }}/verify/{{ token }}
+
+Falls Sie das nicht waren, ignorieren Sie diese Mail; es ändert sich nichts.
+
+{{ site }}

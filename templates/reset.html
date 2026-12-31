@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ _("New password") }}</h1>
+{% if not valid %}
+<p class="error" role="alert">{{ _("This link is invalid or has expired.") }} <a href="/forgot">{{ _("Request a new link") }}</a></p>
+{% else %}
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form class="stack auth" method="post">
+  <label>{{ _("New password") }} <input type="password" name="password" required minlength="10" autocomplete="new-password"></label>
+  <button>{{ _("Set password") }}</button>
+</form>
+{% endif %}
+{% endblock %}

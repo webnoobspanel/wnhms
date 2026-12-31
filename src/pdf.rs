@@ -1,0 +1,215 @@
+//! Invoices as PDF files, for the download link and as mail attachments.
+//!
+//! `templates/invoice.pdf.txt` writes the document as marked-up lines, with the same data and
+//! translations as the invoice page; `render` lays those lines out. Each line starts with a marker:
+//! `# ` title, `* ` bold, `. ` normal, `~ ` small and grey, `- ` list item; `---` is a rule and
+//! `_` a gap. Text behind a tab goes right-aligned to the right margin (amounts).
+
+use crate::settings::Settings;
+use crate::{i18n, web, App};
+use anyhow::Result;
+
+/// A4 in points (1/72 inch).
+const PAGE: (f32, f32) = (595.0, 842.0);
+const MARGIN: f32 = 56.0;
+/// Room kept free on the right for the text behind a tab.
+const AMOUNT_COLUMN: f32 = 110.0;
+
+/// Helvetica's glyph widths for ' ' to '~', in 1/1000 of the font size.
+#[rustfmt::skip]
+const WIDTHS: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+
+/// The character's code in the fonts' encoding (WinAnsi: Latin-1 plus a few signs), '?' if it has none.
+fn encode(c: char) -> u8 {
+    match c {
+        ' '..='~' | '\u{a0}'..='\u{ff}' => c as u8,
+        '€' => 0x80,
+        '‚' => 0x82,
+        '„' => 0x84,
+        '…' => 0x85,
+        '‘' => 0x91,
+        '’' => 0x92,
+        '“' => 0x93,
+        '”' => 0x94,
+        '•' => 0x95,
+        '–' => 0x96,
+        '—' => 0x97,
+        _ => b'?',
+    }
+}
+
+/// Width of a text in points. Exact for ASCII in the regular font and for amounts in both fonts;
+/// close enough for wrapping otherwise.
+fn width(text: &str, size: f32) -> f32 {
+    let units: u32 = text
+        .chars()
+        .map(|c| match c {
+            ' '..='~' => WIDTHS[c as usize - 32] as u32,
+            '\u{a0}' => 278,
+            'Ä' | 'À'..='Å' | 'È'..='Ë' => 667,
+            'Ö' | 'Ò'..='Õ' => 778,
+            'Ü' | 'Ù'..='Û' => 722,
+            'ß' => 611,
+            '„' | '“' | '”' => 333,
+            _ => 556,
+        })
+        .sum();
+    units as f32 * size / 1000.0
+}
+
+/// Breaks a text into lines that fit `max` points. A single word longer than that sticks out.
+fn wrap(text: &str, size: f32, max: f32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let last = lines.last_mut().expect("starts with one line");
+        if last.is_empty() {
+            *last = word.to_owned();
+        } else if width(&format!("{last} {word}"), size) <= max {
+            *last += " ";
+            *last += word;
+        } else {
+            lines.push(word.to_owned());
+        }
+    }
+    lines
+}
+
+/// Lays out marked-up lines (see the module's description) as a PDF file.
+pub fn render(markup: &str) -> Vec<u8> {
+    let top = PAGE.1 - MARGIN;
+    let (mut pages, mut y) = (vec![String::new()], top);
+    let show = |page: &mut String, x: f32, y: f32, size: f32, bold: bool, grey: bool, text: &str| {
+        let hex: String = text.chars().map(|c| format!("{:02X}", encode(c))).collect();
+        *page += &format!("BT /F{} {size} Tf {} g {x:.2} {y:.2} Td <{hex}> Tj ET\n", if bold { 2 } else { 1 }, if grey { "0.4" } else { "0" });
+    };
+    for line in markup.lines() {
+        let line = line.trim_end();
+        if line == "---" {
+            y -= 6.0;
+            *pages.last_mut().expect("has a page") += &format!("0.7 G 0.5 w {MARGIN} {y:.2} m {} {y:.2} l S\n", PAGE.0 - MARGIN);
+            y -= 4.0;
+            continue;
+        }
+        if line == "_" {
+            y -= 8.0;
+            continue;
+        }
+        let (size, bold, grey, indent, content) = match (line.get(..2), line.get(2..)) {
+            (Some("# "), Some(text)) => (17.0, true, false, 0.0, text),
+            (Some("* "), Some(text)) => (10.0, true, false, 0.0, text),
+            (Some(". "), Some(text)) => (10.0, false, false, 0.0, text),
+            (Some("~ "), Some(text)) => (9.0, false, true, 0.0, text),
+            (Some("- "), Some(text)) => (10.0, false, false, 12.0, text),
+            // Blank lines and whatever the template's control lines leave behind.
+            _ => continue,
+        };
+        let (left, right) = content.rsplit_once('\t').unwrap_or((content, ""));
+        let clean = |text: &str| text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>();
+        let (left, right) = (clean(left), clean(right).trim().to_owned());
+        let room = PAGE.0 - 2.0 * MARGIN - indent - if right.is_empty() { 0.0 } else { AMOUNT_COLUMN };
+        // Bold letters are a little wider than the regular ones the widths are for.
+        let rows = wrap(&left, if bold { size * 1.07 } else { size }, room);
+        for (n, row) in rows.iter().enumerate() {
+            let leading = size * 1.45;
+            if y - leading < MARGIN {
+                pages.push(String::new());
+                y = top;
+            }
+            y -= leading;
+            let page = pages.last_mut().expect("has a page");
+            if n == 0 && indent > 0.0 {
+                show(page, MARGIN + 2.0, y, size, false, grey, "•");
+            }
+            show(page, MARGIN + indent, y, size, bold, grey, row);
+            if n == 0 && !right.is_empty() {
+                // Amounts are as wide in bold as in regular; words in bold need a little more room.
+                let wider = if bold && right.chars().any(char::is_alphabetic) { 1.07 } else { 1.0 };
+                show(page, PAGE.0 - MARGIN - width(&right, size) * wider, y, size, bold, grey, &right);
+            }
+        }
+        if size > 12.0 {
+            y -= 6.0;
+        }
+    }
+
+    // The file: catalog, page list, two fonts, then a page and its content per page.
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            (0..pages.len()).map(|n| format!("{} 0 R", 5 + 2 * n)).collect::<Vec<_>>().join(" "),
+            pages.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_owned(),
+    ];
+    for (n, content) in pages.iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {} 0 R >>",
+            PAGE.0,
+            PAGE.1,
+            6 + 2 * n
+        ));
+        objects.push(format!("<< /Length {} >>\nstream\n{content}endstream", content.len()));
+    }
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = vec![];
+    for (n, object) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n{object}\nendobj\n", n + 1).bytes());
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+    for offset in offsets {
+        out.extend(format!("{offset:010} 00000 n \n").bytes());
+    }
+    out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).bytes());
+    out
+}
+
+/// An invoice (or cancellation document) as a PDF in the given language: file name and content.
+pub async fn invoice(app: &App, s: &Settings, invoice: &web::Invoice, lang: String) -> Result<(String, Vec<u8>)> {
+    let doc = web::client::invoice_doc(app, s, invoice).await?;
+    let template = app.template(s, "invoice.pdf.txt")?;
+    let markup = i18n::sync_scope(lang, || template.render(doc))?;
+    let name: String = invoice.number.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).collect();
+    Ok((format!("{name}.pdf"), render(&markup)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cross-reference table has to point at each object, or readers refuse the file.
+    #[test]
+    fn file_structure_holds() {
+        let long: String = (0..90).map(|n| format!("* Webspace {n} für example.org mit Umlauten äöüß\t{n},90 €\n- 25 GB\n")).collect();
+        let pdf = render(&format!("# Rechnung RE-1\n. Köln\n---\n_\n{long}~ Ende\nno marker\n"));
+        let text = String::from_utf8_lossy(&pdf).into_owned();
+        assert!(text.starts_with("%PDF-1.4") && text.ends_with("%%EOF\n"));
+        let xref: usize = text.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
+        assert!(text[xref..].starts_with("xref\n"));
+        let offsets: Vec<usize> = text[xref..].lines().skip(3).take_while(|l| l.ends_with(" n ")).map(|l| l[..10].parse().unwrap()).collect();
+        assert!(offsets.len() >= 8, "90 items need more than one page: {}", offsets.len());
+        for (n, offset) in offsets.iter().enumerate() {
+            assert!(text[*offset..].starts_with(&format!("{} 0 obj\n", n + 1)), "object {}", n + 1);
+        }
+        assert_eq!(text.matches("/Type /Page ").count(), (offsets.len() - 4) / 2);
+        // "Köln" in the fonts' encoding, the euro sign at its WinAnsi place, and no stray text.
+        assert!(text.contains("<4BF66C6E>") && text.contains("2C39302080>"), "{}", &text[..600]);
+        assert!(!text.contains("no marker"));
+    }
+
+    #[test]
+    fn amounts_end_at_the_right_margin() {
+        assert!((width("1.234,56", 10.0) - (6.0 * 5.56 + 2.0 * 2.78)).abs() < 0.001);
+        assert_eq!(wrap("aaa bbb ccc", 10.0, width("aaa bbb", 10.0)), ["aaa bbb", "ccc"]);
+    }
+}

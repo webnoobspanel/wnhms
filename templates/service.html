@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_macros.html" import st %}
+{% block main %}
+<h1>{{ service.product }}{% if service.label %} – {{ service.label }}{% endif %} <span class="muted">#{{ service.id }}</span></h1>
+<table>
+  <tr><th scope="row">{{ _("Status") }}</th><td>{{ st(service.status) }}</td></tr>
+  <tr><th scope="row">{{ _("Price") }}</th><td>{{ service.price_cents|money }} ({{ service.cycle|label }})</td></tr>
+  {% if options %}<tr><th scope="row">{{ _("Options") }}</th><td>{{ options }}</td></tr>{% endif %}
+  <tr><th scope="row">{{ _("Next due date") }}</th><td>{{ (service.next_due or "–")|date }}</td></tr>
+  {% for key, value in data %}
+  <tr><th scope="row">{{ _(key) }}</th><td>{{ value }}</td></tr>
+  {% endfor %}
+</table>
+
+{% if service.status == "active" and has_password %}
+<form method="post" action="/services/{{ service.id }}/password"><p class="actions"><button class="quiet">{{ _("Generate a new password") }}</button>
+  <span class="muted">{{ _("The current password stops working.") }}</span></p></form>
+{% endif %}
+
+{% if service.status == "active" %}
+{% for name, label, ask in actions %}
+<form class="stack" method="post" action="/services/{{ service.id }}/action/{{ name }}">
+  {% if ask %}<label>{{ _(ask) }} <input name="input" required maxlength="253"></label>{% endif %}
+  <button class="quiet">{{ _(label) }}</button>
+</form>
+{% endfor %}
+{% endif %}
+
+{% if plans %}
+<h2>{{ _("Change plan") }}</h2>
+<form class="stack" method="post" action="/services/{{ service.id }}/plan">
+  <label>{{ _("New plan") }}
+    <select name="product_id">{% for id, name, price in plans %}<option value="{{ id }}">{{ name }} ({{ price|money }})</option>{% endfor %}</select>
+  </label>
+  <button class="quiet">{{ _("Change plan") }}</button>
+</form>
+<p class="muted">{{ _("A dearer plan is billed pro rata for the rest of the paid period and starts once that invoice is paid. A cheaper plan starts at once; its price applies from the next renewal, with no money back for the current period.") }}</p>
+{% endif %}
+
+{% if service.next_due and service.status in ["active", "suspended"] %}
+  {% if service.cancel_at_period_end %}
+  <p>{{ _("Cancelled to {}. The service keeps running until then.", service.next_due|date) }}</p>
+  <form method="post" action="/services/{{ service.id }}/cancel"><p class="actions"><button>{{ _("Withdraw cancellation") }}</button></p></form>
+  {% else %}
+  <form method="post" action="/services/{{ service.id }}/cancel"><p class="actions"><button class="danger">{{ _("Cancel to {}", service.next_due|date) }}</button></p></form>
+  {% endif %}
+{% endif %}
+
+{% if user.is_admin %}
+<h2>{{ _("Administration") }}</h2>
+<p>{{ _("Client") }}: <a href="/admin/clients/{{ service.user_id }}">{{ service.email }}</a></p>
+<div class="actions">
+{% for action, label, states in [("create", _("Activate"), ["pending"]), ("suspend", _("Suspend"), ["active"]), ("unsuspend", _("Unsuspend"), ["suspended"]), ("terminate", _("Terminate now and delete data"), ["pending", "active", "suspended"])] %}
+  {% if service.status in states %}
+  <form class="inline" method="post" action="/admin/services/{{ service.id }}/{{ action }}"><button class="{{ "danger" if action == "terminate" else "quiet" }}">{{ label }}</button></form>
+  {% endif %}
+{% endfor %}
+</div>
+{% if service.status in ["active", "suspended"] %}
+<form class="stack" method="post" action="/admin/services/{{ service.id }}/billing">
+  <label>{{ _("Price in € (gross)") }} <input name="price" value="{{ price_plain }}" required inputmode="decimal"></label>
+  {% if service.next_due %}<label>{{ _("Next due date") }} <input type="date" name="next_due" value="{{ service.next_due }}" required></label>{% endif %}
+  <button class="quiet">{{ _("Save price and due date") }}</button>
+  <p class="muted">{{ _("Applies from the next renewal. A plan change sets the price back to the list price.") }}</p>
+</form>
+{% endif %}
+<form class="stack" method="post" action="/admin/services/{{ service.id }}/module">
+  <label>{{ _("Provisioning module of this service") }}
+    <select name="module">{% if module not in modules %}<option selected>{{ module }}</option>{% endif %}{% for m in modules %}<option {% if m == module %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+  <button class="quiet">{{ _("Hand over to this module") }}</button>
+  <p class="muted">{{ _("Nothing is created or moved by this: it only says which module is asked from now on, for an account you moved to another server yourself.") }}</p>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>{{ _("Emails") }}</h1>
+<p class="muted">{{ _("The latest 100. After 5 failed attempts a mail is no longer sent.") }}</p>
+<table>
+  <tr><th>{{ _("To") }}</th><th>{{ _("Subject") }}</th><th>{{ _("Created") }}</th><th>{{ _("Sent") }}</th><th>{{ _("Error") }}</th></tr>
+  {% for to, subject, created_at, sent_at, attempts, last_error in emails %}
+  <tr>
+    <td>{{ to }}</td><td>{{ subject }}</td><td>{{ created_at|date }}</td>
+    <td>{{ sent_at|date if sent_at else _("waiting") }}</td>
+    <td>{% if last_error %}{{ attempts }}×: {{ last_error }}{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5">{{ _("No mails yet.") }}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>{{ _("Write to clients") }}</h2>
+<form class="stack" method="post" action="/admin/emails">
+  <label>{{ _("Subject") }} <input name="subject" required maxlength="150"></label>
+  <label>{{ _("Message") }} <textarea name="body" rows="8" required></textarea></label>
+  <label class="check"><input type="checkbox" name="everyone" value="1"> {{ _("Also to clients without a running service") }}</label>
+  <button>{{ _("Send to clients") }}</button>
+</form>
+<p class="muted">{{ _("For service messages such as maintenance or changes to a product. Advertising by mail needs the recipient's consent.") }}</p>
+{% endblock %}

@@ -1,0 +1,9 @@
+{% set what = {"create": "is now active", "suspend": "has been suspended", "unsuspend": "is active again", "terminate": "has ended", "password": "has new login details", "change": "has a new plan"}[action] %}Your service {{ product }} {{ what }}
+
+Hello,
+
+your service "{{ product }}"{% if label %} ({{ label }}){% endif %}, number {{ service_id }}, {{ what }}.
+
+Details: {{ base_url }}/services/{{ service_id }}
+
+{{ site }}

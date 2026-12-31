@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "_macros.html" import st %}
+{% set heading = _("Cancellation document {}", invoice.number) if invoice.cancels else _("Invoice {}", invoice.number) %}
+{% block title %}{{ heading }}{% endblock %}
+{% block main %}
+<div class="paper">
+<h1>{{ heading }}</h1>
+<div class="parties">
+  <div>
+    <strong>{{ seller.name }}</strong>
+    <div class="pre">{{ seller.address }}</div>
+    {% if seller.tax_id %}<div>{{ _("Tax number / VAT ID") }}: {{ seller.tax_id }}</div>{% endif %}
+  </div>
+  <div>
+    <strong>{{ buyer[1] or buyer[0] }}</strong>
+    {% if buyer[1] %}<div>{{ buyer[0] }}</div>{% endif %}
+    <div class="pre">{{ buyer[2] }}</div>
+    {% if buyer[3] %}<div>{{ _("VAT ID") }}: {{ buyer[3] }}</div>{% endif %}
+    <div>{{ invoice.email }}</div>
+  </div>
+</div>
+<p>
+  {% if invoice.cancels %}
+  {{ _("Date: {}", invoice.created_at[:10]|date) }}<br>
+  {{ _("This document cancels invoice") }} <a href="/invoices/{{ invoice.cancels }}">{{ refs.cancels }}</a>.
+  {% else %}
+  {{ _("Invoice date: {}", invoice.created_at[:10]|date) }}<br>
+  {{ _("Due on {}", invoice.due_date|date) }}<br>
+  {{ st(invoice.status) }}{% if invoice.paid_at %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
+  {% if refs.cancelled_by %}<br>{{ _("Cancelled by") }} <a href="/invoices/{{ refs.cancelled_by }}">{{ refs.cancelled_by_number }}</a>{% if invoice.paid_at %} ({{ _("the payment is refunded") }}){% endif %}{% endif %}
+  {% endif %}
+</p>
+<table>
+  <tr><th>{{ _("Item") }}</th><th class="num">{{ _("Amount") }}</th></tr>
+  {% for description, amount, details, period, period_end in items %}
+  <tr>
+    <td>
+      <strong>{{ description }}</strong>
+      {% if details %}<ul class="details">{% for line in details|lines %}{% if line|trim %}<li>{{ line|trim }}</li>{% endif %}{% endfor %}</ul>{% endif %}
+      {% if period and period_end %}<div class="muted">{{ _("Service period: {} to {}", period|date, period_end|date) }}</div>
+      {% elif period %}<div class="muted">{{ _("Service date: {}", period|date) }}</div>{% endif %}
+    </td>
+    <td class="num">{{ amount|money }}</td>
+  </tr>
+  {% endfor %}
+  {% if invoice.tax_rate_bp > 0 %}
+  <tr><td>{{ _("Net amount") }}</td><td class="num">{{ net_cents|money }}</td></tr>
+  <tr><td>{{ _("VAT {} %", tax_percent) }}</td><td class="num">{{ invoice.tax_cents|money }}</td></tr>
+  {% endif %}
+  <tr><th scope="row">{{ _("Total") }}</th><th class="num">{{ invoice.total_cents|money }}</th></tr>
+</table>
+{% if invoice.small_business %}<p>{{ _("Under § 19 UStG no VAT is charged.") }}</p>{% endif %}
+{% if invoice.reverse_charge %}<p>{{ _("Reverse charge: the recipient of the service owes the VAT.") }}</p>{% endif %}
+{% if not invoice.cancels %}<p class="muted">{{ _("Unless stated otherwise, the service date is the invoice date.") }}</p>{% endif %}
+{% if seller.footer %}<p class="pre">{{ seller.footer }}</p>{% endif %}
+</div>
+
+<div class="noprint">
+<p><a href="/invoices/{{ invoice.id }}/pdf">{{ _("Download as PDF") }}</a>
+  {%- if not e_invoice_missing %} · <a href="/invoices/{{ invoice.id }}/xml">{{ _("Download as e-invoice (XRechnung)") }}</a>{% endif %}</p>
+{% if e_invoice_missing and user.is_admin %}<p class="muted">{{ e_invoice_missing }}</p>{% endif %}
+{% if debit %}<p class="note">{{ _("We collect this invoice by SEPA direct debit from account {} (mandate {}). You do not need to do anything.", debit[1], debit[0]) }}</p>{% endif %}
+{% if invoice.status == "unpaid" and invoice.total_cents > 0 and credit_cents >= invoice.total_cents and not user.is_admin %}
+<h2>{{ _("Pay with credit") }}</h2>
+<form method="post" action="/invoices/{{ invoice.id }}/credit"><p class="actions"><button>{{ _("Pay now") }}</button> <span class="muted">{{ _("Your credit: {}", credit_cents|money) }}</span></p></form>
+{% endif %}
+{% for g in gateways %}
+<h2>{{ _("Pay by {}", _(g.name)) }}</h2>
+{% if g.instructions %}<pre>{{ g.instructions }}</pre>{% endif %}
+{% if g.online %}<form method="post" action="/invoices/{{ invoice.id }}/pay/{{ g.key }}"><p class="actions"><button>{{ _("Pay now") }}</button></p></form>{% endif %}
+{% endfor %}
+{% if invoice.status == "unpaid" and not gateways and not debit %}<p class="note">{{ _("No payment method is set up at the moment. Please contact us.") }}</p>{% endif %}
+
+{% if user.is_admin and invoice.status == "unpaid" %}
+<h2>{{ _("Administration") }}</h2>
+<div class="actions">
+<form class="inline" method="post" action="/admin/invoices/{{ invoice.id }}/paid"><button>{{ _("Mark as paid") }}</button></form>
+<form class="inline" method="post" action="/admin/invoices/{{ invoice.id }}/cancel"><button class="danger">{{ _("Cancel invoice") }}</button></form>
+{% if invoice.sepa_file_id %}<form class="inline" method="post" action="/admin/invoices/{{ invoice.id }}/sepa-failed"><button class="quiet">{{ _("Direct debit failed") }}</button></form>{% endif %}
+</div>
+<p class="muted">{{ _("Cancelling writes a cancellation document. A service on this invoice that keeps running is invoiced again by the next billing run; to waive the period, move the service's due date.") }}</p>
+{% elif user.is_admin and invoice.status == "paid" %}
+<h2>{{ _("Administration") }}</h2>
+<form method="post" action="/admin/invoices/{{ invoice.id }}/refund"><p class="actions"><button class="danger">{{ _("Cancel invoice for a refund") }}</button></p></form>
+<p class="muted">{% if payment_ref %}{{ _("Sends the money back through the payment provider, writes the cancellation document and tells the client. End the services yourself if they should stop.") }}{% else %}{{ _("Writes the cancellation document and tells the client. Send the money back yourself and end the services if they should stop.") }}{% endif %}</p>
+{% endif %}
+<p class="muted">{{ _("To print or save as PDF, press Ctrl+P. Navigation and payment hints are left out.") }}</p>
+</div>
+{% endblock %}

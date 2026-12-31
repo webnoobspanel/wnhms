@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_macros.html" import per_cycle %}
+{% block main %}
+<h1>{{ _("Check your order") }}</h1>
+<table>
+  <tr><th scope="row">{{ product.name }}</th><td class="pre">{{ product.description }}</td>
+    <td class="num">{{ product.price_cents|money }}{{ per_cycle(product.cycle) }}</td></tr>
+  {% if product.setup_cents %}
+  <tr><th scope="row">{{ _("Setup fee") }}</th><td>{{ _("one-time") }}</td><td class="num">{{ product.setup_cents|money }}</td></tr>
+  {% endif %}
+  <tr><th scope="row">{{ _("Due today") }}</th><td>{% if options %}{{ _("with the options ticked below") }}{% endif %}</td><th class="num">{{ total|money }}</th></tr>
+</table>
+{% if product.cycle != "once" %}
+<p>{{ _("The contract renews {}. You can cancel at any time to the end of the paid period.", product.cycle|label) }}</p>
+{% endif %}
+<form class="stack" method="post">
+  {% if product.ask %}<label>{{ product.ask }} <input name="label" required maxlength="253" value="{{ label }}"></label>{% endif %}
+  {% for id, name, cents, ticked in options %}
+  <label class="check"><input type="checkbox" name="option_{{ id }}" value="1"{% if ticked %} checked{% endif %}> <span>{{ name }} (+ {{ cents|money }}{{ per_cycle(product.cycle) }})</span></label>
+  {% endfor %}
+  {% if options %}<button class="quiet" formmethod="get" formnovalidate>{{ _("Update total") }}</button>{% endif %}
+  {% if promos %}<label>{{ _("Promo code (optional)") }} <input name="promo" maxlength="40" autocomplete="off" value="{{ promo }}"></label>{% endif %}
+  {% if legal_links %}
+  <label class="check"><input type="checkbox" name="accept" value="1" required>
+    <span>{{ _("I have read and accept:") }}
+    {% for label, url in legal_links %}<a href="{{ url }}" target="_blank" rel="noopener">{{ label }}</a>{{ ", " if not loop.last }}{% endfor %}</span></label>
+  {% endif %}
+  <button>{{ _("Order and pay") }}</button>
+  <button class="quiet" name="cart" value="1" formnovalidate>{{ _("Add to cart, order more") }}</button>
+</form>
+<p><a href="/">{{ _("Back to the shop") }}</a></p>
+{% endblock %}

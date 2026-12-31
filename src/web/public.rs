@@ -42,9 +42,17 @@ async fn help(State(app): State<App>, headers: HeaderMap, Query(query): Query<He
     // Every word has to be in the title or the text. instr, not LIKE: % and _ are just letters.
     let words: Vec<String> = query.q.split_whitespace().take(8).map(str::to_lowercase).collect();
     // shortcut: reads every article and takes the first 200; use SQLite's full-text search when there are thousands.
-    let all: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, title, lower(title || ' ' || body) FROM help ORDER BY title").fetch_all(&app.db).await?;
-    let articles: Vec<(i64, String)> =
-        all.into_iter().filter(|(_, _, text)| words.iter().all(|w| text.contains(w))).take(200).map(|(id, title, _)| (id, title)).collect();
+    // Lower case is made here: SQLite's lower() knows A to Z only, so "Änderung" would not be found.
+    let all: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, title, body FROM help ORDER BY title").fetch_all(&app.db).await?;
+    let articles: Vec<(i64, String)> = all
+        .into_iter()
+        .filter(|(_, title, body)| {
+            let text = format!("{title} {body}").to_lowercase();
+            words.iter().all(|w| text.contains(w))
+        })
+        .take(200)
+        .map(|(id, title, _)| (id, title))
+        .collect();
     render(&app, "help.html", user.as_ref(), context! { articles => Serde(articles), q => query.q.trim() }).await
 }
 

@@ -15,7 +15,7 @@
   </div>
   {% endif %}
   <label>{{ _("Reply") }} <textarea name="body" rows="{{ 12 if draft else 5 }}">{{ draft }}</textarea></label>
-  {% if user.is_admin or user.is_support %}<label class="check"><input type="checkbox" name="internal" value="1"> {{ _("Internal note: only the team sees it, no mail goes out") }}</label>{% endif %}
+  {% if user.is_admin or user.is_support %}<label class="check"><input type="checkbox" name="internal" value="1" {% if internal %}checked{% endif %}> {{ _("Internal note: only the team sees it, no mail goes out") }}</label>{% endif %}
   <label class="check"><input type="checkbox" name="close" value="1"> {{ _("Close this ticket") }}</label>
   <button>{{ _("Send") }}</button>
 </form>

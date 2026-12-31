@@ -280,7 +280,11 @@ async fn full_journey() {
 
     // Reports, the bookkeeping CSV and the client's own data export.
     assert!(admin.page("/admin/reports").await.contains(".csv"));
-    let month: String = sqlx::query_scalar("SELECT strftime('%Y-%m', 'now')").fetch_one(&app.db).await.unwrap();
+    let month: String = sqlx::query_scalar("SELECT strftime('%Y-%m', 'now', 'localtime')").fetch_one(&app.db).await.unwrap();
+    // Informal German is German too: semicolons and decimal commas.
+    admin.post("/lang/de-du", "").await;
+    assert!(admin.page(&format!("/admin/reports/{month}.csv")).await.contains(";10,00;19,00;1,90;11,90;"));
+    admin.post("/lang/de", "").await;
     let csv = admin.page(&format!("/admin/reports/{month}.csv")).await;
     assert!(csv.contains("\"Nummer\";\"Datum\"") && csv.contains("\"RE-00001\";") && csv.contains(";10,00;19,00;1,90;11,90;\"bezahlt\""), "{csv}");
     assert!(csv.contains("-49,00;\"storniert\";\"\";\"\";\"RE-00002\""), "{csv}");

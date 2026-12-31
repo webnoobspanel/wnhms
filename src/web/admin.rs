@@ -380,7 +380,7 @@ async fn invoices_csv(State(app): State<App>, Admin(_): Admin, Path(month): Path
     .fetch_all(&app.db)
     .await?;
     // German spreadsheets expect semicolons and decimal commas, the rest of the world commas and points.
-    let (sep, point) = if crate::i18n::current() == "de" { (";", ",") } else { (",", ".") };
+    let (sep, point) = if crate::i18n::base(&crate::i18n::current()) == "de" { (";", ",") } else { (",", ".") };
     let amount = |cents: i64| format!("{}{}{point}{:02}", if cents < 0 { "-" } else { "" }, cents.abs() / 100, cents.abs() % 100);
     let head = ["Number", "Date", "Client", "Company", "Net", "VAT rate %", "VAT", "Gross", "Status", "Paid on", "Paid with", "Cancels"];
     // The BOM makes Excel read the file as UTF-8.

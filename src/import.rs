@@ -58,8 +58,11 @@ impl Table {
     }
 
     /// The field of `row` in the column `name`, trimmed; "" if the file has no such column.
+    /// Our own downloads put an apostrophe before text a spreadsheet would run as a formula;
+    /// it comes off again here, so a list that moves arrives as it left.
     fn get<'a>(&self, row: &'a [String], name: &str) -> &'a str {
-        self.columns.iter().position(|c| c == name).and_then(|at| row.get(at)).map_or("", |field| field.trim())
+        let field = self.columns.iter().position(|c| c == name).and_then(|at| row.get(at)).map_or("", |field| field.trim());
+        field.strip_prefix('\'').filter(|rest| rest.starts_with(['=', '+', '-', '@'])).unwrap_or(field)
     }
 }
 
@@ -149,6 +152,8 @@ mod tests {
 
     #[test]
     fn csv_fields_may_be_quoted() {
+        let table = Table::read("name,company\n'=Kim,'s-Hertogenbosch BV\n", &["name"]).unwrap();
+        assert_eq!((table.get(&table.rows[0], "name"), table.get(&table.rows[0], "company")), ("=Kim", "'s-Hertogenbosch BV"));
         let rows = parse_csv("a,\"b, \"\"c\"\"\nd\",e\r\n\r\n,x\n", ',');
         assert_eq!(rows, [vec!["a", "b, \"c\"\nd", "e"], vec!["", "x"]]);
         assert_eq!(parse_csv("a;b", ';'), [["a", "b"]]);

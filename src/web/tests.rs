@@ -302,6 +302,10 @@ async fn full_journey() {
     assert!(too_much.status == StatusCode::BAD_REQUEST && too_much.body.contains("error"), "{}", too_much.body);
     let part = script.send("POST", "/api/v1/invoices/5/refund-part", r#"{"cents": 300, "reason": "Outage"}"#, None).await;
     assert_eq!((part.status, part.body.as_str()), (StatusCode::OK, r#"{"document_id":7,"id":5,"money_sent":false}"#));
+    // Lists name the documents instead of calling them cancelled.
+    for list in [client.page("/dashboard").await, admin.page("/admin/invoices").await, admin.page("/admin/clients/2").await] {
+        assert!(list.contains("Rechnungskorrektur") && list.contains("Stornorechnung"), "{list}");
+    }
     let wrong_state = script.send("POST", "/api/v1/services/1/create", "", None).await;
     assert!(wrong_state.status == StatusCode::BAD_REQUEST && wrong_state.body.starts_with(r#"{"error":"#), "{}", wrong_state.body);
     assert_eq!(script.status("POST", "/api/v1/invoices/999/paid").await, StatusCode::NOT_FOUND);

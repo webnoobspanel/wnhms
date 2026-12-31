@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import st, pager %}
+{% from "_macros.html" import st, invoice_st, pager %}
 {% block main %}
 <h1>{{ _("Client area") }}</h1>
 {% if credit_cents %}<p>{{ _("Your credit: {}", credit_cents|money) }}</p>{% endif %}
@@ -29,7 +29,7 @@
 <table>
   <tr><th>{{ _("No.") }}</th><th>{{ _("Status") }}</th><th>{{ _("Due") }}</th><th class="num">{{ _("Amount") }}</th></tr>
   {% for v in invoices.rows %}
-  <tr><td><a href="/invoices/{{ v.id }}">{{ v.number }}</a></td><td>{{ st(v.status) }}</td><td>{{ v.due_date|date }}</td><td class="num">{{ v.total_cents|money }}</td></tr>
+  <tr><td><a href="/invoices/{{ v.id }}">{{ v.number }}</a></td><td>{{ invoice_st(v) }}</td><td>{{ v.due_date|date }}</td><td class="num">{{ v.total_cents|money }}</td></tr>
   {% else %}
   {% if more.page == 1 %}<tr><td colspan="4">{{ _("No invoices.") }}</td></tr>{% endif %}
   {% endfor %}

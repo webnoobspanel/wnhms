@@ -669,8 +669,9 @@ pub async fn refund_part(app: &App, invoice_id: i64, cents: i64, reason: &str, a
     )
     .bind(invoice_id)
     .bind(cents)
-    // The VAT's share of the part, rounded; the last part takes what rounding left over.
-    .bind(if cents == total - already { tax - already_tax } else { (tax * cents + total / 2) / total })
+    // The VAT's share of the part, rounded; the last part takes what rounding left over. Many
+    // small parts each round up, so no part takes more VAT than is left.
+    .bind(if cents == total - already { tax - already_tax } else { ((tax * cents + total / 2) / total).min(tax - already_tax) })
     .bind(already)
     .execute(&mut *tx)
     .await?;
@@ -1307,6 +1308,16 @@ mod tests {
         let (sum, tax, items): (i64, i64, i64) =
             sqlx::query_as("SELECT sum(total_cents), sum(tax_cents), (SELECT sum(amount_cents) FROM invoice_items) FROM invoices").fetch_one(&app.db).await.unwrap();
         assert_eq!((sum, tax, items), (0, 0, 0), "all given back: the documents come to zero, VAT included");
+
+        // Many small parts: each rounds its VAT up, but together they never give back more VAT than was charged.
+        let many = order(&app, 1, 1, "", "2026-02-01", "", &[]).await.unwrap();
+        mark_paid(&app, many, "bank", None).await.unwrap();
+        for _ in 0..200 {
+            refund_part(&app, many, 4, "Cent", None).await.unwrap();
+        }
+        refund_part(&app, many, 390, "Rest", None).await.unwrap();
+        let (tax, wrong_sign): (i64, i64) = sqlx::query_as("SELECT sum(tax_cents), sum(tax_cents > 0) FROM invoices WHERE cancels = ? AND partial = 1").bind(many).fetch_one(&app.db).await.unwrap();
+        assert_eq!((tax, wrong_sign), (-190, 0));
 
         // What was paid from credit goes back there.
         sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 700, 'top-up')").execute(&app.db).await.unwrap();

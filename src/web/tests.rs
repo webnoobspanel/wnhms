@@ -345,6 +345,9 @@ async fn full_journey() {
     assert_eq!((credit.status, credit.body.as_str()), (StatusCode::OK, r#"{"client_id":2,"credit_cents":500}"#));
     assert_eq!(script.send("POST", "/api/v1/clients/2/credit", r#"{"cents": -501, "note": "x"}"#, None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(script.send("POST", "/api/v1/clients/2/credit", r#"{"cents": 5, "note": " "}"#, None).await.status, StatusCode::BAD_REQUEST);
+    for huge in [i64::MAX, i64::MIN, 100_000_001] {
+        assert_eq!(script.send("POST", "/api/v1/clients/2/credit", &format!(r#"{{"cents": {huge}, "note": "x"}}"#), None).await.status, StatusCode::BAD_REQUEST, "{huge}");
+    }
     assert_eq!(script.send("POST", "/api/v1/clients/999/credit", r#"{"cents": 5, "note": "x"}"#, None).await.status, StatusCode::NOT_FOUND);
     assert!(script.send("POST", "/api/v1/clients/2/credit", r#"{"cents": -500, "note": "Back out"}"#, None).await.body.ends_with(r#""credit_cents":0}"#));
     sqlx::query("DELETE FROM credits WHERE user_id = 2").execute(&app.db).await.unwrap();

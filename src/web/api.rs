@@ -185,8 +185,9 @@ struct Credit {
 
 /// Books money a client paid in advance, for a payment system of your own. Never below zero.
 async fn client_credit(State(app): State<App>, Token(user): Token, Path(id): Path<i64>, Json(form): Json<Credit>) -> Api {
-    if form.cents == 0 || form.note.trim().is_empty() {
-        return Err(super::bad("cents must not be 0 and note must not be empty").into());
+    // The limit keeps sums far away from what a 64-bit number holds.
+    if form.cents == 0 || form.cents.unsigned_abs() > 100_000_000 || form.note.trim().is_empty() {
+        return Err(super::bad("cents must not be 0 nor beyond 100000000 (a million), and note must not be empty").into());
     }
     sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
     // One statement checks and books, so two requests at once cannot take the balance below zero.

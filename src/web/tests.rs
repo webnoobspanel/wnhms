@@ -401,7 +401,15 @@ async fn full_journey() {
 
     // Plan change through the page: a cheaper plan of the same kind applies at once.
     admin.post("/admin/products", "name=Web+XS&description=1+GB&price=5&cycle=monthly&module=manual&config=").await;
-    let xs: i64 = sqlx::query_scalar("SELECT max(id) FROM products").fetch_one(&app.db).await.unwrap();
+    // A product with nothing in stock is shown as sold out; the form wants a number.
+    let rare = "name=Rare&description=&price=5&cycle=monthly&module=manual&config=&active=1&stock=";
+    assert_eq!(admin.send("POST", "/admin/products", &format!("{rare}few"), Some("http://test")).await.status, StatusCode::BAD_REQUEST);
+    admin.post("/admin/products", &format!("{rare}0")).await;
+    assert!(tourist.page("/").await.contains("Sold out"));
+    let rare_id: i64 = sqlx::query_scalar("SELECT max(id) FROM products").fetch_one(&app.db).await.unwrap();
+    assert!(admin.page(&format!("/admin/products/{rare_id}")).await.contains("name=\"stock\" value=\"0\""));
+    admin.post(&format!("/admin/products/{rare_id}"), "name=Rare&description=&price=5&cycle=monthly&module=manual&config=").await;
+    let xs: i64 = sqlx::query_scalar("SELECT id FROM products WHERE name = 'Web XS'").fetch_one(&app.db).await.unwrap();
     let service = client.page("/services/1").await;
     assert!(service.contains("Web XS (5,00"), "{service}");
     assert_eq!(stranger.send("POST", "/services/1/plan", &format!("product_id={xs}"), None).await.status, StatusCode::NOT_FOUND);

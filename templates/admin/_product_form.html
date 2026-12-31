@@ -10,6 +10,7 @@
     </select>
   </label>
   <label>{{ _("Setup fee in € (optional)") }} <input name="setup" value="{{ setup }}" inputmode="decimal"></label>
+  <label>{{ _("In stock (empty = no limit; each order takes one)") }} <input name="stock" value="{% if p.stock is defined and p.stock >= 0 %}{{ p.stock }}{% endif %}" inputmode="numeric"></label>
   <label>{{ _("Question at order time, e.g. Domain (optional)") }} <input name="ask" value="{{ p.ask }}"></label>
   <label>{{ _("Provisioning module") }}
     <select name="module">{% for m in modules %}<option {% if p.module == m %}selected{% endif %}>{{ m }}</option>{% endfor %}</select>

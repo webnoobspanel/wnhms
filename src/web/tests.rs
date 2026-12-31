@@ -396,6 +396,10 @@ async fn full_journey() {
     assert!(client.page(&bill).await.contains("Mit Guthaben bezahlen"));
     assert_eq!(stranger.send("POST", &format!("{bill}/credit"), "", None).await.status, StatusCode::NOT_FOUND);
     client.post(&format!("{bill}/credit"), "").await;
+    // The client sees the bookings behind the balance, their own only.
+    let seen = client.page("/dashboard").await;
+    assert!(seen.contains("<details>") && seen.contains("Überweisung") && seen.contains("<td>bar</td>"), "{seen}");
+    assert!(!stranger.page("/dashboard").await.contains("<details>"));
     assert!(client.page(&bill).await.contains("bezahlt") && admin.page("/admin/clients/2").await.contains("Guthaben: 9,99 €"));
     assert_eq!(admin.send("POST", "/admin/clients/2/credit", "amount=10&note=x&take=1", None).await.status, StatusCode::BAD_REQUEST);
 

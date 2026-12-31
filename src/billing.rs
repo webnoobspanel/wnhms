@@ -65,8 +65,9 @@ async fn insert_invoice(
     items: &[Item<'_>],
 ) -> Result<i64> {
     // Reverse charge: the client pays the net price of each item and owes the VAT themselves.
-    let reverse_charge: bool = !settings::small_business(s)
-        && sqlx::query_scalar("SELECT reverse_charge FROM users WHERE id = ?").bind(user_id).fetch_one(&mut *conn).await?;
+    let (reverse_charge, country): (bool, String) =
+        sqlx::query_as("SELECT reverse_charge, country FROM users WHERE id = ?").bind(user_id).fetch_one(&mut *conn).await?;
+    let reverse_charge = reverse_charge && !settings::small_business(s);
     let net_rate = if reverse_charge { settings::tax_rate_bp(s) } else { 0 };
     let mut amounts: Vec<i64> = items.iter().map(|item| net_of_gross(item.amount_cents, net_rate)).collect();
     // Each item is rounded on its own; the last one takes the leftover cent so that the total is
@@ -76,7 +77,8 @@ async fn insert_invoice(
     if let Some(last) = amounts.last_mut() {
         *last += leftover;
     }
-    let rate = if reverse_charge { 0 } else { settings::tax_rate_bp(s) };
+    // A consumer abroad pays the same price; with One-Stop-Shop rates the VAT in it is their country's.
+    let rate = if reverse_charge { 0 } else { settings::tax_rate_for(s, &country) };
     let id = sqlx::query(
         "INSERT INTO invoices (user_id, total_cents, tax_cents, tax_rate_bp, small_business, due_date, reverse_charge, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))",
@@ -1349,6 +1351,25 @@ mod order_tests {
         assert_eq!(row, (0, 0, "paid".into()));
         sqlx::query("UPDATE users SET reverse_charge = 0").execute(&app.db).await.unwrap();
         cancel_invoice(&app, net, None).await.unwrap();
+
+        // One-Stop-Shop: a consumer in a listed country pays the same price with that country's VAT in it.
+        sqlx::query("INSERT INTO settings VALUES ('oss_rates', 'fr 20\nFI 25,5\n')").execute(&app.db).await.unwrap();
+        let rate_for = async |country: &str, reverse: bool| {
+            sqlx::query("UPDATE users SET country = ?, reverse_charge = ?").bind(country).bind(reverse).execute(&app.db).await.unwrap();
+            let id = order(&app, 1, 1, "oss.eu", "2026-03-01", "", &[]).await.unwrap();
+            let row: (i64, i64, i64) = sqlx::query_as("SELECT total_cents, tax_cents, tax_rate_bp FROM invoices WHERE id = ?").bind(id).fetch_one(&app.db).await.unwrap();
+            cancel_invoice(&app, id, None).await.unwrap();
+            row
+        };
+        assert_eq!(rate_for("FR", false).await, (1500, 250, 2000));
+        assert_eq!(rate_for("FI", false).await, (1500, 305, 2550));
+        assert_eq!(rate_for("AT", false).await, (1500, 239, 1900), "not listed: the company's rate");
+        assert_eq!(rate_for("DE", false).await, (1500, 239, 1900));
+        assert_eq!(rate_for("", false).await, (1500, 239, 1900));
+        assert_eq!(rate_for("FR", true).await, (1261, 0, 0), "a business with reverse charge stays net");
+        sqlx::query("UPDATE users SET country = '', reverse_charge = 0").execute(&app.db).await.unwrap();
+        assert_eq!(settings::oss_rates("FR 20\n\n at 20 "), Some(vec![("FR".into(), 2000), ("AT".into(), 2000)]));
+        assert_eq!((settings::oss_rates("FR"), settings::oss_rates("FRA 20"), settings::oss_rates("FR 120"), settings::oss_rates("FR zwanzig")), (None, None, None, None));
 
         // Small businesses (§ 19 UStG) charge no VAT, and the invoice remembers that.
         sqlx::query("INSERT INTO settings VALUES ('small_business', '1')").execute(&app.db).await.unwrap();

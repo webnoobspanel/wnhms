@@ -77,7 +77,7 @@ pub async fn run(app: &App, kind: &str, text: &str) -> Result<String> {
             let table = Table::read(text, &["email", "name"])?;
             for (n, row) in table.rows.iter().enumerate() {
                 let (email, name) = (table.get(row, "email"), table.get(row, "name"));
-                if !email.contains('@') || email.chars().any(char::is_whitespace) || name.is_empty() {
+                if !email.contains('@') || email.chars().any(char::is_whitespace) || !crate::web::name_ok(name) {
                     bail!("line {}: a client needs a name and an email address", n + 2);
                 }
                 // No password: the client sets one through "forgot password", which also proves
@@ -184,6 +184,7 @@ mod tests {
         assert_eq!(kim, ("Kim GmbH".into(), "Weg 1\n12345 Ort".into(), "deAT".into(), true));
         assert!(!crate::auth::verify_password("imported", "imported"), "nobody logs in before setting a password");
         assert!(run(&app, "clients", "email,name\nnobody,X\n").await.unwrap_err().to_string().contains("line 2"));
+        assert!(run(&app, "clients", "email,name\nok@x.de,Fine\nbad@x.de,\"Two\nlines\"\n").await.unwrap_err().to_string().contains("line 3"), "a name is one line");
 
         let services = "email,product,label,price,next_due\nkim@x.de,Web S,kim.de,\"9,90\",2027-03-31\nole@x.de,Web S,,,2027-01-15\nole@x.de,Setup,,,\n";
         assert_eq!(run(&app, "services", services).await.unwrap(), "services: 3 imported, 0 already there");

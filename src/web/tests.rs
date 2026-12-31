@@ -567,6 +567,14 @@ async fn full_journey() {
     let pdf = client.send("GET", &format!("{with_option}/pdf"), "", None).await;
     assert!(pdf.status == StatusCode::OK && pdf.body.starts_with("%PDF-1.4") && pdf.body.contains("/Type /Page "), "{}", &pdf.body[..pdf.body.len().min(300)]);
     assert_eq!(stranger.status("GET", "/invoices/1/pdf").await, StatusCode::NOT_FOUND);
+    // A line break in a client's name does not start a line of its own in the document (here: a heading).
+    sqlx::query("UPDATE users SET name = 'Kim' || char(10) || '# ZZTOP' WHERE id = 2").execute(&app.db).await.unwrap();
+    let open: i64 = sqlx::query_scalar("SELECT max(id) FROM invoices WHERE user_id = 2 AND status = 'unpaid'").fetch_one(&app.db).await.unwrap();
+    let forged = client.send("GET", &format!("/invoices/{open}/pdf"), "", None).await.body;
+    assert!(forged.contains("5A5A544F50") && !forged.contains("<5A5A544F50>"), "the text is there, inside its line");
+    // The tab the template itself puts before an amount still makes the right-hand column: an amount is a text of its own.
+    assert!(forged.split('<').any(|text| text.split('>').next().is_some_and(|hex| hex.ends_with("2080") && hex.len() <= 24)), "amounts stand alone");
+    sqlx::query("UPDATE users SET name = 'Kim' WHERE id = 2").execute(&app.db).await.unwrap();
     assert!(admin.send("GET", "/invoices/1/pdf", "", None).await.body.starts_with("%PDF"));
     // No e-invoice while the company's details are missing: the admin reads which, the client nothing.
     assert_eq!(client.status("GET", &format!("{with_option}/xml")).await, StatusCode::BAD_REQUEST);

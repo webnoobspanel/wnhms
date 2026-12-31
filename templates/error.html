@@ -1,0 +1,8 @@
+{# What a visitor sees when a request is refused: `message` says why, `status` is the HTTP status. #}
+{% extends "base.html" %}
+{% block title %}{{ message }} – {{ site }}{% endblock %}
+{% block main %}
+<h1>{{ _("That did not work") }}</h1>
+<p class="note">{{ message }}</p>
+<p>{{ _("Back in the browser leads to where this came from; or start over:") }} <a href="/">{{ _("Home page") }}</a></p>
+{% endblock %}

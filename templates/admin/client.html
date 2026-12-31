@@ -34,6 +34,12 @@
   <span class="muted">{{ _("For a client who asks to be deleted. Works once nothing is running, unpaid or left as credit; invoices are kept.") }}</span></p></form>
 {% endif %}
 
+{% if admin and not client.is_admin and not client.is_support %}
+<form method="post" action="/admin/clients/{{ client.id }}/login-as"><p class="actions">
+  <button class="quiet">{{ _("Log in as this client") }}</button>
+  <span class="muted">{{ _("To see what they see. Ends your own login; the client's lasts an hour, and the activity log notes it.") }}</span></p></form>
+{% endif %}
+
 {% if two_factor and admin %}
 <form method="post" action="/admin/clients/{{ client.id }}/no-2fa"><p class="actions">
   <button class="quiet">{{ _("Switch off two-factor login") }}</button>

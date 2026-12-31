@@ -55,15 +55,25 @@ fn cookie(app: &App, token: &str, max_age_secs: i64) -> String {
 
 /// Starts a session and returns the Set-Cookie value. Only the token's hash is stored.
 pub async fn login(app: &App, user_id: i64) -> Result<String> {
+    session(app, user_id, SESSION_DAYS * 86400).await
+}
+
+/// An admin looks at the system as this client: a session of one hour, in place of the admin's own.
+pub async fn login_as(app: &App, admin: &HeaderMap, client_id: i64) -> Result<String> {
+    logout(app, admin).await?;
+    session(app, client_id, 3600).await
+}
+
+async fn session(app: &App, user_id: i64, seconds: i64) -> Result<String> {
     let token = random_token()?;
     sqlx::query("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', ?))")
         .bind(sha256_hex(&token))
         .bind(user_id)
-        .bind(format!("+{SESSION_DAYS} days"))
+        .bind(format!("+{seconds} seconds"))
         .execute(&app.db)
         .await?;
     sqlx::query("DELETE FROM sessions WHERE expires_at < datetime('now')").execute(&app.db).await?;
-    Ok(cookie(app, &token, SESSION_DAYS * 86400))
+    Ok(cookie(app, &token, seconds))
 }
 
 /// Ends the session and returns the Set-Cookie value that clears the cookie.

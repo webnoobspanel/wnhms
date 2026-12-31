@@ -8,6 +8,11 @@ mkdir -p /run/php
 nginx
 service mariadb start >/dev/null
 cron
+# SFTP, set up the way the README tells admins to.
+mkdir -p /run/sshd
+ssh-keygen -A >/dev/null
+printf 'Match Group webnoobs\n    ForceCommand internal-sftp\n    PasswordAuthentication yes\n' >> /etc/ssh/sshd_config
+/usr/sbin/sshd
 # Mail, set up the way the README tells admins to.
 [ -f /etc/postfix/main.cf ] || cp /usr/share/postfix/main.cf.debian /etc/postfix/main.cf
 newaliases
@@ -108,6 +113,27 @@ call custom 8 other.org >/dev/null
 grep -q ' wn8 cd /var/www/wn8 && root id' /etc/cron.d/webnoobs-wn8 || fail "a task must run as its account, whatever it says"
 CI='@reboot touch /tmp/x'
 expect "a task that is no schedule is refused" "$(call custom 7 example.org)" "five time fields"
+
+# An SSH key: real sshd lets its owner transfer files, and nobody else, and nothing but files.
+ssh-keygen -q -t ed25519 -N '' -C kim@laptop -f /tmp/key
+ssh-keygen -q -t ed25519 -N '' -f /tmp/otherkey
+sftp_as() { echo ls | sftp -q -i "$1" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -b - wn7@127.0.0.1 2>&1 || echo sftp-refused; }
+expect "no key, no SFTP" "$(sftp_as /tmp/key)" "sftp-refused"
+CA=set-ssh-key; CI=$(cat /tmp/key.pub)
+expect "set an SSH key" "$(call custom 7 example.org)" '"SSH key":"ssh-ed25519 '
+expect "SFTP with the key" "$(sftp_as /tmp/key)" "public"
+expect "another key is refused" "$(sftp_as /tmp/otherkey)" "sftp-refused"
+expect "the key runs no commands" "$(ssh -i /tmp/key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null wn7@127.0.0.1 id 2>&1 || true; echo done)" "done"
+[ "$(stat -c '%U %a' /var/www/wn7/.ssh/authorized_keys)" = "wn7 600" ] || fail "the key file belongs to the account alone"
+CI="no-pty $(cat /tmp/otherkey.pub)"
+expect "a line with options is refused" "$(call custom 7 example.org)" "not a public SSH key"
+expect "suspend with a key" "$(call suspend 7 example.org)" "200"
+expect "a suspended account's key is refused" "$(sftp_as /tmp/key)" "sftp-refused"
+expect "unsuspend with a key" "$(call unsuspend 7 example.org)" "200"
+expect "SFTP is back" "$(sftp_as /tmp/key)" "public"
+CA=remove-ssh-key; CI=
+expect "remove the SSH key" "$(call custom 7 example.org)" "200"
+expect "SFTP without the key" "$(sftp_as /tmp/key)" "sftp-refused"
 
 # Backup and restore: files and database come back, made and unpacked with the account's own rights.
 echo v1 > /var/www/wn7/public/marker.txt; chown wn7:wn7 /var/www/wn7/public/marker.txt

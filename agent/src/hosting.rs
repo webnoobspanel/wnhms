@@ -285,6 +285,8 @@ fn offered_actions(cfg: &Config) -> Value {
         json!({ "name": "restore-backup", "label": "Restore backup", "ask": "Backup file" }),
         json!({ "name": "usage", "label": "Measure disk usage" }),
     ];
+    actions.push(json!({ "name": "set-ssh-key", "label": "Set SSH key for SFTP", "ask": "Public key, e.g. ssh-ed25519 AAAA... name (replaces the one before)" }));
+    actions.push(json!({ "name": "remove-ssh-key", "label": "Remove SSH key" }));
     if !cfg.mysql.is_empty() {
         actions.push(json!({ "name": "new-database-password", "label": "New database password" }));
     }
@@ -382,6 +384,7 @@ thread_local! {
 /// The messages a client may get to read, in German; worded without "Sie" or "du" so they fit
 /// formal and informal German alike. Everything else stays English, for the admin.
 const GERMAN: &[(&str, &str)] = &[
+    ("That is not a public SSH key. It is one line like: ssh-ed25519 AAAA... name", "Das ist kein öffentlicher SSH-Schlüssel. Er ist eine Zeile wie: ssh-ed25519 AAAA... name"),
     ("\"{}\" is not a valid domain (expected e.g. example.org)", "„{}“ ist keine gültige Domain (erwartet wird z. B. example.org)"),
     ("The domain {} is already in use on this server ({})", "Die Domain {} wird auf diesem Server bereits verwendet ({})"),
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
@@ -409,6 +412,22 @@ const GERMAN: &[(&str, &str)] = &[
     ),
     ("{} still has mail addresses. Remove them first.", "{} hat noch Mail-Adressen. Diese müssen zuerst entfernt werden."),
 ];
+
+/// A public SSH key as pasted, tidied to "type key name": one line, a key type sshd knows, a
+/// base64 body, and a name of plain characters. No options in front: those could run commands.
+fn ssh_key(typed: &str) -> Result<String> {
+    let bad = || say("That is not a public SSH key. It is one line like: ssh-ed25519 AAAA... name", &[]);
+    let mut words = typed.split_whitespace();
+    let (kind, body) = (words.next().ok_or_else(bad)?, words.next().ok_or_else(bad)?);
+    let name = words.collect::<Vec<_>>().join(" ");
+    let known = ["ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"];
+    let base64 = (60..=1500).contains(&body.len()) && body.starts_with("AAAA") && body.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b));
+    let plain = name.len() <= 100 && name.chars().all(|c| c.is_ascii_alphanumeric() || " @._-".contains(c));
+    if typed.trim().contains(['\n', '\r']) || !known.contains(&kind) || !base64 || !plain {
+        return Err(bad());
+    }
+    Ok(format!("{kind} {body} {name}").trim_end().to_owned())
+}
 
 /// An error for the reader of this request: in German if they read German and we have the
 /// text, else in English. `{}` stands for the next of `args`.
@@ -588,6 +607,20 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             match task {
                 Some(task) => data["Scheduled task"] = json!(task),
                 None => drop(data.as_object_mut().and_then(|d| d.remove("Scheduled task"))),
+            }
+            Ok(Some(data))
+        }
+        Action::Custom if matches!(svc.custom_action.as_str(), "set-ssh-key" | "remove-ssh-key") => {
+            let key = if svc.custom_action == "set-ssh-key" { Some(ssh_key(&svc.custom_input)?) } else { None };
+            // Written with the account's own rights: its home is its own, and a link planted
+            // there must not make root write elsewhere. `restrict`: file transfer, nothing else.
+            let line = key.as_ref().map_or(String::new(), |key| format!("restrict {key}\n"));
+            const WRITE: &str = "umask 077; mkdir -p \"$1/.ssh\" && cat > \"$1/.ssh/authorized_keys\"";
+            sys.run("runuser", &["-u", user, "--", "sh", "-c", WRITE, "sh", &acct.home], &line).context("writing the SSH key")?;
+            let mut data = if svc.data.is_object() { svc.data.clone() } else { json!({}) };
+            match key {
+                Some(key) => data["SSH key"] = json!(key),
+                None => drop(data.as_object_mut().and_then(|d| d.remove("SSH key"))),
             }
             Ok(Some(data))
         }
@@ -843,6 +876,29 @@ pub mod tests {
             apply(sys, &cfg, Action::Custom, &s)
         };
         let data = apply(&mut sys, &cfg, Action::Create, &svc(7, "example.org")).unwrap().unwrap();
+
+        // An SSH key: one tidy line, written with the account's own rights, limited to file transfer.
+        let body = format!("AAAAC3NzaC1lZDI1NTE5AAAA{}", "x".repeat(44));
+        let keyed = custom(&mut sys, 7, "example.org", "set-ssh-key", &format!("  ssh-ed25519   {body}  kim@laptop \n"), &data).unwrap().unwrap();
+        assert_eq!(keyed["SSH key"], format!("ssh-ed25519 {body} kim@laptop"));
+        assert_eq!(sys.log.last().unwrap(), "runuser -u wn7 -- sh -c umask 077; mkdir -p \"$1/.ssh\" && cat > \"$1/.ssh/authorized_keys\" sh /var/www/wn7");
+        let before = sys.log.len();
+        for bad in [
+            String::new(),
+            "ssh-ed25519".into(),
+            format!("ssh-dss {body}"),
+            format!("command=\"id\" ssh-ed25519 {body}"),
+            format!("ssh-ed25519 {body} a\nssh-ed25519 {body} b"),
+            format!("ssh-ed25519 {body} $(id)"),
+            "ssh-ed25519 AAAA".into(),
+            format!("ssh-ed25519 {body}!"),
+        ] {
+            assert!(custom(&mut sys, 7, "example.org", "set-ssh-key", &bad, &data).is_err(), "{bad}");
+        }
+        assert_eq!(sys.log.len(), before, "a refused key writes nothing");
+        let removed = custom(&mut sys, 7, "example.org", "remove-ssh-key", "", &keyed).unwrap().unwrap();
+        assert!(removed.get("SSH key").is_none() && removed["User"] == "wn7");
+
         let set = custom(&mut sys, 7, "example.org", "set-cron", " */15  * * * *   php public/cron.php --all ", &data).unwrap().unwrap();
         assert_eq!(set["Scheduled task"], "*/15 * * * * php public/cron.php --all");
         assert!(sys.files[CRON].ends_with("\n*/15 * * * * wn7 cd /var/www/wn7 && php public/cron.php --all\n"), "{}", sys.files[CRON]);

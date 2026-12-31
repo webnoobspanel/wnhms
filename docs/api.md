@@ -35,6 +35,9 @@ cents (`total_cents`), dates are ISO text (`2026-01-31`). Invoices carry the pri
 `number`; a cancellation document has `cancels` set to the invoice it cancels.
 A product's `stock` says how many more can be ordered; `-1` means no limit.
 
+For invoices, `status=past+due` lists the unpaid ones whose due date has passed; in the rows
+they read `unpaid` like the others.
+
 ## Changing
 
 | Request | Does |

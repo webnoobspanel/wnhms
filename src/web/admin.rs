@@ -29,6 +29,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/services/{id}/{action}", post(service_action))
         .route("/admin/tickets", get(ticket_list))
         .route("/admin/clients", get(client_list))
+        .route("/admin/clients.csv", get(clients_csv))
         .route("/admin/clients/{id}", get(client).post(client_save))
         .route("/admin/clients/{id}/order", post(client_order))
         .route("/admin/clients/{id}/no-2fa", post(client_no_2fa))
@@ -361,6 +362,31 @@ async fn reports(State(app): State<App>, Admin(user): Admin) -> Page {
 pub(super) fn csv_cell(text: &str) -> String {
     let guard = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
     format!("\"{guard}{}\"", text.replace('"', "\"\""))
+}
+
+/// All clients as the file `webnoobs import clients` reads: for a newsletter tool, the tax
+/// adviser, or moving to another installation. The team and closed accounts are left out.
+async fn clients_csv(State(app): State<App>, Admin(user): Admin) -> Page {
+    let rows: Vec<[String; 7]> = sqlx::query_as::<_, (String, String, String, String, String, String, String)>(
+        "SELECT email, name, company, address, vat_id, country, lang FROM users
+         WHERE NOT is_admin AND NOT is_support AND password_hash != '' ORDER BY id",
+    )
+    .fetch_all(&app.db)
+    .await?
+    .into_iter()
+    .map(|r| [r.0, r.1, r.2, r.3, r.4, r.5, r.6])
+    .collect();
+    let mut csv = "\u{feff}email,name,company,address,vat_id,country,lang\r\n".to_owned();
+    for row in &rows {
+        csv += &row.each_ref().map(|cell| csv_cell(cell)).join(",");
+        csv += "\r\n";
+    }
+    crate::log(&app.db, Some(user.id), &logf("Client list downloaded ({} clients)", &[&rows.len().to_string()])).await?;
+    let headers = [
+        (axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+        (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"clients.csv\""),
+    ];
+    Ok(axum::response::IntoResponse::into_response((headers, csv)))
 }
 
 /// All documents of one month (`2026-12`) for the bookkeeper, as a CSV file a spreadsheet opens.

@@ -4,6 +4,10 @@
 //! translations as the invoice page; `render` lays those lines out. Each line starts with a marker:
 //! `# ` title, `* ` bold, `. ` normal, `~ ` small and grey, `- ` list item; `---` is a rule and
 //! `_` a gap. Text behind a tab goes right-aligned to the right margin (amounts).
+//!
+//! A theme styles the document with `! ` lines, each valid from there on: `! color 0.1 0.2 0.4`
+//! (text colour as red, green and blue from 0 to 1), `! rule 0.7 0.7 0.7` (colour of the rules),
+//! `! title 17` and `! text 10` (sizes in points; small print is one point below the text).
 
 use crate::settings::Settings;
 use crate::{i18n, web, App};
@@ -85,15 +89,30 @@ fn wrap(text: &str, size: f32, max: f32) -> Vec<String> {
 pub fn render(markup: &str) -> Vec<u8> {
     let top = PAGE.1 - MARGIN;
     let (mut pages, mut y) = (vec![String::new()], top);
-    let show = |page: &mut String, x: f32, y: f32, size: f32, bold: bool, grey: bool, text: &str| {
+    let show = |page: &mut String, x: f32, y: f32, size: f32, bold: bool, [r, g, b]: [f32; 3], text: &str| {
         let hex: String = text.chars().map(|c| format!("{:02X}", encode(c))).collect();
-        *page += &format!("BT /F{} {size} Tf {} g {x:.2} {y:.2} Td <{hex}> Tj ET\n", if bold { 2 } else { 1 }, if grey { "0.4" } else { "0" });
+        *page += &format!("BT /F{} {size} Tf {r} {g} {b} rg {x:.2} {y:.2} Td <{hex}> Tj ET\n", if bold { 2 } else { 1 });
     };
+    let (mut color, mut rule, mut title, mut text_size) = ([0.0; 3], [0.7; 3], 17.0, 10.0);
     for line in markup.lines() {
         let line = line.trim_end();
+        if let Some(style) = line.strip_prefix("! ") {
+            // Only plain numbers in a sensible range get into the file; anything else is ignored.
+            let mut words = style.split_whitespace();
+            let key = words.next().unwrap_or("");
+            let numbers: Vec<f32> = words.filter_map(|w| w.parse().ok()).filter(|n: &f32| (0.0..=40.0).contains(n)).collect();
+            match (key, numbers.as_slice()) {
+                ("color", &[r, g, b]) if r.max(g).max(b) <= 1.0 => color = [r, g, b],
+                ("rule", &[r, g, b]) if r.max(g).max(b) <= 1.0 => rule = [r, g, b],
+                ("title", &[size]) if size >= 6.0 => title = size,
+                ("text", &[size]) if (6.0..=20.0).contains(&size) => text_size = size,
+                _ => {}
+            }
+            continue;
+        }
         if line == "---" {
             y -= 6.0;
-            *pages.last_mut().expect("has a page") += &format!("0.7 G 0.5 w {MARGIN} {y:.2} m {} {y:.2} l S\n", PAGE.0 - MARGIN);
+            *pages.last_mut().expect("has a page") += &format!("{} {} {} RG 0.5 w {MARGIN} {y:.2} m {} {y:.2} l S\n", rule[0], rule[1], rule[2], PAGE.0 - MARGIN);
             y -= 4.0;
             continue;
         }
@@ -102,14 +121,15 @@ pub fn render(markup: &str) -> Vec<u8> {
             continue;
         }
         let (size, bold, grey, indent, content) = match (line.get(..2), line.get(2..)) {
-            (Some("# "), Some(text)) => (17.0, true, false, 0.0, text),
-            (Some("* "), Some(text)) => (10.0, true, false, 0.0, text),
-            (Some(". "), Some(text)) => (10.0, false, false, 0.0, text),
-            (Some("~ "), Some(text)) => (9.0, false, true, 0.0, text),
-            (Some("- "), Some(text)) => (10.0, false, false, 12.0, text),
+            (Some("# "), Some(text)) => (title, true, false, 0.0, text),
+            (Some("* "), Some(text)) => (text_size, true, false, 0.0, text),
+            (Some(". "), Some(text)) => (text_size, false, false, 0.0, text),
+            (Some("~ "), Some(text)) => (text_size - 1.0, false, true, 0.0, text),
+            (Some("- "), Some(text)) => (text_size, false, false, 12.0, text),
             // Blank lines and whatever the template's control lines leave behind.
             _ => continue,
         };
+        let grey = if grey { [0.4; 3] } else { color };
         let (left, right) = content.rsplit_once('\t').unwrap_or((content, ""));
         let clean = |text: &str| text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>();
         let (left, right) = (clean(left), clean(right).trim().to_owned());
@@ -134,7 +154,7 @@ pub fn render(markup: &str) -> Vec<u8> {
                 show(page, PAGE.0 - MARGIN - width(&right, size) * wider, y, size, bold, grey, &right);
             }
         }
-        if size > 12.0 {
+        if size > text_size + 2.0 {
             y -= 6.0;
         }
     }
@@ -205,6 +225,18 @@ mod tests {
         // "Köln" in the fonts' encoding, the euro sign at its WinAnsi place, and no stray text.
         assert!(text.contains("<4BF66C6E>") && text.contains("2C39302080>"), "{}", &text[..600]);
         assert!(!text.contains("no marker"));
+    }
+
+    #[test]
+    fn a_theme_styles_the_document() {
+        let text = |markup: &str| String::from_utf8_lossy(&render(markup)).into_owned();
+        let plain = text("# A\n. b\n---\n");
+        assert!(plain.contains("/F2 17 Tf 0 0 0 rg") && plain.contains("/F1 10 Tf 0 0 0 rg") && plain.contains("0.7 0.7 0.7 RG"));
+        let styled = text("! color 0.1 0.2 0.4\n! rule 0 0.5 0\n! title 22\n! text 11\n# A\n. b\n~ c\n---\n");
+        assert!(styled.contains("/F2 22 Tf 0.1 0.2 0.4 rg") && styled.contains("/F1 11 Tf 0.1 0.2 0.4 rg") && styled.contains("0 0.5 0 RG"));
+        assert!(styled.contains("/F1 10 Tf 0.4 0.4 0.4 rg"), "small print stays grey, one point below the text");
+        // Nothing but numbers in range gets into the file.
+        assert_eq!(text("! color 2 0 0\n! color 1 0\n! title 900\n! text ) Tj ET\n! nonsense 1\n# A\n. b\n---\n"), plain);
     }
 
     #[test]

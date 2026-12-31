@@ -37,7 +37,7 @@ const fn key(text: &'static str) -> &'static str {
 
 pub const DEFS: &[Def] = &[
     def("company_name", key("Company name"), "webnoobs", Kind::Text),
-    def("theme", key("Theme: name of a folder in the themes directory (empty = the built-in look)"), "", Kind::Text),
+    def("theme", key("Theme (a folder in the themes directory)"), "", Kind::Text),
     def("company_address", key("Company address (printed on invoices; postcode and city as the last line)"), "", Kind::Area),
     def("company_country", key("Country of the company as a two-letter code, e.g. DE (for e-invoices)"), "DE", Kind::Text),
     def("company_phone", key("Phone number of the company (for e-invoices)"), "", Kind::Text),

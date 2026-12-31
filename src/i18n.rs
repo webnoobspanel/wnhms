@@ -18,10 +18,22 @@ type Catalog = HashMap<String, String>;
 
 fn catalogs() -> &'static BTreeMap<String, Catalog> {
     static CATALOGS: OnceLock<BTreeMap<String, Catalog>> = OnceLock::new();
-    CATALOGS.get_or_init(|| {
-        let dir = std::env::var("LOCALE_DIR").unwrap_or_else(|_| "locales".into());
+    CATALOGS.get_or_init(|| read_catalogs(std::path::Path::new(&std::env::var("LOCALE_DIR").unwrap_or_else(|_| "locales".into()))))
+}
+
+/// The chosen theme's own wording: `<theme>/locales/<lang>.json` with the texts it changes
+/// (`en.json` rewords the English ones). The theme is one for the whole site, hence a global.
+static THEME: std::sync::RwLock<BTreeMap<String, Catalog>> = std::sync::RwLock::new(BTreeMap::new());
+
+/// Called at start and whenever the settings change.
+pub fn set_theme(dir: Option<std::path::PathBuf>) {
+    *THEME.write().unwrap_or_else(|e| e.into_inner()) = dir.map(|dir| read_catalogs(&dir.join("locales"))).unwrap_or_default();
+}
+
+fn read_catalogs(dir: &std::path::Path) -> BTreeMap<String, Catalog> {
+    {
         let mut all = BTreeMap::new();
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
             let (Some(lang), Some("json")) = (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
             else {
@@ -35,7 +47,7 @@ fn catalogs() -> &'static BTreeMap<String, Catalog> {
             }
         }
         all
-    })
+    }
 }
 
 /// `(code, name)` of every available language, English first.
@@ -61,8 +73,11 @@ pub fn base(lang: &str) -> &str {
 }
 
 pub fn t(lang: &str, key: &str) -> String {
+    let theme = THEME.read().unwrap_or_else(|e| e.into_inner());
+    let themed = |lang: &str| theme.get(lang).and_then(|c| c.get(key));
     let find = |lang: &str| catalogs().get(lang).and_then(|c| c.get(key));
-    find(lang).or_else(|| find(base(lang))).cloned().unwrap_or_else(|| key.to_owned())
+    // The theme's wording first, then ours; a text nobody translated is shown in English.
+    themed(lang).or_else(|| themed(base(lang))).or_else(|| find(lang)).or_else(|| find(base(lang))).or_else(|| themed(SOURCE)).cloned().unwrap_or_else(|| key.to_owned())
 }
 
 /// Translates and fills each `{}` with the next argument.

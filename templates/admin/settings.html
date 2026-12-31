@@ -9,6 +9,9 @@
         placeholder="{{ _("stored; leave empty to keep it") if f.is_set else _("not set") }}">
     {% elif f.kind == "yesno" %}<select name="{{ f.key }}">
         <option value="0">{{ _("no") }}</option><option value="1" {% if f.value == "1" %}selected{% endif %}>{{ _("yes") }}</option></select>
+    {% elif f.key == "theme" %}<select name="theme">
+        <option value="">{{ _("the built-in look") }}</option>
+        {% for name in themes %}<option {% if f.value == name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
     {% else %}<input name="{{ f.key }}" value="{{ f.value }}">{% endif %}
   </label>
   {% endfor %}

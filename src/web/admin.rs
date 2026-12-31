@@ -822,7 +822,7 @@ async fn settings_form(State(app): State<App>, Admin(user): Admin) -> Page {
         })
         .collect();
     let webhook_url = format!("{}/gateways/stripe/webhook", app.base_url);
-    render(&app, "admin/settings.html", Some(&user), context! { fields, webhook_url }).await
+    render(&app, "admin/settings.html", Some(&user), context! { fields, webhook_url, themes => crate::themes() }).await
 }
 
 async fn settings_save(State(app): State<App>, Admin(user): Admin, Form(form): Form<HashMap<String, String>>) -> Page {
@@ -849,6 +849,7 @@ async fn settings_save(State(app): State<App>, Admin(user): Admin, Form(form): F
         return Err(bad(tr("The SMTP URL is not valid. Write it like smtps://user:password@mail.example.com:465.")));
     }
     settings::save(&app.db, &form).await?;
+    crate::i18n::set_theme(crate::theme_dir(settings::load(&app.db).await?["theme"].trim()));
     crate::log(&app.db, Some(user.id), &logf("Settings changed", &[])).await?;
     redirect("/admin/settings")
 }

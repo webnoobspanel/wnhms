@@ -407,6 +407,13 @@ async fn full_journey() {
     // The client list can be searched.
     let found = admin.page("/admin/clients?q=KIM").await;
     assert!(found.contains("/admin/clients/2") && !found.contains("/admin/clients/1\""), "{found}");
+    // Capital umlauts are no obstacle, in the lists either: "özdemir" finds "Özdemir".
+    let company: String = sqlx::query_scalar("SELECT company FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
+    sqlx::query("UPDATE users SET company = 'Özdemir & Über GmbH' WHERE id = 2").execute(&app.db).await.unwrap();
+    assert!(admin.page("/admin/clients?q=%C3%B6zdemir").await.contains("/admin/clients/2"));
+    assert!(admin.page("/admin/invoices?q=%C3%9CBER+gmbh").await.contains("href=\"/invoices/"));
+    assert!(!admin.page("/admin/invoices?q=%C3%A4zdemir").await.contains("href=\"/invoices/"));
+    sqlx::query("UPDATE users SET company = ? WHERE id = 2").bind(company).execute(&app.db).await.unwrap();
 
     // SEPA direct debit: off until set up; then a mandate, a collection file, and the money arriving.
     assert_eq!(client.send("POST", "/profile/sepa", "holder=Kim&iban=DE89370400440532013000&accept=1", None).await.status, StatusCode::NOT_FOUND);

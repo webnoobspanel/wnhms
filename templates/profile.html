@@ -9,6 +9,7 @@
   <label>{{ _("VAT ID (businesses, optional)") }} <input name="vat_id" value="{{ vat_id }}"></label>
   <label>{{ _("Reference on e-invoices (optional; public authorities: the Leitweg-ID)") }} <input name="buyer_reference" value="{{ buyer_reference }}" maxlength="100"></label>
   <label>{{ _("Country as a two-letter code such as AT (empty: the same country as ours)") }} <input name="country" value="{{ country }}" maxlength="2" pattern="[A-Za-z]{2}" autocomplete="country"></label>
+  <label>{{ _("Second address for invoices, e.g. your bookkeeping (optional; gets the invoice mails with the PDF as well)") }} <input type="email" name="invoice_email" value="{{ invoice_email }}" maxlength="200"></label>
   <button>{{ _("Save") }}</button>
 </form>
 

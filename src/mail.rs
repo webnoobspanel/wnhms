@@ -64,7 +64,13 @@ pub async fn queue(ex: impl SqliteExecutor<'_>, to: &str, subject: &str, body: &
 }
 
 async fn queue_user(ex: impl SqliteExecutor<'_>, user_id: i64, subject: &str, body: &str, invoice: Option<i64>) -> Result<()> {
-    sqlx::query("INSERT INTO emails (to_addr, subject, body, invoice_id) SELECT email, ?, ?, ? FROM users WHERE id = ?")
+    // A mail about an invoice goes to the client's address for invoices as well, if they named one.
+    sqlx::query(
+        "INSERT INTO emails (to_addr, subject, body, invoice_id)
+         SELECT email, ?1, ?2, ?3 FROM users WHERE id = ?4
+         UNION ALL
+         SELECT invoice_email, ?1, ?2, ?3 FROM users WHERE id = ?4 AND ?3 IS NOT NULL AND invoice_email NOT IN ('', email)",
+    )
         .bind(subject)
         .bind(body)
         .bind(invoice)

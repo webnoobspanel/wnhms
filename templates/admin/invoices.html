@@ -3,7 +3,7 @@
 {% block admin %}
 <h1>{{ _("Invoices") }}</h1>
 <p class="noprint"><a href="/admin/bank">{{ _("Book bank transfers") }}</a></p>
-{{ status_filter(list, ["unpaid", "paid", "cancelled"]) }}
+{{ status_filter(list, ["unpaid", "past due", "paid", "cancelled"]) }}
 <table>
   <tr><th>{{ _("No.") }}</th><th>{{ _("Client") }}</th><th>{{ _("Status") }}</th><th>{{ _("Due") }}</th><th>{{ _("Paid with") }}</th><th class="num">{{ _("Amount") }}</th></tr>
   {% for v in list.rows %}

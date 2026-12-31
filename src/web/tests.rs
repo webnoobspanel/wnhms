@@ -156,6 +156,17 @@ async fn full_journey() {
     }
 
     // CSRF: a form posted from another site is refused even with a valid session.
+    // A browser gets a refusal as a page of the site, with its status; a program gets the bare text.
+    let req = Request::builder().uri("/invoices/999").header(header::COOKIE, &admin.cookie).header(header::ACCEPT, "text/html,*/*").header(header::ACCEPT_LANGUAGE, "de");
+    let res = admin.router.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let page = String::from_utf8(axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    assert!(page.contains("class=\"rail\"") && page.contains("Nicht gefunden") && page.contains("Abmelden"), "{page}");
+    assert_eq!(admin.send("GET", "/invoices/999", "", None).await.body, "Nicht gefunden");
+    let req = Request::builder().uri("/no/such/page").header(header::ACCEPT, "text/html").header(header::ACCEPT_LANGUAGE, "de");
+    let res = admin.router.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    let page = String::from_utf8(axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    assert!(page.contains("Nicht gefunden") && page.contains("class=\"rail\""), "{page}");
     // The same server under another of its names is no forgery: the request's Host says so.
     for (origin, status) in [("http://127.0.0.1:8080", StatusCode::SEE_OTHER), ("https://evil.example", StatusCode::FORBIDDEN)] {
         let req = Request::builder().method("POST").uri("/lang/de").header(header::HOST, "127.0.0.1:8080").header(header::ORIGIN, origin);

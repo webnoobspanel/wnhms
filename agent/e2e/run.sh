@@ -181,6 +181,8 @@ expect "the additional database is restored" "$(mariadb -N wn7_shop -e 'SELECT v
 [ -e /var/www/wn7/database-shop.sql ] && fail "the additional dump was left lying after the restore"
 CA=remove-database; CI=shop; DATA='{"More databases":"wn7_shop"}'
 expect "remove the database" "$(call custom 7 example.org)" "200"
+expect "a removal whose answer got lost can be repeated" "$(call custom 7 example.org)" "200"
+expect "the right to it is gone as well" "$(mariadb -N -e "SHOW GRANTS FOR 'wn7'@'localhost'" | grep -c shop)" "0"
 DATA=
 expect "it is gone" "$(mariadb -N -e "SHOW DATABASES LIKE 'wn7\\_shop'" | wc -l)" "0"
 expect "restored files belong to the account" "$(stat -c '%U' /var/www/wn7/public/marker.txt)" "wn7"

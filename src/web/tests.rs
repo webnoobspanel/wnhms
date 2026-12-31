@@ -503,6 +503,10 @@ async fn full_journey() {
     let looked_up = buddy.page("/admin/clients/2").await;
     assert!(looked_up.contains("kim@x.de") && looked_up.contains("ruft gern an") && !looked_up.contains("<form class=\"stack\""), "{looked_up}");
     assert!(!looked_up.contains("href=\"/services/") && !looked_up.contains("href=\"/invoices/"));
+    // The team sees when a client last logged in.
+    assert!(admin.page("/admin/clients/2").await.contains("War zuletzt am"));
+    let quiet = sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('quiet@x.de', 'Quiet', 'x')").execute(&app.db).await.unwrap().last_insert_rowid();
+    assert!(admin.page(&format!("/admin/clients/{quiet}")).await.contains("noch nie angemeldet"));
     // A file on a ticket: stored with a tamed name, downloadable by both sides and nobody else,
     // and only ever as a download.
     let upload = |name: &str, content: &str| format!("--X\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: text/html\r\n\r\n{content}\r\n--X--\r\n");

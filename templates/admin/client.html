@@ -4,6 +4,7 @@
 <h1>{{ client.name }} <span class="muted">#{{ client.id }}</span></h1>
 <p class="muted">{{ _("Client since {}", client.created_at[:10]|date) }}{% if client.is_admin %}, {{ _("admin") }}{% endif %}{% if client.is_support %}, {{ _("support staff") }}{% endif %}</p>
 {% set admin = user.is_admin %}
+<p class="muted">{% if last_login %}{{ _("Was last here on {}", last_login[:10]|date) }}{% else %}{{ _("never logged in") }}{% endif %}</p>
 {% if not admin %}
 <table>
   <tr><th scope="row">{{ _("Email") }}</th><td>{{ client.email }}</td></tr>

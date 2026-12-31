@@ -203,6 +203,7 @@ async fn register(State(app): State<App>, Form(form): Form<Credentials>) -> Page
     match inserted {
         Ok(done) => {
             auth::send_verification(&app, done.last_insert_rowid()).await?;
+            seen(&app, done.last_insert_rowid()).await?;
             logged_in(auth::login(&app, done.last_insert_rowid()).await?)
         }
         Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => {
@@ -212,9 +213,20 @@ async fn register(State(app): State<App>, Form(form): Form<Credentials>) -> Page
     }
 }
 
+/// Notes that the account's owner signed up or logged in just now. For the team: an account nobody
+/// has used for a year reads differently from one used yesterday. An admin looking in as the
+/// client does not count.
+async fn seen(app: &App, user_id: i64) -> Result<(), Error> {
+    sqlx::query("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").bind(user_id).execute(&app.db).await?;
+    Ok(())
+}
+
 async fn login(State(app): State<App>, Form(form): Form<Credentials>) -> Page {
     match auth::check_login(&app, form.email.trim(), &form.password, &form.code).await? {
-        Login::Ok(id) => logged_in(auth::login(&app, id).await?),
+        Login::Ok(id) => {
+            seen(&app, id).await?;
+            logged_in(auth::login(&app, id).await?)
+        }
         Login::NeedCode => {
             auth_error(&app, false, &form, &tr("Please enter the current 6-digit code from your authenticator app.")).await
         }

@@ -11,7 +11,7 @@ cron
 # SFTP, set up the way the README tells admins to.
 mkdir -p /run/sshd
 ssh-keygen -A >/dev/null
-printf 'Match Group webnoobs\n    ForceCommand internal-sftp\n    PasswordAuthentication yes\n' >> /etc/ssh/sshd_config
+printf 'Match Group webnoobs\n    ForceCommand internal-sftp\n    AllowTcpForwarding no\n    X11Forwarding no\n    PermitTunnel no\n    PasswordAuthentication yes\n' >> /etc/ssh/sshd_config
 /usr/sbin/sshd
 # Mail, set up the way the README tells admins to.
 [ -f /etc/postfix/main.cf ] || cp /usr/share/postfix/main.cf.debian /etc/postfix/main.cf
@@ -123,7 +123,16 @@ CA=set-ssh-key; CI=$(cat /tmp/key.pub)
 expect "set an SSH key" "$(call custom 7 example.org)" '"SSH key":"ssh-ed25519 '
 expect "SFTP with the key" "$(sftp_as /tmp/key)" "public"
 expect "another key is refused" "$(sftp_as /tmp/otherkey)" "sftp-refused"
-expect "the key runs no commands" "$(ssh -i /tmp/key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null wn7@127.0.0.1 id 2>&1 || true; echo done)" "done"
+case "$(ssh -i /tmp/key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null wn7@127.0.0.1 id 2>&1 || true)" in *uid=*) fail "the key runs commands" ;; *) echo "ok: the key runs no commands" ;; esac
+# The account can put a key file of its own there by SFTP, without our "restrict". Even then
+# its login is no tunnel into the server or out to the Internet: sshd refuses forwarding.
+printf 'put /tmp/otherkey.pub .ssh/authorized_keys\n' | sftp -q -i /tmp/key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -b - wn7@127.0.0.1 >/dev/null 2>&1
+ssh -i /tmp/otherkey -N -L 127.0.0.1:8022:127.0.0.1:80 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null wn7@127.0.0.1 2>/dev/null &
+tunnel=$!; sleep 2
+expect "no tunnel through an account" "$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:8022/ || true)" "000"
+kill $tunnel 2>/dev/null || true
+CA=set-ssh-key; CI=$(cat /tmp/key.pub)
+expect "set the SSH key again" "$(call custom 7 example.org)" '"SSH key":"ssh-ed25519 '
 [ "$(stat -c '%U %a' /var/www/wn7/.ssh/authorized_keys)" = "wn7 600" ] || fail "the key file belongs to the account alone"
 CI="no-pty $(cat /tmp/otherkey.pub)"
 expect "a line with options is refused" "$(call custom 7 example.org)" "not a public SSH key"

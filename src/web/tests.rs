@@ -363,6 +363,16 @@ async fn full_journey() {
     admin.post("/admin/settings", "mail_from=").await;
     buddy.post("/profile/email", "email=jo3%40x.de&current=supersecret1").await;
     assert!(buddy.page("/profile").await.contains("placeholder=\"jo3@x.de\""), "without mail delivery it changes at once");
+    // The team writes first: a ticket in the client's name, answered, with a mail to the client.
+    let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE to_addr = 'kim@x.de'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(client.send("POST", "/admin/clients/2/ticket", "subject=x&body=y", Some("http://test")).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(admin.send("POST", "/admin/clients/2/ticket", "subject=&body=y", Some("http://test")).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(admin.send("POST", "/admin/clients/1/ticket", "subject=x&body=y", Some("http://test")).await.status, StatusCode::NOT_FOUND, "not for the team itself");
+    let written = admin.post("/admin/clients/2/ticket", "subject=Wartung+am+Samstag&body=Ihr+Server+zieht+um.").await;
+    let seen = client.page(&written).await;
+    assert!(seen.contains("Wartung am Samstag") && seen.contains("Ihr Server zieht um."), "{seen}");
+    assert!(admin.page("/admin/tickets?status=answered").await.contains("Wartung am Samstag"));
+    assert_eq!(mails + 1, sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails WHERE to_addr = 'kim@x.de'").fetch_one(&app.db).await.unwrap());
     tourist.send("POST", "/lang/xx", "", Some("http://test")).await;
     assert!(tourist.page("/").await.contains("Log in"), "unknown languages fall back");
 
@@ -501,7 +511,8 @@ async fn full_journey() {
     assert!(buddy.page("/dashboard").await.contains("/admin/tickets") && !buddy.page("/dashboard").await.contains("/admin/settings"));
     assert!(buddy.page("/admin/tickets").await.contains("/tickets/1") && buddy.page("/admin/clients").await.contains("/admin/clients/2"));
     let looked_up = buddy.page("/admin/clients/2").await;
-    assert!(looked_up.contains("kim@x.de") && looked_up.contains("ruft gern an") && !looked_up.contains("<form class=\"stack\""), "{looked_up}");
+    assert!(looked_up.contains("kim@x.de") && looked_up.contains("ruft gern an") && looked_up.matches("<form class=\"stack\"").count() == 1, "{looked_up}");
+    assert!(looked_up.contains("action=\"/admin/clients/2/ticket\""), "writing to the client is the one form support staff get");
     assert!(!looked_up.contains("href=\"/services/") && !looked_up.contains("href=\"/invoices/"));
     // A file on a ticket: stored with a tamed name, downloadable by both sides and nobody else,
     // and only ever as a download.

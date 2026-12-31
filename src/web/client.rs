@@ -203,7 +203,7 @@ async fn cart_order(State(app): State<App>, user: User, Form(form): Form<Order>)
 }
 
 const INVOICE: &str = "SELECT v.id, v.user_id, u.email, v.status, v.total_cents, v.tax_cents, v.tax_rate_bp,
-            v.small_business, v.reverse_charge, v.sepa_file_id, v.due_date, v.created_at, v.paid_at, v.gateway, v.cancels
+            v.small_business, v.reverse_charge, v.sepa_file_id, v.due_date, v.created_at, v.paid_at, v.gateway, v.cancels, v.partial
      FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?";
 
 /// Any invoice, with its printed number. Does not ask who wants it.
@@ -249,8 +249,12 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
     let then_or = |key: &str, now: &str| frozen[key].as_str().unwrap_or(now).to_owned();
     let buyer = (then_or("name", &name), then_or("company", &company), then_or("address", &address), then_or("vat_id", &vat_id));
     let cancelled_by: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM invoices WHERE cancels = ?").bind(id).fetch_optional(&app.db).await?;
+        sqlx::query_scalar("SELECT id FROM invoices WHERE cancels = ? AND partial = 0").bind(id).fetch_optional(&app.db).await?;
+    // What was given back of this invoice so far, document by document.
+    let corrections: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT id, total_cents FROM invoices WHERE cancels = ? AND partial = 1 ORDER BY id").bind(id).fetch_all(&app.db).await?;
     let refs = context! {
+        corrections => corrections.iter().map(|(doc, cents)| (*doc, settings::invoice_number(s, *doc), *cents)).collect::<Vec<_>>(),
         cancels => invoice.cancels.map(|n| settings::invoice_number(s, n)),
         cancelled_by,
         cancelled_by_number => cancelled_by.map(|n| settings::invoice_number(s, n)),

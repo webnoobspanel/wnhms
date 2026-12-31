@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import st %}
-{% set heading = _("Cancellation document {}", invoice.number) if invoice.cancels else _("Invoice {}", invoice.number) %}
+{% set heading = _("Invoice correction {}", invoice.number) if invoice.partial else (_("Cancellation document {}", invoice.number) if invoice.cancels else _("Invoice {}", invoice.number)) %}
 {% block title %}{{ heading }}{% endblock %}
 {% block main %}
 <div class="paper">
@@ -22,12 +22,14 @@
 <p>
   {% if invoice.cancels %}
   {{ _("Date: {}", invoice.created_at[:10]|date) }}<br>
-  {{ _("This document cancels invoice") }} <a href="/invoices/{{ invoice.cancels }}">{{ refs.cancels }}</a>.
+  {% if invoice.partial %}{{ _("This document gives back part of invoice") }} <a href="/invoices/{{ invoice.cancels }}">{{ refs.cancels }}</a>; {{ _("the rest of that invoice stands.") }}
+  {% else %}{{ _("This document cancels invoice") }} <a href="/invoices/{{ invoice.cancels }}">{{ refs.cancels }}</a>.{% endif %}
   {% else %}
   {{ _("Invoice date: {}", invoice.created_at[:10]|date) }}<br>
   {{ _("Due on {}", invoice.due_date|date) }}<br>
   {{ st(invoice.status) }}{% if invoice.paid_at %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
   {% if refs.cancelled_by %}<br>{{ _("Cancelled by") }} <a href="/invoices/{{ refs.cancelled_by }}">{{ refs.cancelled_by_number }}</a>{% if invoice.paid_at %} ({{ _("the payment is refunded") }}){% endif %}{% endif %}
+  {% for c in refs.corrections %}<br>{{ _("Refunded in part by") }} <a href="/invoices/{{ c[0] }}">{{ c[1] }}</a> ({{ c[2]|money }}){% endfor %}
   {% endif %}
 </p>
 <table>
@@ -81,6 +83,12 @@
 <p class="muted">{{ _("Cancelling writes a cancellation document. A service on this invoice that keeps running is invoiced again by the next billing run; to waive the period, move the service's due date.") }}</p>
 {% elif user.is_admin and invoice.status == "paid" %}
 <h2>{{ _("Administration") }}</h2>
+<form class="stack" method="post" action="/admin/invoices/{{ invoice.id }}/refund-part">
+  <label>{{ _("Amount to give back in € (gross)") }} <input name="amount" required inputmode="decimal"></label>
+  <label>{{ _("What for (printed on the document)") }} <input name="reason" required maxlength="200"></label>
+  <button>{{ _("Refund a part") }}</button>
+</form>
+<p class="muted">{{ _("Writes a correction document over the amount and tells the client; the invoice stays paid. The money goes back to the client's credit if it came from there and through the payment provider if that can refund a part; otherwise send it yourself.") }}</p>
 <form method="post" action="/admin/invoices/{{ invoice.id }}/refund"><p class="actions"><button class="danger">{{ _("Cancel invoice for a refund") }}</button></p></form>
 <p class="muted">{% if payment_ref %}{{ _("Sends the money back through the payment provider, writes the cancellation document and tells the client. End the services yourself if they should stop.") }}{% else %}{{ _("Writes the cancellation document and tells the client. Send the money back yourself and end the services if they should stop.") }}{% endif %}</p>
 {% endif %}

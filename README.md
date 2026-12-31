@@ -129,6 +129,10 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
   cancellation document with its own number and negated amounts. Once an invoice is paid or
   cancelled it keeps the seller and buyer details of that moment. A payment made through Stripe
   is sent back by Stripe when its invoice is cancelled; other payments you send back yourself.
+- Part of a paid invoice can be given back (an outage, a price agreed later): the admin enters
+  the amount and what it is for, and a correction document with its own number covers exactly
+  that amount, VAT share included. The invoice stays paid. Money paid from credit goes back to
+  the credit, a Stripe payment is refunded in part by Stripe, anything else you send yourself.
 - Bank transfers are booked from the statement: paste its lines under *Invoices → Book bank
   transfers*, and every open invoice whose number and exact amount stand on one line is marked as
   paid; the rest is shown back for booking by hand.
@@ -219,6 +223,5 @@ A registrar module (the protocol carries what one needs, see `docs/plugins.md`),
 reads another system's database directly (clients and services move in from CSV files, see
 `docs/deploy.md`), webmail and a spam filter for the agent's mailboxes,
 multiple currencies, VAT by customer country (EU
-OSS), partial refunds in one step (cancel the invoice for a refund and write a manual invoice
-for the part the client keeps), ZUGFeRD (the PDF files are plain PDFs; the e-invoice is the separate
+OSS), ZUGFeRD (the PDF files are plain PDFs; the e-invoice is the separate
 XRechnung file).

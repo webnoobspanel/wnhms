@@ -88,6 +88,11 @@ pub trait Gateway: Send + Sync {
     async fn refund(&self, _settings: &Settings, _reference: &str, _invoice_id: i64) -> Result<bool> {
         Ok(false)
     }
+    /// Sends part of a payment back. `key` names this refund: a repeated call with it is harmless.
+    /// `Ok(false)`: this gateway cannot, the admin has to do it by hand.
+    async fn refund_part(&self, _settings: &Settings, _reference: &str, _key: &str, _cents: i64) -> Result<bool> {
+        Ok(false)
+    }
     /// Deletes what the gateway saved under this reference.
     async fn forget(&self, _settings: &Settings, _customer: &str) -> Result<()> {
         Ok(())
@@ -269,6 +274,22 @@ impl Gateway for Stripe {
             .await?;
         match res["status"].as_str() {
             // "pending": on its way; bank debits are refunded over days.
+            Some("succeeded" | "pending") => Ok(true),
+            _ => bail!("stripe: {}", res["error"]["message"].as_str().or(res["status"].as_str()).unwrap_or("refund failed")),
+        }
+    }
+
+    async fn refund_part(&self, s: &Settings, reference: &str, key: &str, cents: i64) -> Result<bool> {
+        let res: Value = reqwest::Client::new()
+            .post(format!("{}/v1/refunds", stripe_base(s)))
+            .bearer_auth(&s["stripe_secret_key"])
+            .header("Idempotency-Key", format!("webnoobs-refund-{key}"))
+            .form(&[("payment_intent", reference), ("amount", &cents.to_string())])
+            .send()
+            .await?
+            .json()
+            .await?;
+        match res["status"].as_str() {
             Some("succeeded" | "pending") => Ok(true),
             _ => bail!("stripe: {}", res["error"]["message"].as_str().or(res["status"].as_str()).unwrap_or("refund failed")),
         }

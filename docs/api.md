@@ -39,6 +39,7 @@ cents (`total_cents`), dates are ISO text (`2026-01-31`). Invoices carry the pri
 | `POST /api/v1/invoices/45/paid` | Marks an unpaid invoice paid and activates what it pays for. Doing it twice is harmless |
 | `POST /api/v1/invoices/45/cancel` | Cancels an unpaid invoice and writes the cancellation document |
 | `POST /api/v1/invoices/45/refund` | The same for a paid invoice. A Stripe payment is sent back by Stripe; other money you send back yourself |
+| `POST /api/v1/invoices/45/refund-part` with `{"cents": 300, "reason": "Outage on 3 January"}` | Gives back part of a paid invoice (gross amount) with a correction document; the invoice stays paid. Returns `{"id": 45, "document_id": 46, "money_sent": true}`; `money_sent` false means you send the money back yourself |
 | `POST /api/v1/services/7/suspend` | Runs a service action through its module: `create`, `suspend`, `unsuspend`, `terminate`, `password` |
 
 Example:

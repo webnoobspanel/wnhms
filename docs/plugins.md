@@ -144,7 +144,8 @@ Payment gateways, and modules that should ship inside the binary, implement a tr
   amount against the invoice before marking it paid. A gateway that can keep a payment method
   returns its reference in `Payment::customer` and implements `charge` (the daily run calls it
   once for each invoice on its due date) and `forget`. One that can send money back returns the
-  payment's reference in `Payment::reference` (and from `charge`) and implements `refund`.
+  payment's reference in `Payment::reference` (and from `charge`) and implements `refund`, and `refund_part` if it
+  can send back a part.
 - `Provisioner`: one `apply(action, service, settings)` method (see `Manual`).
 
 To try the Stripe gateway without a Stripe account, run Stripe's mock server

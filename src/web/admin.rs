@@ -23,6 +23,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/invoices/{id}/paid", post(invoice_paid))
         .route("/admin/invoices/{id}/cancel", post(invoice_cancel))
         .route("/admin/invoices/{id}/refund", post(invoice_refund))
+        .route("/admin/invoices/{id}/refund-part", post(invoice_refund_part))
         .route("/admin/services", get(service_list))
         .route("/admin/services/{id}/billing", post(service_billing))
         .route("/admin/services/{id}/module", post(service_module))
@@ -60,7 +61,9 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
            (SELECT count(*) FROM invoices WHERE status = 'unpaid'),
            (SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE status = 'unpaid'),
            (SELECT coalesce(sum(total_cents), 0) FROM invoices
-              WHERE status = 'paid' AND paid_at >= date('now', 'localtime', 'start of month')),
+              WHERE status = 'paid' AND paid_at >= date('now', 'localtime', 'start of month'))
+           + (SELECT coalesce(sum(total_cents), 0) FROM invoices
+              WHERE partial = 1 AND created_at >= date('now', 'localtime', 'start of month')),
            (SELECT count(*) FROM services WHERE status = 'active'),
            (SELECT count(*) FROM services WHERE status = 'pending'),
            (SELECT count(*) FROM tickets WHERE status = 'open'),
@@ -183,6 +186,18 @@ async fn invoice_cancel(State(app): State<App>, Admin(user): Admin, Path(id): Pa
 async fn invoice_refund(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
     billing::refund_invoice(&app, id, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))?;
     redirect(&format!("/invoices/{id}"))
+}
+
+#[derive(Deserialize)]
+struct RefundPart {
+    amount: String,
+    reason: String,
+}
+
+async fn invoice_refund_part(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<RefundPart>) -> Page {
+    let cents = parse_cents(&form.amount).ok_or_else(|| bad(tr("Please enter the amount like 9.99.")))?;
+    let (document, _) = billing::refund_part(&app, id, cents, &form.reason, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))?;
+    redirect(&format!("/invoices/{document}"))
 }
 
 async fn service_list(State(app): State<App>, Admin(user): Admin, Query(q): Query<ListQuery>) -> Page {
@@ -341,8 +356,8 @@ async fn promo_toggle(State(app): State<App>, Admin(_): Admin, Path(code): Path<
 
 // ---- reports --------------------------------------------------------------------------------
 
-/// Per month: what was invoiced (cancellation documents count negative, so cancelled invoices
-/// drop out) and what was received.
+/// Per month: what was invoiced (cancellation and correction documents count negative, so
+/// cancelled invoices drop out) and what was received, less what was given back in part.
 async fn reports(State(app): State<App>, Admin(user): Admin) -> Page {
     let months: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
         "SELECT month, sum(documents), sum(invoiced), sum(tax), sum(received) FROM (
@@ -350,6 +365,8 @@ async fn reports(State(app): State<App>, Admin(user): Admin) -> Page {
               FROM invoices
             UNION ALL
             SELECT substr(paid_at, 1, 7), 0, 0, 0, total_cents FROM invoices WHERE status = 'paid'
+            UNION ALL
+            SELECT substr(created_at, 1, 7), 0, 0, 0, total_cents FROM invoices WHERE partial = 1
          ) GROUP BY month ORDER BY month DESC LIMIT 36",
     )
     .fetch_all(&app.db)

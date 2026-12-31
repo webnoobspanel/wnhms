@@ -5,7 +5,7 @@ use crate::auth::{self, Login, MIN_PASSWORD_CHARS};
 use crate::i18n::{self, tr};
 use crate::{billing, mail, settings, App};
 use axum::body::Bytes;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect};
 use axum::routing::{get, post};
@@ -26,7 +26,33 @@ pub fn routes() -> Router<App> {
         .route("/withdraw", get(withdraw_form))
         .route("/health", get(health))
         .route("/news", get(news))
+        .route("/help", get(help))
+        .route("/help/{id}", get(help_article))
         .route("/gateways/{key}/webhook", post(webhook))
+}
+
+#[derive(Deserialize)]
+struct HelpQuery {
+    #[serde(default)]
+    q: String,
+}
+
+async fn help(State(app): State<App>, headers: HeaderMap, Query(query): Query<HelpQuery>) -> Page {
+    let user = auth::current_user(&app, &headers).await?;
+    // Every word has to be in the title or the text. instr, not LIKE: % and _ are just letters.
+    let words: Vec<String> = query.q.split_whitespace().take(8).map(str::to_lowercase).collect();
+    // shortcut: reads every article and takes the first 200; use SQLite's full-text search when there are thousands.
+    let all: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, title, lower(title || ' ' || body) FROM help ORDER BY title").fetch_all(&app.db).await?;
+    let articles: Vec<(i64, String)> =
+        all.into_iter().filter(|(_, _, text)| words.iter().all(|w| text.contains(w))).take(200).map(|(id, title, _)| (id, title)).collect();
+    render(&app, "help.html", user.as_ref(), context! { articles => Serde(articles), q => query.q.trim() }).await
+}
+
+async fn help_article(State(app): State<App>, headers: HeaderMap, Path(id): Path<i64>) -> Page {
+    let user = auth::current_user(&app, &headers).await?;
+    let article: (String, String, String) =
+        sqlx::query_as("SELECT title, body, updated_at FROM help WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    render(&app, "help.html", user.as_ref(), context! { article => Serde(article) }).await
 }
 
 async fn news(State(app): State<App>, headers: HeaderMap) -> Page {

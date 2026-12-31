@@ -379,6 +379,12 @@ async fn full_journey() {
     assert_eq!(client.status("GET", "/admin/clients.csv").await, StatusCode::FORBIDDEN);
     let again = crate::import::run(&app, "clients", &csv).await.unwrap();
     assert!(again.starts_with("clients: 0 imported") && !again.contains(" 0 already"), "everybody in the file is here already: {again}");
+    // The same for the running services; a second installation would take the file as it is.
+    let csv = admin.page("/admin/services.csv").await;
+    assert!(csv.starts_with("\u{feff}email,product,label,price,next_due\r\n\"kim@x.de\",\"Web S\","), "{csv}");
+    assert_eq!(client.status("GET", "/admin/services.csv").await, StatusCode::FORBIDDEN);
+    let again = crate::import::run(&app, "services", &csv).await.unwrap();
+    assert!(again.starts_with("services: 0 imported") && !again.contains(" 0 already"), "{again}");
 
     // Legal pages are linked everywhere, and ordering needs consent to them.
     admin.post("/admin/settings", "legal_links=Impressum+https%3A%2F%2Fx.de%2Fimpressum%0D%0AAGB+und+Widerruf+https%3A%2F%2Fx.de%2Fagb").await;

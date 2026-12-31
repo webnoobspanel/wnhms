@@ -32,6 +32,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/tickets", get(ticket_list))
         .route("/admin/clients", get(client_list))
         .route("/admin/clients.csv", get(clients_csv))
+        .route("/admin/services.csv", get(services_csv))
         .route("/admin/clients/{id}", get(client).post(client_save))
         .route("/admin/clients/{id}/order", post(client_order))
         .route("/admin/clients/{id}/no-2fa", post(client_no_2fa))
@@ -449,6 +450,30 @@ async fn clients_csv(State(app): State<App>, Admin(user): Admin) -> Page {
     let headers = [
         (axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8"),
         (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"clients.csv\""),
+    ];
+    Ok(axum::response::IntoResponse::into_response((headers, csv)))
+}
+
+/// The running services as the file `webnoobs import services` reads, each at its own price.
+/// The module's data (accounts, passwords) is not in it: the accounts themselves do not move.
+async fn services_csv(State(app): State<App>, Admin(user): Admin) -> Page {
+    let rows: Vec<(String, String, String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT u.email, p.name, s.label, s.price_cents, s.next_due FROM services s
+         JOIN users u ON u.id = s.user_id JOIN products p ON p.id = s.product_id
+         WHERE s.status IN ('active', 'suspended') ORDER BY s.id",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let mut csv = "\u{feff}email,product,label,price,next_due\r\n".to_owned();
+    for (email, product, label, cents, due) in &rows {
+        let price = format!("{}.{:02}", cents / 100, cents % 100);
+        csv += &[email.as_str(), product, label, &price, due.as_deref().unwrap_or("")].map(csv_cell).join(",");
+        csv += "\r\n";
+    }
+    crate::log(&app.db, Some(user.id), &logf("Service list downloaded ({} services)", &[&rows.len().to_string()])).await?;
+    let headers = [
+        (axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+        (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"services.csv\""),
     ];
     Ok(axum::response::IntoResponse::into_response((headers, csv)))
 }

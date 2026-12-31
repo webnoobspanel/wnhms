@@ -123,7 +123,7 @@ struct NewClient {
 /// also proves the address is theirs.
 async fn new_client(State(app): State<App>, Token(user): Token, Json(form): Json<NewClient>) -> Api {
     let (name, email) = (form.name.trim(), form.email.trim());
-    if !email.contains('@') || email.chars().any(char::is_whitespace) || name.is_empty() {
+    if !email.contains('@') || email.len() > 254 || email.chars().any(char::is_whitespace) || name.is_empty() {
         return Err(super::bad("a client needs a name and an email address").into());
     }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| super::bad("the country must be a two-letter code such as AT"))?;

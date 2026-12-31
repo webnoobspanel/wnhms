@@ -260,7 +260,7 @@ fn set_quota(sys: &mut impl System, cfg: &Config, user: &str, svc: &ServiceCtx) 
 const BACKUP: &str = r#"set -e; umask 077; cd "$1"; mkdir -p backups
 name="site-$(date +%Y%m%d-%H%M%S).tar.gz"
 tar -czf "backups/.$name.part" --exclude=./backups . || [ $? -eq 1 ]
-mv "backups/.$name.part" "backups/$name"; rm -f database.sql
+mv "backups/.$name.part" "backups/$name"; rm -f database.sql database-*.sql
 ls -1 backups | grep -E '^site-[0-9]{8}-[0-9]{6}\.tar\.gz$' | sort -r | tail -n +4 | while read -r old; do rm -f "backups/$old"; done"#;
 
 /// `site-20260131-235959.tar.gz` and nothing else: the name goes into a shell command.
@@ -289,6 +289,8 @@ fn offered_actions(cfg: &Config) -> Value {
     actions.push(json!({ "name": "remove-ssh-key", "label": "Remove SSH key" }));
     if !cfg.mysql.is_empty() {
         actions.push(json!({ "name": "new-database-password", "label": "New database password" }));
+        actions.push(json!({ "name": "add-database", "label": "Add a database", "ask": "Name of a few letters and digits, e.g. shop" }));
+        actions.push(json!({ "name": "remove-database", "label": "Remove a database with its content", "ask": "Name of a few letters and digits, e.g. shop" }));
     }
     if !cfg.cron_dir.is_empty() {
         actions.push(json!({ "name": "set-cron", "label": "Set scheduled task", "ask": "Schedule and command, e.g. */15 * * * * php public/cron.php" }));
@@ -385,6 +387,10 @@ thread_local! {
 /// formal and informal German alike. Everything else stays English, for the admin.
 const GERMAN: &[(&str, &str)] = &[
     ("That is not a public SSH key. It is one line like: ssh-ed25519 AAAA... name", "Das ist kein öffentlicher SSH-Schlüssel. Er ist eine Zeile wie: ssh-ed25519 AAAA... name"),
+    ("A database name is 1 to 16 lowercase letters and digits, e.g. shop", "Ein Datenbankname besteht aus 1 bis 16 Kleinbuchstaben und Ziffern, z. B. shop"),
+    ("This account has the database {} already", "Dieses Konto hat die Datenbank {} bereits"),
+    ("{} is not an additional database of this account", "{} ist keine zusätzliche Datenbank dieses Kontos"),
+    ("An account has at most 10 additional databases", "Ein Konto hat höchstens 10 zusätzliche Datenbanken"),
     ("\"{}\" is not a valid domain (expected e.g. example.org)", "„{}“ ist keine gültige Domain (erwartet wird z. B. example.org)"),
     ("The domain {} is already in use on this server ({})", "Die Domain {} wird auf diesem Server bereits verwendet ({})"),
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
@@ -427,6 +433,17 @@ fn ssh_key(typed: &str) -> Result<String> {
         return Err(bad());
     }
     Ok(format!("{kind} {body} {name}").trim_end().to_owned())
+}
+
+/// The account's additional databases as the service's data lists them ("wn7_shop, wn7_blog").
+/// Only names of this account's own shape count: the list comes back from the core.
+fn more_databases(user: &str, data: &Value) -> Vec<String> {
+    let own = |name: &&str| name.strip_prefix(user).and_then(|rest| rest.strip_prefix('_')).is_some_and(database_suffix);
+    data["More databases"].as_str().unwrap_or("").split(", ").filter(own).map(str::to_owned).collect()
+}
+
+fn database_suffix(name: &str) -> bool {
+    (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
 /// An error for the reader of this request: in German if they read German and we have the
@@ -556,12 +573,18 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             if !cfg.mysql.is_empty() {
                 // Root makes the dump, the account's own user writes it into the home directory:
                 // whatever the client has put at that path, only their own rights apply.
+                // The main database goes to database.sql, an additional one (wn7_shop) to database-shop.sql.
                 let script = format!(
-                    "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; {} \"$1\" > \"$tmp\"; \
-                     runuser -u \"$1\" -- sh -c 'umask 077; cat > \"$1/database.sql\"' sh \"$2\" < \"$tmp\"",
+                    "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; user=$1; home=$2; shift 2; \
+                     for db in \"$user\" \"$@\"; do {} \"$db\" > \"$tmp\"; \
+                     file=database.sql; [ \"$db\" = \"$user\" ] || file=\"database-${{db#\"$user\"_}}.sql\"; \
+                     runuser -u \"$user\" -- sh -c 'umask 077; cat > \"$1/$2\"' sh \"$home\" \"$file\" < \"$tmp\"; done",
                     cfg.mysqldump
                 );
-                sys.run("sh", &["-c", &script, "sh", user, &acct.home], "").context("dumping the database")?;
+                let more = more_databases(user, &svc.data);
+                let mut args = vec!["-c", script.as_str(), "sh", user, acct.home.as_str()];
+                args.extend(more.iter().map(String::as_str));
+                sys.run("sh", &args, "").context("dumping the databases")?;
             }
             // shortcut: runs while the request waits, so a site of many gigabytes outlasts the core's
             // two-minute timeout (the backup still finishes); make it a background job when sites grow.
@@ -577,13 +600,16 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 return Err(say("There is no backup named \"{}\". The names are listed on the service page.", &[name]));
             }
             // Unpacked by the account's own user, over what is there: files made since stay.
-            let unpack = "set -e; cd \"$1\"; rm -f database.sql; tar -xzf \"backups/$2\"";
+            let unpack = "set -e; cd \"$1\"; rm -f database.sql database-*.sql; tar -xzf \"backups/$2\"";
             sys.run("runuser", &["-u", user, "--", "sh", "-c", unpack, "sh", &acct.home, name], "").context("unpacking the backup")?;
             // The dump comes from the client's own files, so it must not run with more rights than
             // the client's database user has. The password travels on stdin, not in the process list.
             if let (Some(client), Some(db_password)) = (cfg.mysql.split_whitespace().next(), svc.data["Database password"].as_str()) {
+                // database-shop.sql goes into wn7_shop; the client's rights end at their own databases.
                 let import = format!(
-                    "read -r MYSQL_PWD; export MYSQL_PWD; cd \"$1\"; [ -f database.sql ] || exit 0; {client} -u \"$2\" \"$2\" < database.sql; rm -f database.sql"
+                    "read -r MYSQL_PWD; export MYSQL_PWD; cd \"$1\"; for file in database.sql database-*.sql; do [ -f \"$file\" ] || continue; \
+                     db=$2; [ \"$file\" = database.sql ] || {{ name=${{file#database-}}; db=\"$2_${{name%.sql}}\"; }}; \
+                     {client} -u \"$2\" \"$db\" < \"$file\"; rm -f \"$file\"; done"
                 );
                 sys.run("runuser", &["-u", user, "--", "sh", "-c", &import, "sh", &acct.home, user], &format!("{db_password}\n")).context("restoring the database")?;
             }
@@ -621,6 +647,41 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             match key {
                 Some(key) => data["SSH key"] = json!(key),
                 None => drop(data.as_object_mut().and_then(|d| d.remove("SSH key"))),
+            }
+            Ok(Some(data))
+        }
+        Action::Custom if matches!(svc.custom_action.as_str(), "add-database" | "remove-database") => {
+            if cfg.mysql.is_empty() {
+                bail!("this server has no databases");
+            }
+            let name = svc.custom_input.trim();
+            if !database_suffix(name) {
+                return Err(say("A database name is 1 to 16 lowercase letters and digits, e.g. shop", &[]));
+            }
+            let full = format!("{user}_{name}");
+            let mut list = more_databases(user, &svc.data);
+            if svc.custom_action == "add-database" {
+                if list.contains(&full) {
+                    return Err(say("This account has the database {} already", &[&full]));
+                }
+                if list.len() >= 10 {
+                    return Err(say("An account has at most 10 additional databases", &[]));
+                }
+                // In a GRANT an underscore stands for any character, so it is written escaped.
+                acct.sql(sys, &format!("CREATE DATABASE IF NOT EXISTS `{full}`;\nGRANT ALL PRIVILEGES ON `{user}\\_{name}`.* TO '{user}'@'localhost';\n"))?;
+                list.push(full);
+            } else {
+                if !list.contains(&full) {
+                    return Err(say("{} is not an additional database of this account", &[&full]));
+                }
+                acct.sql(sys, &format!("DROP DATABASE IF EXISTS `{full}`;\nREVOKE ALL PRIVILEGES ON `{user}\\_{name}`.* FROM '{user}'@'localhost';\n"))?;
+                list.retain(|db| *db != full);
+            }
+            let mut data = if svc.data.is_object() { svc.data.clone() } else { json!({}) };
+            if list.is_empty() {
+                drop(data.as_object_mut().and_then(|d| d.remove("More databases")));
+            } else {
+                data["More databases"] = json!(list.join(", "));
             }
             Ok(Some(data))
         }
@@ -733,7 +794,8 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 sys.check("pkill", &["-KILL", "-u", user])?;
                 sys.run("userdel", &["--remove", user], "")?;
             }
-            acct.sql(sys, &format!("DROP DATABASE IF EXISTS `{user}`;\nDROP USER IF EXISTS '{user}'@'localhost';\n"))?;
+            let more: String = more_databases(user, &svc.data).iter().map(|db| format!("DROP DATABASE IF EXISTS `{db}`;\n")).collect();
+            acct.sql(sys, &format!("{more}DROP DATABASE IF EXISTS `{user}`;\nDROP USER IF EXISTS '{user}'@'localhost';\n"))?;
             Ok(None)
         }
     }
@@ -1145,6 +1207,28 @@ pub mod tests {
         // Backups are made and unpacked by the account's own user; only real backup names are accepted.
         let backed_up = custom(&mut sys, 7, "example.org", "backup", "", &data).unwrap().unwrap();
         assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; tmp=$(mktemp)") && l.ends_with("sh wn7 /var/www/wn7")), "{:?}", sys.log);
+
+        // Additional databases: the account's own names only, granted to its user, part of the backup.
+        let shop = custom(&mut sys, 7, "example.org", "add-database", " shop ", &data).unwrap().unwrap();
+        assert_eq!(shop["More databases"], "wn7_shop");
+        assert!(sys.sql.ends_with("CREATE DATABASE IF NOT EXISTS `wn7_shop`;\nGRANT ALL PRIVILEGES ON `wn7\\_shop`.* TO 'wn7'@'localhost';\n"), "{}", sys.sql);
+        let both = custom(&mut sys, 7, "example.org", "add-database", "blog2", &shop).unwrap().unwrap();
+        assert_eq!(both["More databases"], "wn7_shop, wn7_blog2");
+        for bad in ["", "Shop", "a-b", "a`; DROP DATABASE mysql; --", "x".repeat(17).as_str(), "shop"] {
+            assert!(custom(&mut sys, 7, "example.org", "add-database", bad, &both).is_err(), "{bad}");
+        }
+        custom(&mut sys, 7, "example.org", "backup", "", &both).unwrap();
+        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; tmp=$(mktemp)") && l.ends_with("sh wn7 /var/www/wn7 wn7_shop wn7_blog2")), "{:?}", sys.log);
+        // A list the core sends back with foreign names in it reaches no other database.
+        let mut forged = both.clone();
+        forged["More databases"] = json!("wn7_shop, wn8_shop, mysql, wn7_x`y, wn71");
+        assert_eq!(more_databases("wn7", &forged), ["wn7_shop"]);
+        assert!(custom(&mut sys, 7, "example.org", "remove-database", "blog", &both).is_err());
+        let one = custom(&mut sys, 7, "example.org", "remove-database", "shop", &both).unwrap().unwrap();
+        assert_eq!(one["More databases"], "wn7_blog2");
+        assert!(sys.sql.contains("DROP DATABASE IF EXISTS `wn7_shop`;"));
+        let none = custom(&mut sys, 7, "example.org", "remove-database", "blog2", &one).unwrap().unwrap();
+        assert!(none.get("More databases").is_none());
         assert!(sys.log.last().unwrap().starts_with("runuser -u wn7 -- sh -c set -e; umask 077;"));
         assert_eq!(backed_up["Backups"], "");
         sys.files.insert("/var/www/wn7/backups/site-20260131-235959.tar.gz".into(), String::new());
@@ -1156,7 +1240,7 @@ pub mod tests {
         }
         custom(&mut sys, 7, "example.org", "restore-backup", "site-20260131-235959.tar.gz", &data).unwrap();
         let import = sys.log.last().unwrap();
-        assert!(import.starts_with("runuser -u wn7 -- sh -c read -r MYSQL_PWD;") && import.contains("mysql -u \"$2\" \"$2\" < database.sql"), "{import}");
+        assert!(import.starts_with("runuser -u wn7 -- sh -c read -r MYSQL_PWD;") && import.contains("mysql -u \"$2\" \"$db\" < \"$file\""), "{import}");
         assert!(!import.contains(data["Database password"].as_str().unwrap()), "the password is not in the process list");
 
         // A new database password leaves everything else alone.

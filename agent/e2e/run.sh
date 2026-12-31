@@ -138,8 +138,19 @@ expect "SFTP without the key" "$(sftp_as /tmp/key)" "sftp-refused"
 # Backup and restore: files and database come back, made and unpacked with the account's own rights.
 echo v1 > /var/www/wn7/public/marker.txt; chown wn7:wn7 /var/www/wn7/public/marker.txt
 mariadb wn7 -e "CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('v1')"
-CA=backup; CI=
+# An additional database: the account's user reaches it and no other account's, and backups hold it.
+CA=add-database; CI=shop
+expect "add a database" "$(call custom 7 example.org)" '"More databases":"wn7_shop"'
+expect "the account's user reaches it" "$(db wn7 "$NEWPW" wn7_shop)" "db-ok"
+expect "but not another account's database" "$(db wn7 "$NEWPW" wn8)" "db-denied"
+CI='x`; DROP DATABASE wn8; --'
+expect "a name that is no name is refused" "$(call custom 7 example.org)" "lowercase letters and digits"
+mariadb -u wn7 -p"$NEWPW" wn7_shop -e "CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('shop1')"
+CA=backup; CI=; DATA='{"More databases":"wn7_shop"}'
 BACKUP=$(field "$(call custom 7 example.org)" "Backups")
+DATA=
+tar -tzf "/var/www/wn7/backups/$BACKUP" | grep -q '^./database-shop.sql$' || fail "the additional database is not in the backup"
+[ -e /var/www/wn7/database-shop.sql ] && fail "the additional dump was left lying in the home directory"
 case "$BACKUP" in site-*.tar.gz) echo "ok: backup $BACKUP" ;; *) fail "no backup: '$BACKUP'" ;; esac
 expect "backup belongs to the account and is private" "$(stat -c '%U %a' "/var/www/wn7/backups/$BACKUP")" "wn7 600"
 expect "backup holds the site and the database" "$(tar -tzf "/var/www/wn7/backups/$BACKUP" | tr '\n' ' ')" "./public/marker.txt"
@@ -148,7 +159,7 @@ tar -tzf "/var/www/wn7/backups/$BACKUP" | grep -q '^./database.sql$' || fail "no
 CA=usage
 call custom 7 example.org | grep -Eq '"Disk usage":"[0-9]+ MB"' && echo "ok: disk usage is measured" || fail "disk usage was not measured"
 [ -e /run/webnoobs-usage-wn7 ] && fail "the measurement was left lying in /run"
-echo v2 > /var/www/wn7/public/marker.txt; mariadb wn7 -e "UPDATE t SET v = 'v2'"
+echo v2 > /var/www/wn7/public/marker.txt; mariadb wn7 -e "UPDATE t SET v = 'v2'"; mariadb wn7_shop -e "UPDATE t SET v = 'shop2'"
 CA=restore-backup; CI="site-19990101-000000.tar.gz"
 expect "unknown backup is refused" "$(call custom 7 example.org)" "There is no backup named"
 CI='site-20260101-000000.tar.gz; id'
@@ -158,6 +169,12 @@ expect "restore" "$(call custom 7 example.org)" "200"
 DATA=
 expect "files are restored" "$(cat /var/www/wn7/public/marker.txt)" "v1"
 expect "database is restored" "$(mariadb -N wn7 -e 'SELECT v FROM t')" "v1"
+expect "the additional database is restored" "$(mariadb -N wn7_shop -e 'SELECT v FROM t')" "shop1"
+[ -e /var/www/wn7/database-shop.sql ] && fail "the additional dump was left lying after the restore"
+CA=remove-database; CI=shop; DATA='{"More databases":"wn7_shop"}'
+expect "remove the database" "$(call custom 7 example.org)" "200"
+DATA=
+expect "it is gone" "$(mariadb -N -e "SHOW DATABASES LIKE 'wn7\\_shop'" | wc -l)" "0"
 expect "restored files belong to the account" "$(stat -c '%U' /var/www/wn7/public/marker.txt)" "wn7"
 
 # Mailboxes: Postfix takes the mail in, Dovecot stores it in the account's home and serves it.

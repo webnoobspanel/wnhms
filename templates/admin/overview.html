@@ -2,7 +2,7 @@
 {% block admin %}
 <h1>{{ _("Overview") }}</h1>
 <div class="figures">
-  <a href="/admin/invoices?status=unpaid"><strong>{{ unpaid_cents|money }}</strong>{{ _("unpaid invoices: {}", unpaid_count) }}</a>
+  <a href="/admin/invoices?status=unpaid"><strong>{{ unpaid_cents|money }}</strong>{{ _("unpaid invoices: {}", unpaid_count) }}{% if overdue_cents %}, {{ _("of it overdue: {}", overdue_cents|money) }}{% endif %}</a>
   <a href="/admin/invoices?status=paid"><strong>{{ month_cents|money }}</strong>{{ _("received this month") }}</a>
   <a href="/admin/services?status=active"><strong>{{ active_services }}</strong>{{ _("active services") }}</a>
   <a href="/admin/services?status=active"><strong>{{ recurring_cents|money }}</strong>{{ _("per month from running services") }}</a>

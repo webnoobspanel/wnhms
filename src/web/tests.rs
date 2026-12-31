@@ -758,6 +758,10 @@ async fn full_journey() {
     let second = client.page("/dashboard?page=2").await;
     assert!(second.contains("/invoices/1\"") && second.contains("dashboard?page=1&") && !second.contains("page=3"), "{second}");
     assert_eq!(client.page("/profile/export").await.matches("\"due_date\": \"2020-01-01\"").count(), 60, "the export has every page");
+    // Those sixty are long overdue; the overview says how much of the unpaid money that is.
+    let owed: i64 = sqlx::query_scalar("SELECT sum(total_cents) FROM invoices WHERE status = 'unpaid' AND due_date = '2020-01-01'").fetch_one(&app.db).await.unwrap();
+    let overview = admin.page("/admin").await;
+    assert!(owed > 0 && overview.contains("davon überfällig") && overview.contains(&format!("davon überfällig: {}", crate::i18n::money("de", owed))), "{owed} {overview}");
     sqlx::query("DELETE FROM invoices WHERE due_date = '2020-01-01'").execute(&app.db).await.unwrap();
 
     // Bank transfers: a statement line with an open invoice's number and exact amount pays it;

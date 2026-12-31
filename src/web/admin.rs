@@ -38,6 +38,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/clients/{id}/no-2fa", post(client_no_2fa))
         .route("/admin/clients/{id}/login-as", post(client_login_as))
         .route("/admin/clients/{id}/credit", post(client_credit))
+        .route("/admin/clients/{id}/ticket", post(client_ticket))
         .route("/admin/clients/{id}/close", post(client_close))
         .route("/admin/log", get(activity))
         .route("/admin/news", get(news_list).post(news_new))
@@ -571,6 +572,35 @@ async fn token_delete(State(app): State<App>, Admin(user): Admin, Path(id): Path
     sqlx::query("DELETE FROM api_tokens WHERE id = ?").bind(id).execute(&app.db).await?;
     crate::log(&app.db, Some(user.id), &logf("API token #{} deleted", &[&id.to_string()])).await?;
     redirect("/admin/api")
+}
+
+#[derive(Deserialize)]
+struct TicketForClient {
+    subject: String,
+    body: String,
+}
+
+/// The team writes first: a ticket in the client's name with the team's message in it. The
+/// client is told by mail like for any answer and replies in their client area.
+async fn client_ticket(State(app): State<App>, Staff(user): Staff, Path(id): Path<i64>, Form(form): Form<TicketForClient>) -> Page {
+    let (subject, body) = (form.subject.trim(), form.body.trim());
+    if subject.is_empty() || body.is_empty() {
+        return Err(bad(tr("Subject and message must not be empty.")));
+    }
+    // Not for the team's own accounts, and not for closed ones (their password hash is empty).
+    sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE id = ? AND NOT is_admin AND NOT is_support AND password_hash != ''")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let s = settings::load(&app.db).await?;
+    let mut tx = app.tx().await?;
+    let ticket = sqlx::query("INSERT INTO tickets (user_id, subject, status) VALUES (?, ?, 'answered')").bind(id).bind(subject).execute(&mut *tx).await?.last_insert_rowid();
+    sqlx::query("INSERT INTO ticket_messages (ticket_id, user_id, body) VALUES (?, ?, ?)").bind(ticket).bind(user.id).bind(body).execute(&mut *tx).await?;
+    let lang = mail::user_lang(&mut *tx, id).await?;
+    mail::send(&mut *tx, &app, &s, mail::To::User(id), &lang, "ticket", context! { id => ticket, subject, body }).await?;
+    tx.commit().await?;
+    redirect(&format!("/tickets/{ticket}"))
 }
 
 /// Support staff see this page too, without its forms (the template leaves them out).

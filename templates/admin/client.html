@@ -102,4 +102,12 @@
   <tr><td><a href="/tickets/{{ t.id }}">#{{ t.id }} {{ t.subject }}</a></td><td>{{ st(t.status) }}</td></tr>
   {% else %}<tr><td>{{ _("No tickets.") }}</td></tr>{% endfor %}
 </table>
+{% if not client.is_admin and not client.is_support %}
+<form class="stack" method="post" action="/admin/clients/{{ client.id }}/ticket">
+  <label>{{ _("Subject of your message to this client") }} <input name="subject" required></label>
+  <label>{{ _("Message") }} <textarea name="body" rows="5" required></textarea></label>
+  <button>{{ _("Open ticket and send") }}</button>
+  <p class="muted">{{ _("Opens a ticket in the client's name with your message in it. The client gets it by mail and answers in the client area.") }}</p>
+</form>
+{% endif %}
 {% endblock %}

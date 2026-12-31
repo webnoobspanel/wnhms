@@ -382,6 +382,8 @@ async fn full_journey() {
     let page = client.page(&net).await;
     assert!(page.contains("Steuerschuldnerschaft des Leistungsempfängers") && page.contains("USt-IdNr.: ATU12345678"), "{page}");
     assert!(page.contains("100,00 €") && !page.contains("119,00 €") && !page.contains("Umsatzsteuer 19"));
+    // A name is one line: a line break in it would start a line of its own in mails and documents.
+    assert_eq!(client.send("POST", "/profile", "name=Kim%0A%23+Rechnung&company=&address=", None).await.status, StatusCode::BAD_REQUEST);
     client.post("/profile", "name=Kim&company=Kim+GmbH&address=Wien&vat_id=ATU99999999").await;
     let on: bool = sqlx::query_scalar("SELECT reverse_charge FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
     assert!(!on);

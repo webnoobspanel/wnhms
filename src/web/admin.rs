@@ -86,6 +86,11 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
         (has_product, tr("A product to sell"), "/admin/products"),
     ];
     let ctx = context! {
+        // The part of the unpaid money that should be here already.
+        overdue_cents => sqlx::query_scalar::<_, i64>("SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE status = 'unpaid' AND due_date < ?")
+            .bind(billing::today(&app.db).await?)
+            .fetch_one(&app.db)
+            .await?,
         setup => Serde(setup.iter().any(|step| !step.0).then_some(setup)),
         unpaid_count => stats.0, unpaid_cents => stats.1, month_cents => stats.2, active_services => stats.3,
         pending_services => stats.4, open_tickets => stats.5, clients => stats.6, queued_mails => stats.7,

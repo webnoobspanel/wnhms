@@ -173,6 +173,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
   invoices, settings or anything else of the administration.
 - Team notes on a client (part of the client's data export).
 - News: posts at `/news`, pointed out in the client area while they are fresh.
+- Help articles: the team writes and edits them, everyone reads and searches them at `/help`,
+  and the form for a new ticket points there.
 - Service messages: write one mail to all clients with a running service (maintenance, changes).
 - Client credit: book money a client paid in advance; it pays renewals automatically and other
   invoices with one click, and a refund of such an invoice goes back to the credit. (How you

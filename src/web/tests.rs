@@ -226,8 +226,8 @@ async fn full_journey() {
     let ticket = client.page("/tickets/1").await;
     assert!(ticket.contains("beantwortet") && ticket.contains("Boss (Support)"));
     client.post("/tickets/1", "body=Danke&close=1").await;
-    assert!(admin.page("/admin/tickets?status=closed").await.contains("Hilfe"));
-    assert!(!admin.page("/admin/tickets?status=open").await.contains("Hilfe"));
+    assert!(admin.page("/admin/tickets?status=closed").await.contains("#1 Hilfe"));
+    assert!(!admin.page("/admin/tickets?status=open").await.contains("#1 Hilfe"));
 
     // Manual invoice and cancelling it.
     assert_eq!(admin.post("/admin/clients/2/invoice", "description=Einrichtung&amount=49").await, "/invoices/2");
@@ -615,6 +615,26 @@ async fn full_journey() {
     assert!(!client.page("/dashboard").await.contains("Wartung am Sonntag"));
     admin.post("/admin/news", "title=Neu&body=Text").await;
 
+    // Help articles: public with a search, written and changed by the team.
+    assert!(!visitor.page("/").await.contains("href=\"/help\""));
+    assert_eq!(client.send("POST", "/admin/help", "title=x&body=y", None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(admin.send("POST", "/admin/help", "title=+&body=y", None).await.status, StatusCode::BAD_REQUEST);
+    admin.post("/admin/help", "title=Postfach+einrichten&body=Server%3A+mail.x.de%0A%3Cb%3EPort%3C%2Fb%3E+993").await;
+    admin.post("/admin/help", "title=100%25+Rabatt%3F&body=Gibt+es+nicht.").await;
+    assert!(visitor.page("/").await.contains("href=\"/help\"") && client.page("/dashboard").await.contains("href=\"/help\">Hilfe-Artikeln"));
+    let found = visitor.page("/help?q=PORT+postfach").await;
+    assert!(found.contains("Postfach einrichten") && !found.contains("Rabatt"), "{found}");
+    assert!(visitor.page("/help?q=%25").await.contains("Rabatt") && !visitor.page("/help?q=%25").await.contains("Postfach"), "% is a letter, not a wildcard");
+    assert!(visitor.page("/help?q=gibtsnicht").await.contains("Kein Artikel gefunden"));
+    let article = visitor.page("/help/1").await;
+    assert!(article.contains("mail.x.de") && article.contains("&lt;b&gt;Port") && !article.contains("<b>Port"), "{article}");
+    assert_eq!(visitor.status("GET", "/help/99").await, StatusCode::NOT_FOUND);
+    assert!(admin.page("/admin/help/1").await.contains("mail.x.de"));
+    admin.post("/admin/help/1", "title=Postfach+einrichten&body=Server%3A+post.x.de").await;
+    assert!(visitor.page("/help/1").await.contains("post.x.de"));
+    admin.post("/admin/help/2/delete", "").await;
+    assert_eq!(visitor.status("GET", "/help/2").await, StatusCode::NOT_FOUND);
+
     // The admin's lists can be searched: by client, by what the row says, by number.
     let found = admin.page("/admin/invoices?q=kim").await;
     assert!(found.contains("/invoices/1\"") && found.contains("value=\"kim\""), "{found}");
@@ -677,7 +697,7 @@ async fn full_journey() {
     for path in [
         "/admin", "/admin/invoices", "/admin/invoices?status=paid&page=1", "/admin/services?status=active",
         "/admin/tickets", "/admin/clients", "/admin/clients/2", "/admin/products", "/admin/emails",
-        "/admin/news", "/admin/cancellations", "/admin/sepa", "/news", "/cancel", "/admin/bank",
+        "/admin/news", "/admin/help", "/help", "/admin/cancellations", "/admin/sepa", "/news", "/cancel", "/admin/bank",
         "/admin/clients?page=2", "/admin/log?page=2", "/admin/invoices?page=2&q=kim", "/admin/tickets?page=2", "/admin/services?page=2",
     ] {
         admin.page(path).await;

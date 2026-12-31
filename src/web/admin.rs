@@ -38,6 +38,9 @@ pub fn routes() -> Router<App> {
         .route("/admin/log", get(activity))
         .route("/admin/news", get(news_list).post(news_new))
         .route("/admin/news/{id}/delete", post(news_delete))
+        .route("/admin/help", get(help_list).post(help_new))
+        .route("/admin/help/{id}", get(help_edit).post(help_save))
+        .route("/admin/help/{id}/delete", post(help_delete))
         .route("/admin/cancellations", get(cancellations))
         .route("/admin/cancellations/{id}/done", post(cancellation_done))
         .route("/admin/clients/{id}/invoice", post(client_invoice))
@@ -613,6 +616,43 @@ async fn news_new(State(app): State<App>, Admin(_): Admin, Form(form): Form<News
     }
     sqlx::query("INSERT INTO news (title, body) VALUES (?, ?)").bind(form.title.trim()).bind(form.body.trim()).execute(&app.db).await?;
     redirect("/admin/news")
+}
+
+async fn help_list(State(app): State<App>, Admin(user): Admin) -> Page {
+    let articles: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, title, updated_at FROM help ORDER BY title").fetch_all(&app.db).await?;
+    render(&app, "admin/help.html", Some(&user), context! { articles => Serde(articles) }).await
+}
+
+async fn help_edit(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
+    let article: (i64, String, String) =
+        sqlx::query_as("SELECT id, title, body FROM help WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    render(&app, "admin/help.html", Some(&user), context! { article => Serde(article) }).await
+}
+
+/// The title and text of a help article as typed, or the complaint.
+fn help_form(form: &NewsForm) -> Result<(&str, &str), Error> {
+    let (title, body) = (form.title.trim(), form.body.trim());
+    if title.is_empty() || body.is_empty() || title.chars().count() > 150 {
+        return Err(bad(tr("An article needs a title of at most 150 characters and a text.")));
+    }
+    Ok((title, body))
+}
+
+async fn help_new(State(app): State<App>, Admin(_): Admin, Form(form): Form<NewsForm>) -> Page {
+    let (title, body) = help_form(&form)?;
+    sqlx::query("INSERT INTO help (title, body) VALUES (?, ?)").bind(title).bind(body).execute(&app.db).await?;
+    redirect("/admin/help")
+}
+
+async fn help_save(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>, Form(form): Form<NewsForm>) -> Page {
+    let (title, body) = help_form(&form)?;
+    sqlx::query("UPDATE help SET title = ?, body = ?, updated_at = datetime('now') WHERE id = ?").bind(title).bind(body).bind(id).execute(&app.db).await?;
+    redirect("/admin/help")
+}
+
+async fn help_delete(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>) -> Page {
+    sqlx::query("DELETE FROM help WHERE id = ?").bind(id).execute(&app.db).await?;
+    redirect("/admin/help")
 }
 
 async fn news_delete(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>) -> Page {

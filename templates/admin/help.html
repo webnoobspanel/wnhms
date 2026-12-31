@@ -1,0 +1,26 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>{{ _("Help") }}</h1>
+{% if article %}
+<p><a href="/admin/help">{{ _("All help articles") }}</a> · <a href="/help/{{ article[0] }}">{{ _("View") }}</a></p>
+<form class="stack" method="post">
+  <label>{{ _("Title") }} <input name="title" required maxlength="150" value="{{ article[1] }}"></label>
+  <label>{{ _("Text") }} <textarea name="body" rows="16" required>{{ article[2] }}</textarea></label>
+  <button>{{ _("Save") }}</button>
+</form>
+<form method="post" action="/admin/help/{{ article[0] }}/delete"><p class="actions"><button class="danger">{{ _("Delete") }}</button></p></form>
+{% else %}
+<p class="muted">{{ _("Answers to what clients ask again and again. Shown to everyone at /help, with a search; the menu links there once an article exists.") }}</p>
+<table>
+  {% for id, title, updated_at in articles %}
+  <tr><td><a href="/admin/help/{{ id }}">{{ title }}</a></td><td>{{ updated_at[:10]|date }}</td></tr>
+  {% else %}<tr><td>{{ _("No article found.") }}</td></tr>{% endfor %}
+</table>
+<h2>{{ _("Write an article") }}</h2>
+<form class="stack" method="post">
+  <label>{{ _("Title") }} <input name="title" required maxlength="150"></label>
+  <label>{{ _("Text") }} <textarea name="body" rows="12" required></textarea></label>
+  <button>{{ _("Publish") }}</button>
+</form>
+{% endif %}
+{% endblock %}

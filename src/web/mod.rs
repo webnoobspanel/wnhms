@@ -206,6 +206,7 @@ pub async fn render(app: &App, name: &str, user: Option<&User>, ctx: Value) -> P
         legal_links => Serde(crate::settings::legal_links(&s["legal_links"])),
         // The menu links to the news only once there are some.
         has_news => sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM news)").fetch_one(&app.db).await?,
+        has_help => sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM help)").fetch_one(&app.db).await?,
         // The menu shows the cart while something waits in it.
         cart_count => match user {
             Some(user) => sqlx::query_scalar::<_, i64>("SELECT count(*) FROM cart WHERE user_id = ?").bind(user.id).fetch_one(&app.db).await?,

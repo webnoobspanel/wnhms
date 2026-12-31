@@ -177,6 +177,11 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
 - Client credit: book money a client paid in advance; it pays renewals automatically and other
   invoices with one click, and a refund of such an invoice goes back to the credit. (How you
   book advance payments for VAT is between you and your tax adviser.)
+- VAT by the consumer's country (EU One-Stop-Shop): list the countries and their rates in the
+  settings (`FR 20`, one per line; you keep the list current). A client whose profile names a
+  listed country pays the same price, with that country's VAT in it; the invoice and the
+  e-invoice show the rate, and the monthly CSV has the country for your return. The country is
+  what the client entered; the evidence the tax office wants for it is yours to keep.
 - Reverse charge for EU business clients: they enter their VAT ID, you check it and switch it
   on for that client; their invoices are then net, without VAT, with the required note. (Shop
   prices stay gross for everyone.)
@@ -224,6 +229,5 @@ language, called over signed HTTP.
 A registrar module (the protocol carries what one needs, see `docs/plugins.md`), an importer that
 reads another system's database directly (clients and services move in from CSV files, see
 `docs/deploy.md`), webmail and a spam filter for the agent's mailboxes,
-multiple currencies, VAT by customer country (EU
-OSS), ZUGFeRD (the PDF files are plain PDFs; the e-invoice is the separate
+multiple currencies, ZUGFeRD (the PDF files are plain PDFs; the e-invoice is the separate
 XRechnung file).

@@ -388,9 +388,10 @@ async fn invoices_csv(State(app): State<App>, Admin(_): Admin, Path(month): Path
         .filter(|m| m.len() == 7 && m.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
         .ok_or(Error::NotFound)?;
     let s = settings::load(&app.db).await?;
-    let rows: Vec<(i64, String, String, String, i64, i64, i64, String, Option<String>, Option<String>, Option<i64>)> = sqlx::query_as(
+    let rows: Vec<(i64, String, String, String, i64, i64, i64, String, Option<String>, Option<String>, Option<i64>, Option<String>)> = sqlx::query_as(
         "SELECT v.id, substr(v.created_at, 1, 10), u.name, u.company, v.total_cents, v.tax_cents, v.tax_rate_bp,
-                v.status, substr(v.paid_at, 1, 10), v.gateway, v.cancels
+                v.status, substr(v.paid_at, 1, 10), v.gateway, v.cancels,
+                CASE WHEN v.parties != '' THEN json_extract(v.parties, '$.country') ELSE u.country END
          FROM invoices v JOIN users u ON u.id = v.user_id WHERE substr(v.created_at, 1, 7) = ? ORDER BY v.id",
     )
     .bind(month)
@@ -399,10 +400,10 @@ async fn invoices_csv(State(app): State<App>, Admin(_): Admin, Path(month): Path
     // German spreadsheets expect semicolons and decimal commas, the rest of the world commas and points.
     let (sep, point) = if crate::i18n::base(&crate::i18n::current()) == "de" { (";", ",") } else { (",", ".") };
     let amount = |cents: i64| format!("{}{}{point}{:02}", if cents < 0 { "-" } else { "" }, cents.abs() / 100, cents.abs() % 100);
-    let head = ["Number", "Date", "Client", "Company", "Net", "VAT rate %", "VAT", "Gross", "Status", "Paid on", "Paid with", "Cancels"];
+    let head = ["Number", "Date", "Client", "Company", "Net", "VAT rate %", "VAT", "Gross", "Status", "Paid on", "Paid with", "Cancels", "Country"];
     // The BOM makes Excel read the file as UTF-8.
     let mut csv = format!("\u{feff}{}\r\n", head.map(|h| csv_cell(&tr(h))).join(sep));
-    for (id, date, name, company, total, tax, rate, status, paid_at, gateway, cancels) in rows {
+    for (id, date, name, company, total, tax, rate, status, paid_at, gateway, cancels, country) in rows {
         let cells = [
             csv_cell(&settings::invoice_number(&s, id)),
             csv_cell(&date),
@@ -416,6 +417,8 @@ async fn invoices_csv(State(app): State<App>, Admin(_): Admin, Path(month): Path
             csv_cell(paid_at.as_deref().unwrap_or("")),
             csv_cell(gateway.as_deref().unwrap_or("")),
             csv_cell(&cancels.map(|c| settings::invoice_number(&s, c)).unwrap_or_default()),
+            // For the One-Stop-Shop return: VAT by the client's country.
+            csv_cell(country.as_deref().unwrap_or("")),
         ];
         csv += &cells.join(sep);
         csv += "\r\n";
@@ -845,6 +848,9 @@ async fn settings_form(State(app): State<App>, Admin(user): Admin) -> Page {
 async fn settings_save(State(app): State<App>, Admin(user): Admin, Form(form): Form<HashMap<String, String>>) -> Page {
     if let Some(rate) = form.get("tax_rate") {
         parse_cents(rate).filter(|bp| *bp <= 10_000).ok_or_else(|| bad(tr("Please enter the VAT rate as a number, e.g. 19.")))?;
+    }
+    if form.get("oss_rates").is_some_and(|rates| settings::oss_rates(rates).is_none()) {
+        return Err(bad(tr("Please enter the One-Stop-Shop rates as one country and rate per line, e.g. FR 20.")));
     }
     // shortcut: numbers are prefix + id and not stored, so the prefix is fixed once an invoice
     // exists; store the number on the invoice when someone wants a new prefix per year.

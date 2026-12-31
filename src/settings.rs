@@ -44,6 +44,7 @@ pub const DEFS: &[Def] = &[
     def("tax_id", key("Tax number / VAT ID"), "", Kind::Text),
     def("small_business", key("Small business without VAT (German Kleinunternehmerregelung, § 19 UStG)"), "0", Kind::YesNo),
     def("tax_rate", key("VAT rate in % (ignored for small businesses)"), "19", Kind::Text),
+    def("oss_rates", key("VAT rates for consumers in other EU countries (One-Stop-Shop), one per line: country rate, e.g. FR 20 (empty = off)"), "", Kind::Area),
     def("invoice_prefix", key("Invoice number prefix"), "RE-", Kind::Text),
     def("invoice_footer", key("Footer text on invoices"), "", Kind::Area),
     def("legal_links", key("Legal pages, one per line: label url (shown on every page; orders need consent)"), "", Kind::Area),
@@ -105,6 +106,25 @@ pub fn small_business(s: &Settings) -> bool {
 }
 
 /// VAT rate in basis points: "19" -> 1900. Zero for small businesses, whatever the rate says.
+/// The lines of the `oss_rates` setting as (country, rate in basis points); None if a line is not
+/// "FR 20".
+pub fn oss_rates(text: &str) -> Option<Vec<(String, i64)>> {
+    let line = |line: &str| {
+        let (country, rate) = line.split_once(char::is_whitespace)?;
+        let plain = country.len() == 2 && country.bytes().all(|b| b.is_ascii_alphabetic());
+        Some((country.to_ascii_uppercase(), crate::parse_cents(rate.trim()).filter(|bp| plain && *bp <= 10_000)?))
+    };
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(line).collect()
+}
+
+/// The VAT rate for a client in this country: the country's own if the One-Stop-Shop rates list
+/// it and it is not the company's country, else the company's rate.
+pub fn tax_rate_for(s: &Settings, country: &str) -> i64 {
+    let abroad = !small_business(s) && !country.eq_ignore_ascii_case(s["company_country"].trim());
+    let listed = oss_rates(&s["oss_rates"]).unwrap_or_default().into_iter().find(|(c, _)| abroad && c.eq_ignore_ascii_case(country));
+    listed.map_or_else(|| tax_rate_bp(s), |(_, bp)| bp)
+}
+
 pub fn tax_rate_bp(s: &Settings) -> i64 {
     if small_business(s) { 0 } else { crate::parse_cents(&s["tax_rate"]).unwrap_or(0) }
 }

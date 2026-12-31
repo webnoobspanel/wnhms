@@ -728,12 +728,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 let Some(target) = mail::valid_target(target).filter(|target| *target != address) else {
                     return Err(say("\"{}\" is no address mail can be forwarded to (expected e.g. kim@example.com, and not the address itself)", &[target.trim()]));
                 };
-                mail::forward(sys, cfg, user, &address, &target)?;
+                mail::forward(sys, cfg, user, &address, &target, mail::most(&svc.config))?;
                 data[&address] = json!(format!("→ {target}"));
             } else {
                 // The service page lists each mailbox with its password, like the other logins.
                 let password = password()?;
-                mail::set(sys, cfg, user, &address, &password, svc.custom_action == "add-mailbox")?;
+                mail::set(sys, cfg, user, &address, &password, svc.custom_action == "add-mailbox", mail::most(&svc.config))?;
                 data[&address] = json!(password);
                 data["Mail server (user name: the address)"] = json!(format!("{}, IMAP 993, SMTP 587", cfg.public_host));
             }

@@ -619,8 +619,10 @@ async fn client(State(app): State<App>, Staff(user): Staff, Path(id): Path<i64>)
         sqlx::query_scalar("SELECT totp_secret != '' FROM users WHERE id = ?").bind(id).fetch_one(&app.db).await?;
     let credits: Vec<(i64, String, String)> =
         sqlx::query_as("SELECT amount_cents, note, created_at FROM credits WHERE user_id = ? ORDER BY id DESC LIMIT 20").bind(id).fetch_all(&app.db).await?;
+    let last_login: String = sqlx::query_scalar("SELECT last_login_at FROM users WHERE id = ?").bind(id).fetch_one(&app.db).await?;
     let ctx = context! {
         two_factor,
+        last_login,
         credits => Serde(credits),
         credit_cents => billing::credit_balance(&app.db, id).await?,
         products => Serde(products),

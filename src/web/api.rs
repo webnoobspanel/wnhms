@@ -21,6 +21,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/invoices", get(invoice_list))
         .route("/api/v1/tickets", get(tickets))
         .route("/api/v1/orders", post(order))
+        .route("/api/v1/clients/{id}/credit", post(client_credit))
         .route("/api/v1/invoices/{id}/paid", post(invoice_paid))
         .route("/api/v1/invoices/{id}/cancel", post(invoice_cancel))
         .route("/api/v1/invoices/{id}/refund", post(invoice_refund))
@@ -173,6 +174,36 @@ struct NewOrder {
 async fn order(State(app): State<App>, Token(user): Token, Json(form): Json<NewOrder>) -> Api {
     let invoice_id = super::admin::order_for(&app, &user, form.client_id, form.product_id, &form.label, &form.options).await?;
     ok(json!({ "invoice_id": invoice_id }))
+}
+
+#[derive(Deserialize)]
+struct Credit {
+    /// Negative takes credit back out.
+    cents: i64,
+    note: String,
+}
+
+/// Books money a client paid in advance, for a payment system of your own. Never below zero.
+async fn client_credit(State(app): State<App>, Token(user): Token, Path(id): Path<i64>, Json(form): Json<Credit>) -> Api {
+    if form.cents == 0 || form.note.trim().is_empty() {
+        return Err(super::bad("cents must not be 0 and note must not be empty").into());
+    }
+    sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    // One statement checks and books, so two requests at once cannot take the balance below zero.
+    let booked = sqlx::query(
+        "INSERT INTO credits (user_id, amount_cents, note)
+         SELECT ?3, ?1, ?2 WHERE (SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = ?3) + ?1 >= 0",
+    )
+    .bind(form.cents)
+    .bind(form.note.trim())
+    .bind(id)
+    .execute(&app.db)
+    .await?;
+    if booked.rows_affected() == 0 {
+        return Err(super::bad("the client does not have that much credit").into());
+    }
+    crate::log(&app.db, Some(user.id), &crate::logf("Credit of client #{} changed by {}", &[&id.to_string(), &crate::i18n::money(&crate::i18n::default(), form.cents)])).await?;
+    ok(json!({ "client_id": id, "credit_cents": billing::credit_balance(&app.db, id).await? }))
 }
 
 async fn invoice_status(app: &App, id: i64) -> Api {

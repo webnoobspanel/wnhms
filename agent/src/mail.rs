@@ -15,12 +15,17 @@ use anyhow::{bail, Context, Result};
 /// First line of the file of an account whose mailboxes take mail but let nobody log in.
 const SUSPENDED: &str = "# suspended";
 
-// shortcut: one limit for every plan, make it a product option once plans differ in it.
 const MOST: usize = 200;
 
-fn full(boxes: &[(String, String)]) -> Result<()> {
-    if boxes.len() >= MOST {
-        return Err(say("An account holds at most {} addresses", &[&MOST.to_string()]));
+/// How many addresses the plan allows: `{"mail_addresses": 5}` in the product's module
+/// configuration, else 200.
+pub fn most(config: &serde_json::Value) -> usize {
+    config["mail_addresses"].as_u64().map_or(MOST, |n| n as usize)
+}
+
+fn full(boxes: &[(String, String)], most: usize) -> Result<()> {
+    if boxes.len() >= most {
+        return Err(say("An account holds at most {} addresses", &[&most.to_string()]));
     }
     Ok(())
 }
@@ -126,7 +131,7 @@ pub fn addresses(sys: &mut impl System, cfg: &Config, user: &str) -> Vec<String>
 }
 
 /// Creates the mailbox, or with `new` false gives an existing one this password.
-pub fn set(sys: &mut impl System, cfg: &Config, user: &str, address: &str, password: &str, new: bool) -> Result<()> {
+pub fn set(sys: &mut impl System, cfg: &Config, user: &str, address: &str, password: &str, new: bool, most: usize) -> Result<()> {
     let (mut boxes, suspended) = load(sys, cfg, user);
     let at = boxes.iter().position(|(a, _)| a == address);
     let forwarding = at.is_some_and(|at| boxes[at].1.starts_with('>'));
@@ -139,7 +144,7 @@ pub fn set(sys: &mut impl System, cfg: &Config, user: &str, address: &str, passw
     match at {
         Some(at) => boxes[at].1 = hash,
         None => {
-            full(&boxes)?;
+            full(&boxes, most)?;
             boxes.push((address.to_owned(), hash))
         }
     }
@@ -147,12 +152,12 @@ pub fn set(sys: &mut impl System, cfg: &Config, user: &str, address: &str, passw
 }
 
 /// Makes `address` a forwarding address: its mail goes on to `target`, anywhere, and is not kept.
-pub fn forward(sys: &mut impl System, cfg: &Config, user: &str, address: &str, target: &str) -> Result<()> {
+pub fn forward(sys: &mut impl System, cfg: &Config, user: &str, address: &str, target: &str, most: usize) -> Result<()> {
     let (mut boxes, suspended) = load(sys, cfg, user);
     if boxes.iter().any(|(a, _)| a == address) {
         return Err(say("The address {} already exists", &[address]));
     }
-    full(&boxes)?;
+    full(&boxes, most)?;
     boxes.push((address.to_owned(), format!(">{target}")));
     store(sys, cfg, user, &boxes, suspended)
 }
@@ -201,6 +206,12 @@ mod tests {
     #[test]
     fn an_account_has_room_for_a_limited_number_of_addresses() {
         let boxes = vec![(String::new(), String::new()); super::MOST];
-        assert!(super::full(&boxes[1..]).is_ok() && super::full(&boxes).is_err());
+        let plan = |config| super::most(&config);
+        assert!(super::full(&boxes[1..], plan(serde_json::json!({}))).is_ok() && super::full(&boxes, plan(serde_json::json!({}))).is_err());
+        // A plan with its own number; a number that is none leaves the usual limit.
+        assert!(super::full(&boxes[..4], plan(serde_json::json!({ "mail_addresses": 5 }))).is_ok());
+        assert!(super::full(&boxes[..5], plan(serde_json::json!({ "mail_addresses": 5 }))).is_err());
+        assert!(super::full(&boxes[..1], plan(serde_json::json!({ "mail_addresses": 0 }))).is_err());
+        assert_eq!(plan(serde_json::json!({ "mail_addresses": "many" })), super::MOST);
     }
 }

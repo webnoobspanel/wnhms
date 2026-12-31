@@ -74,7 +74,18 @@ impl FromRequestParts<App> for Token {
         .fetch_optional(&app.db)
         .await
         .map_err(Error::from)?;
-        user.map(Token).ok_or_else(denied)
+        let user = user.ok_or_else(denied)?;
+        if parts.method != axum::http::Method::GET {
+            let read_only: bool = sqlx::query_scalar("SELECT read_only FROM api_tokens WHERE token_hash = ?")
+                .bind(sha256_hex(token.unwrap_or_default()))
+                .fetch_one(&app.db)
+                .await
+                .map_err(Error::from)?;
+            if read_only {
+                return Err(ApiError(StatusCode::FORBIDDEN, "this token may only read".into()));
+            }
+        }
+        Ok(Token(user))
     }
 }
 

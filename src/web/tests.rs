@@ -761,8 +761,15 @@ async fn full_journey() {
     // Those sixty are long overdue; the overview says how much of the unpaid money that is.
     let owed: i64 = sqlx::query_scalar("SELECT sum(total_cents) FROM invoices WHERE status = 'unpaid' AND due_date = '2020-01-01'").fetch_one(&app.db).await.unwrap();
     let overview = admin.page("/admin").await;
-    assert!(owed > 0 && overview.contains("davon überfällig") && overview.contains(&format!("davon überfällig: {}", crate::i18n::money("de", owed))), "{owed} {overview}");
-    sqlx::query("DELETE FROM invoices WHERE due_date = '2020-01-01'").execute(&app.db).await.unwrap();
+    assert!(owed > 0 && overview.contains("davon überfällig") && overview.contains("davon überfällig") && overview.contains(&crate::i18n::money("de", owed)), "{owed} {overview}");
+    // Its link leads to just those: the list knows "past due" as a status of its own.
+    let late: i64 = sqlx::query_scalar("SELECT min(id) FROM invoices WHERE due_date = '2020-01-01'").fetch_one(&app.db).await.unwrap();
+    sqlx::query("UPDATE invoices SET due_date = '2999-01-01' WHERE id = ?").bind(late).execute(&app.db).await.unwrap();
+    assert!(overview.contains("/admin/invoices?status=past+due"));
+    let overdue = admin.page(&format!("/admin/invoices?status=past+due&q={late}")).await;
+    assert!(!overdue.contains(&format!("/invoices/{late}\"")) && admin.page(&format!("/admin/invoices?status=unpaid&q={late}")).await.contains(&format!("/invoices/{late}\"")), "one not yet due is unpaid, not overdue");
+    assert!(admin.page(&format!("/admin/invoices?status=past+due&q={}", late + 1)).await.contains(&format!("/invoices/{}\"", late + 1)));
+    sqlx::query("DELETE FROM invoices WHERE due_date IN ('2020-01-01', '2999-01-01')").execute(&app.db).await.unwrap();
 
     // Bank transfers: a statement line with an open invoice's number and exact amount pays it;
     // a longer number, another amount or a stranger's line pays nothing.

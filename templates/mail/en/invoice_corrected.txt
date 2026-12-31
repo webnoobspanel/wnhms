@@ -1,0 +1,11 @@
+Part of invoice {{ number }} is refunded
+
+Hello,
+
+we are giving back {{ amount_cents|money }} of invoice {{ number }}{% if to_credit %} to your credit with us{% endif %}. The reason: {{ reason }}
+
+The correction document is {{ document_number }}:
+
+{{ base_url }}/invoices/{{ document }}
+
+{{ site }}

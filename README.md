@@ -51,9 +51,31 @@ Choose it by name under `/admin/settings`. A file the theme does not have comes 
 built-in set, so a theme holds only what it changes and keeps working when webnoobs gains pages.
 Inside a theme, `{% extends "default/base.html" %}` reaches the built-in file of that name:
 `themes/forest` uses it to keep the page frame and add one style sheet with other colours. A
-`static/app.css` in a theme replaces the built-in style sheet altogether. Templates are read
+`static/app.css` in a theme replaces the built-in style sheet altogether. A theme's `locales/de.json`
+(or any other language, `en.json` for the English texts) changes the wording: it lists only the
+texts it rewords, with the English text as key like the files in `locales/`. The invoice PDF takes
+its colours and font sizes from `! ` lines in `invoice.pdf.txt` (`! color 0.08 0.2 0.17`,
+`! rule …`, `! title 19`, `! text 10`); its typeface is Helvetica and it carries no images. Templates are read
 once; restart the server after editing them. The e-invoice file is not themed: its format is
 fixed by the standard.
+
+What a theme author works with:
+
+| File | What it is |
+|---|---|
+| `base.html` | The frame of every page: navigation, language switch, legal links. Blocks: `title`, `head` (empty, for a theme's own style sheets and icons), `main` |
+| `store.html`, `order.html`, `cart.html` | The shop: products, the order form, the cart |
+| `auth.html`, `forgot.html`, `reset.html` | Log in, register, new password |
+| `dashboard.html`, `service.html`, `invoice.html`, `ticket.html`, `profile.html`, `cancel.html`, `news.html` | The client area |
+| `admin/*.html` | The administration; `admin/base.html` is its frame (block `admin`) |
+| `_macros.html` | Shared pieces: the pager and status filter of the list pages, the status badge |
+| `mail/<language>/*.txt` | The mails: the first line is the subject, the rest the text |
+| `invoice.pdf.txt` | The invoice PDF, as marked lines (see the head of `src/pdf.rs`) |
+
+Every page knows `site` (the company name), `user`, `theme`, `lang`, `languages` and
+`legal_links`. `{{ _("Text") }}` translates, `|money` formats cents, `|date` a date and `|label`
+translates a value such as a status. The built-in files show which values each page gets; copy
+one into the theme and change it. Templates are [MiniJinja](https://docs.rs/minijinja) (Jinja2 syntax).
 
 ## Configuration
 
@@ -63,7 +85,7 @@ Process settings come from the environment:
 |---|---|---|
 | `DATABASE_URL` | `sqlite://webnoobs.db` | SQLite database file, created on first start |
 | `BIND` | `127.0.0.1:8080` | Address to listen on |
-| `BASE_URL` | `http://<BIND>` | Public origin. Must match what browsers use, or form posts are refused (CSRF check). With `https://` the session cookie is marked Secure |
+| `BASE_URL` | `http://<BIND>` | Public origin, used in links in mails. Form posts are accepted from it and from the host a request itself names; other origins are refused (CSRF check). With `https://` the session cookie is marked Secure |
 | `TEMPLATE_DIR` | `templates` | The built-in templates |
 | `THEME_DIR` | `themes` | Where themes live (see "Themes") |
 | `STATIC_DIR` | `static` | Stylesheet and fonts |

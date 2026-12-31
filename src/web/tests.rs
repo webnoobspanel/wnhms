@@ -100,11 +100,16 @@ async fn full_journey() {
     assert_eq!(admin.send("POST", "/admin/settings", "tax_rate=viel", None).await.status, StatusCode::BAD_REQUEST);
     // A theme changes what it overrides (here the page frame and one style sheet), the rest stays.
     assert!(!admin.page("/admin").await.contains("theme.css") && admin.status("GET", "/static/theme.css").await == StatusCode::NOT_FOUND);
+    assert!(admin.page("/admin/settings").await.contains("<option >forest</option>"));
     admin.post("/admin/settings", "theme=forest").await;
+    assert!(admin.page("/admin/settings").await.contains("<option selected>forest</option>"));
     let themed = admin.page("/admin").await;
     assert!(themed.contains("/static/theme.css?t=forest") && themed.contains("/static/app.css?t=forest") && themed.contains("Acme Hosting"));
     assert!(admin.page("/static/theme.css").await.contains("--ink") && admin.page("/static/app.css").await.contains(".rail"));
+    // The theme's own wording replaces ours, in the languages it names; the rest stays.
+    assert!(themed.contains("Kundenportal") && !themed.contains("Kundenbereich") && themed.contains("Rechnungen"));
     admin.post("/admin/settings", "theme=").await;
+    assert!(admin.page("/admin").await.contains("Kundenbereich"));
     for broken in ["tax_rate=1000", "mail_from=nobody", "smtp_url=nonsense", "theme=nope", "theme=..%2Fstatic"] {
         assert_eq!(admin.send("POST", "/admin/settings", broken, None).await.status, StatusCode::BAD_REQUEST, "{broken}");
     }
@@ -330,7 +335,7 @@ async fn full_journey() {
     buddy.send("POST", "/lang/de-du", "", Some("http://test")).await;
     buddy.post("/register", "name=Jo&email=jo%40x.de&password=supersecret1").await;
     let dashboard = buddy.page("/dashboard").await;
-    assert!(dashboard.contains("Du hast noch keine Dienste.") && dashboard.contains("Kundenbereich") && dashboard.contains("<html lang=\"de\">"));
+    assert!(dashboard.contains("Du hast noch keine Dienste.") && dashboard.contains("Abmelden") && dashboard.contains("<html lang=\"de\">"));
     let welcome: String = sqlx::query_scalar("SELECT body FROM emails WHERE to_addr = 'jo@x.de'").fetch_one(&app.db).await.unwrap();
     assert!(welcome.contains("dein Kundenkonto"), "{welcome}");
 
@@ -559,7 +564,7 @@ async fn full_journey() {
     assert_eq!(left, (format!("closed-{lea}@invalid"), format!("#{lea}"), 0, 0));
     assert!(admin.page(&format!("/invoices/{bill}")).await.contains("Lea Weg"), "the invoice keeps who it was written to");
     let mut again = Browser::new(&app);
-    assert!(!again.send("POST", "/login", "email=lea%40x.de&password=supersecret1", None).await.body.contains("Kundenbereich"));
+    assert!(!again.send("POST", "/login", "email=lea%40x.de&password=supersecret1", None).await.body.contains("Abmelden"));
     assert_eq!(again.post("/register", "name=Lea&email=lea%40x.de&password=supersecret1").await, "/dashboard", "the address is free again");
     assert_eq!((kim_email, kim_password), sqlx::query_as("SELECT email, password_hash FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap());
 

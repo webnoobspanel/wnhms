@@ -94,6 +94,19 @@ pub fn theme_dir(theme: &str) -> Option<std::path::PathBuf> {
     Some(std::path::Path::new(&var("THEME_DIR", "themes")).join(theme)).filter(|dir| plain && dir.is_dir())
 }
 
+/// The themes there are, by name.
+pub fn themes() -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(var("THEME_DIR", "themes"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| theme_dir(name).is_some())
+        .collect();
+    names.sort();
+    names
+}
+
 impl App {
     /// A template in the look the admin chose (setting `theme`).
     pub fn template(&self, s: &settings::Settings, name: &str) -> Result<minijinja::Template<'_, '_>, minijinja::Error> {
@@ -172,6 +185,8 @@ async fn main() -> Result<()> {
         tpl: Arc::new(templates()),
         base_url: var("BASE_URL", &format!("http://{bind}")).trim_end_matches('/').into(),
     };
+
+    i18n::set_theme(theme_dir(settings::load(&app.db).await?["theme"].trim()));
 
     let args: Vec<String> = env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {

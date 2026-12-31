@@ -383,9 +383,9 @@ async fn service(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
         sqlx::query_scalar("SELECT coalesce(group_concat(json_extract(value, '$.name'), ', '), '') FROM services s, json_each(s.options) WHERE s.id = ?").bind(id).fetch_one(&app.db).await?;
     let price_plain = format!("{}.{:02}", service.price_cents / 100, service.price_cents % 100);
     // For the admin: which module (server) looks after this service, and where it could go.
-    let module: String = sqlx::query_scalar("SELECT module FROM services WHERE id = ?").bind(id).fetch_one(&app.db).await?;
+    let (module, grace_until): (String, String) = sqlx::query_as("SELECT module, grace_until FROM services WHERE id = ?").bind(id).fetch_one(&app.db).await?;
     let modules = if user.is_admin { super::admin::modules(&app, &settings::load(&app.db).await?) } else { vec![] };
-    let ctx = context! { actions => Serde(actions), data => Serde(data), has_password, options, plans => Serde(plans), service => Serde(&service), price_plain, module, modules };
+    let ctx = context! { actions => Serde(actions), data => Serde(data), has_password, options, plans => Serde(plans), service => Serde(&service), price_plain, module, modules, grace_until };
     render(&app, "service.html", Some(&user), ctx).await
 }
 

@@ -173,6 +173,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
   gets a mail, and the ticket stays whose turn it was.
 - The admin can set a running service's price and next due date by hand (a negotiated price, a
   free month as goodwill).
+- A promise to wait: on a service the admin sets a day until which an unpaid invoice neither
+  suspends nor terminates it (a client who has promised to pay); reminders still go out.
 - Support staff role: answers all tickets and looks clients up, but cannot open services (logins),
   invoices, settings or anything else of the administration.
 - Team notes on a client (part of the client's data export).

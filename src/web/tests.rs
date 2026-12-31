@@ -544,6 +544,13 @@ async fn full_journey() {
     assert!(admin.page("/admin/cancellations").await.contains("Wieder öffnen"));
     assert_eq!(client.send("GET", "/admin/cancellations", "", None).await.status, StatusCode::FORBIDDEN);
 
+    // The admin's promise to wait on a service: a date or nothing, and the page shows it.
+    assert_eq!(admin.send("POST", "/admin/services/1/grace", "until=soon", Some("http://test")).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(client.send("POST", "/admin/services/1/grace", "until=2027-01-31", Some("http://test")).await.status, StatusCode::FORBIDDEN);
+    admin.post("/admin/services/1/grace", "until=2027-01-31").await;
+    assert!(admin.page("/services/1").await.contains("name=\"until\" value=\"2027-01-31\""));
+    assert!(!client.page("/services/1").await.contains("name=\"until\""));
+    admin.post("/admin/services/1/grace", "until=").await;
     // Support staff: tickets and looking clients up, nothing else of the administration.
     let jo: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = 'jo3@x.de'").fetch_one(&app.db).await.unwrap();
     assert_eq!(buddy.status("GET", "/admin/tickets").await, StatusCode::FORBIDDEN);

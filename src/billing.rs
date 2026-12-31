@@ -857,6 +857,8 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     let overdue_sql = "SELECT DISTINCT s.id FROM services s
          JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id
          WHERE s.status = 'active' AND v.status = 'unpaid' AND v.due_date < date(?1, ?2)
+           -- not while the admin has promised to wait ('' sorts before every date)
+           AND s.grace_until < ?1
            -- not while a direct debit is to collect it: that wait is ours, not the client's
            AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
                 (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))";
@@ -870,7 +872,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
             app,
             "SELECT DISTINCT s.id FROM services s
              JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id
-             WHERE s.status = 'suspended' AND v.status = 'unpaid' AND v.due_date < date(?1, ?2)",
+             WHERE s.status = 'suspended' AND v.status = 'unpaid' AND v.due_date < date(?1, ?2) AND s.grace_until < ?1",
             today,
             &format!("-{terminate_days} days"),
         )
@@ -1163,6 +1165,11 @@ mod tests {
         run(&app, "2026-02-15").await.unwrap(); // no duplicate
         assert_eq!(count(&app, "SELECT count(*) FROM invoices").await, 2);
 
+        // The admin's promise to wait holds through its last day, then the run suspends as usual.
+        sqlx::query("UPDATE services SET grace_until = '2026-03-10'").execute(&app.db).await.unwrap();
+        run(&app, "2026-03-10").await.unwrap();
+        assert_eq!(service(&app).await.0, "active");
+        sqlx::query("UPDATE services SET grace_until = ''").execute(&app.db).await.unwrap();
         run(&app, "2026-03-07").await.unwrap(); // 7 days overdue: still tolerated
         assert_eq!(service(&app).await.0, "active");
         assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE subject LIKE '%eminder%'").await, 2);

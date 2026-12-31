@@ -298,6 +298,16 @@ async fn full_journey() {
     assert_eq!(unpaid["rows"][0]["total_cents"], 1190);
     let paid = script.send("POST", "/api/v1/invoices/5/paid", "", None).await;
     assert_eq!((paid.status, paid.body.as_str()), (StatusCode::OK, r#"{"id":5,"status":"paid"}"#));
+    // A client made through the API: no password, so no login until they set one.
+    let made = script.send("POST", "/api/v1/clients", r#"{"name": "Ada", "email": "ada@x.de", "country": "at"}"#, None).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let ada: i64 = serde_json::from_str::<serde_json::Value>(&made.body).unwrap()["client_id"].as_i64().unwrap();
+    assert_eq!(sqlx::query_scalar::<_, String>("SELECT country FROM users WHERE id = ?").bind(ada).fetch_one(&app.db).await.unwrap(), "AT");
+    for bad in [r#"{"name": "Ada", "email": "ada@x.de"}"#, r#"{"name": "", "email": "b@x.de"}"#, r#"{"name": "B", "email": "nope"}"#, r#"{"name": "B", "email": "b@x.de", "country": "Austria"}"#, r#"{"name": "B", "email": "b@x.de", "lang": "xx"}"#] {
+        assert_eq!(script.send("POST", "/api/v1/clients", bad, None).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(stranger.send("POST", "/api/v1/clients", r#"{"name": "C", "email": "c@x.de"}"#, None).await.status, StatusCode::UNAUTHORIZED);
+    assert!(matches!(crate::auth::check_login(&app, "ada@x.de", "api", "").await.unwrap(), crate::auth::Login::Wrong));
     let too_much = script.send("POST", "/api/v1/invoices/5/refund-part", r#"{"cents": 1191, "reason": "Outage"}"#, None).await;
     assert!(too_much.status == StatusCode::BAD_REQUEST && too_much.body.contains("error"), "{}", too_much.body);
     let part = script.send("POST", "/api/v1/invoices/5/refund-part", r#"{"cents": 300, "reason": "Outage"}"#, None).await;

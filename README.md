@@ -152,6 +152,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
 - Reverse charge for EU business clients: they enter their VAT ID, you check it and switch it
   on for that client; their invoices are then net, without VAT, with the required note. (Shop
   prices stay gross for everyone.)
+- A product can have a stock (say, the ten servers you have): each order takes one, the shop shows
+  "Sold out" at zero, and an order cancelled unpaid gives its piece back.
 - Clients change a running service's plan themselves: an upgrade is billed pro rata and starts
   when paid, a downgrade starts at once. They can also change their email address (the new one
   confirms itself through a mailed link).

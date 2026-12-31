@@ -30,6 +30,7 @@ Lists come newest first, 50 per page. `status` and `client` are optional filters
 subject), or its number (`q=RE-00012` and `q=12` both find invoice 12). Money is in
 cents (`total_cents`), dates are ISO text (`2026-01-31`). Invoices carry the printed number in
 `number`; a cancellation document has `cancels` set to the invoice it cancels.
+A product's `stock` says how many more can be ordered; `-1` means no limit.
 
 ## Changing
 

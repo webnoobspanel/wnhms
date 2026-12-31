@@ -204,6 +204,8 @@ pub struct Product {
     pub setup_cents: i64,
     /// Heading in the shop; '' = none.
     pub category: String,
+    /// How many more can be ordered; -1 = no limit.
+    pub stock: i64,
 }
 
 #[derive(Serialize, FromRow)]

@@ -756,6 +756,8 @@ struct ProductForm {
     setup: String,
     #[serde(default)]
     category: String,
+    #[serde(default)]
+    stock: String,
     active: Option<String>,
 }
 
@@ -767,6 +769,8 @@ async fn save_product(app: &App, actor: i64, id: Option<i64>, form: ProductForm)
     if form.name.trim().is_empty() || !billing::CYCLES.contains(&form.cycle.as_str()) {
         return Err(bad(tr("Name or billing cycle is invalid.")));
     }
+    let stock: i64 = if form.stock.trim().is_empty() { Some(-1) } else { form.stock.trim().parse().ok().filter(|n| (0..1_000_000).contains(n)) }
+        .ok_or_else(|| bad(tr("Stock must be a whole number, or empty for no limit.")))?;
     let s = settings::load(&app.db).await?;
     if !modules(app, &s).contains(&form.module) {
         return Err(bad(tr("Unknown provisioning module.")));
@@ -777,10 +781,10 @@ async fn save_product(app: &App, actor: i64, id: Option<i64>, form: ProductForm)
     }
     // Existing services keep their own price; only new orders and the shop see the change.
     sqlx::query(
-        "INSERT INTO products (id, name, description, price_cents, cycle, module, config, active, ask, setup_cents, category)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        "INSERT INTO products (id, name, description, price_cents, cycle, module, config, active, ask, setup_cents, category, stock)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT (id) DO UPDATE SET name = ?2, description = ?3, price_cents = ?4, cycle = ?5,
-             module = ?6, config = ?7, active = ?8, ask = ?9, setup_cents = ?10, category = ?11",
+             module = ?6, config = ?7, active = ?8, ask = ?9, setup_cents = ?10, category = ?11, stock = ?12",
     )
     .bind(id)
     .bind(form.name.trim())
@@ -793,6 +797,7 @@ async fn save_product(app: &App, actor: i64, id: Option<i64>, form: ProductForm)
     .bind(form.ask.trim())
     .bind(setup)
     .bind(form.category.trim())
+    .bind(stock)
     .execute(&app.db)
     .await?;
     crate::log(&app.db, Some(actor), &logf("Product {} saved", &[form.name.trim()])).await?;

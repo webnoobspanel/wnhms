@@ -94,8 +94,16 @@ async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
             }
         }
     }
+    // A browser gets refusals as a page in the site's look; programs (the API, webhooks) get the bare text.
+    let browser = !req.uri().path().starts_with("/api/")
+        && req.headers().get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|accept| accept.contains("text/html"));
+    let headers = req.headers().clone();
     // Everything below (handlers, templates, error texts) reads the language from this scope.
-    let mut res = i18n::scope(lang, next.run(req)).await;
+    let mut res = i18n::scope(lang, async {
+        let res = next.run(req).await;
+        if browser { error_page(&app, &headers, res).await } else { res }
+    })
+    .await;
     for (name, value) in [
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::X_FRAME_OPTIONS, "DENY"),
@@ -106,6 +114,34 @@ async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
         res.headers_mut().insert(name, HeaderValue::from_static(value));
     }
     res
+}
+
+/// Turns a refusal that is one line of text into the `error.html` page; anything else passes.
+async fn error_page(app: &App, headers: &header::HeaderMap, res: Response) -> Response {
+    // An address nobody answers comes back without any content.
+    let plain = res.headers().get(header::CONTENT_TYPE).is_none_or(|kind| kind.as_bytes().starts_with(b"text/plain"));
+    if !plain || !(res.status().is_client_error() || res.status().is_server_error()) {
+        return res;
+    }
+    let status = res.status();
+    let message = match axum::body::to_bytes(res.into_body(), 64 * 1024).await {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(_) => String::new(),
+    };
+    let message = match status {
+        _ if !message.is_empty() => message,
+        StatusCode::NOT_FOUND => tr("Not found"),
+        _ => status.canonical_reason().unwrap_or_default().to_owned(),
+    };
+    let user = crate::auth::current_user(app, headers).await.ok().flatten();
+    match render(app, "error.html", user.as_ref(), context! { message => &message, status => status.as_u16() }).await {
+        Ok(mut page) => {
+            *page.status_mut() = status;
+            page
+        }
+        // The page itself failed (the database is gone, a theme's template is broken): the bare text.
+        Err(_) => (status, message).into_response(),
+    }
 }
 
 /// Remembers the visitor's language choice in a cookie (and on their account, for mails),

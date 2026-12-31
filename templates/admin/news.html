@@ -5,13 +5,23 @@
 <table>
   {% for id, title, created_at in posts %}
   <tr><td>{{ created_at[:10]|date }}</td><td>{{ title }}</td>
-    <td><form class="inline" method="post" action="/admin/news/{{ id }}/delete"><button class="quiet">{{ _("Delete") }}</button></form></td></tr>
+    <td><a href="/admin/news/{{ id }}">{{ _("Change") }}</a>
+      <form class="inline" method="post" action="/admin/news/{{ id }}/delete"><button class="quiet">{{ _("Delete") }}</button></form></td></tr>
   {% else %}<tr><td>{{ _("No news yet.") }}</td></tr>{% endfor %}
 </table>
+{% if edit %}
+<h2>{{ _("Change this post") }}</h2>
+<form class="stack" method="post" action="/admin/news/{{ edit[0] }}">
+  <label>{{ _("Subject") }} <input name="title" value="{{ edit[1] }}" required maxlength="150"></label>
+  <label>{{ _("Message") }} <textarea name="body" rows="8" required>{{ edit[2] }}</textarea></label>
+  <p class="actions"><button>{{ _("Save") }}</button> <a href="/admin/news">{{ _("Leave as it is") }}</a></p>
+</form>
+{% else %}
 <h2>{{ _("Write a post") }}</h2>
 <form class="stack" method="post">
   <label>{{ _("Subject") }} <input name="title" required maxlength="150"></label>
   <label>{{ _("Message") }} <textarea name="body" rows="8" required></textarea></label>
   <button>{{ _("Publish") }}</button>
 </form>
+{% endif %}
 {% endblock %}

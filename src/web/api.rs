@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/api/v1/clients", get(clients))
+        .route("/api/v1/clients", get(clients).post(new_client))
         .route("/api/v1/products", get(products))
         .route("/api/v1/services", get(services))
         .route("/api/v1/invoices", get(invoice_list))
@@ -100,6 +100,52 @@ async fn invoice_list(State(app): State<App>, _: Token, Query(q): Query<ListQuer
 
 async fn tickets(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -> Api {
     ok(list::<Ticket>(&app.db, TICKETS, q.client, &q).await?)
+}
+
+#[derive(Deserialize)]
+struct NewClient {
+    name: String,
+    email: String,
+    #[serde(default)]
+    company: String,
+    #[serde(default)]
+    address: String,
+    #[serde(default)]
+    vat_id: String,
+    #[serde(default)]
+    country: String,
+    #[serde(default)]
+    lang: String,
+}
+
+/// Creates a client, for a sign-up form on your own site or a move from another system. Like an
+/// imported client it has no password: the client sets one through "forgot password", which
+/// also proves the address is theirs.
+async fn new_client(State(app): State<App>, Token(user): Token, Json(form): Json<NewClient>) -> Api {
+    let (name, email) = (form.name.trim(), form.email.trim());
+    if !email.contains('@') || email.chars().any(char::is_whitespace) || name.is_empty() {
+        return Err(super::bad("a client needs a name and an email address").into());
+    }
+    let country = crate::einvoice::country(&form.country).ok_or_else(|| super::bad("the country must be a two-letter code such as AT"))?;
+    if !form.lang.is_empty() && !crate::i18n::supported(&form.lang) {
+        return Err(super::bad("unknown language").into());
+    }
+    let id: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO users (email, name, company, address, vat_id, lang, country, password_hash, email_verified)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'api', 1) ON CONFLICT (email) DO NOTHING RETURNING id",
+    )
+    .bind(email)
+    .bind(name)
+    .bind(form.company.trim())
+    .bind(form.address.trim())
+    .bind(form.vat_id.trim())
+    .bind(&form.lang)
+    .bind(country)
+    .fetch_optional(&app.db)
+    .await?;
+    let id = id.ok_or_else(|| super::bad("this email address is already registered"))?;
+    crate::log(&app.db, Some(user.id), &crate::logf("Client #{} created through the API", &[&id.to_string()])).await?;
+    ok(json!({ "client_id": id }))
 }
 
 #[derive(Deserialize)]

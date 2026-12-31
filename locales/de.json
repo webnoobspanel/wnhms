@@ -88,6 +88,7 @@
  "Changing the module applies to new orders. Running services stay with the module that created them.": "Eine Änderung des Moduls gilt für neue Bestellungen. Laufende Dienste bleiben bei dem Modul, das sie angelegt hat.",
  "Check your order": "Bestellung prüfen",
  "Client": "Kunde",
+ "Client #{} created through the API": "Kunde #{} über die API angelegt",
  "Client #{} edited": "Kunde #{} bearbeitet",
  "Client area": "Kundenbereich",
  "Client since {}": "Kunde seit {}",

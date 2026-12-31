@@ -668,6 +668,12 @@ async fn full_journey() {
     assert!(client.page("/profile").await.contains("value=\"buch@kk.de\""));
     let export: serde_json::Value = serde_json::from_str(&client.page("/profile/export").await).unwrap();
     assert_eq!(export["profile"]["invoice_email"], "buch@kk.de");
+    // The admin sees and changes it; a form without the field leaves it alone.
+    assert!(admin.page("/admin/clients/2").await.contains("value=\"buch@kk.de\""));
+    admin.post("/admin/clients/2", "name=Kim+K&email=kim%40x.de&company=KK+GmbH&address=Weg+1%0A50667+K%C3%B6ln").await;
+    assert!(client.page("/profile").await.contains("value=\"buch@kk.de\""));
+    admin.post("/admin/clients/2", "name=Kim+K&email=kim%40x.de&company=KK+GmbH&address=Weg+1%0A50667+K%C3%B6ln&invoice_email=fibu%40kk.de").await;
+    assert!(client.page("/profile").await.contains("value=\"fibu@kk.de\""));
     client.post("/profile", profile).await;
     assert!(client.page("/profile").await.contains("KK GmbH"));
     let open = admin.post("/admin/clients/2/invoice", "description=Offen&amount=1").await;

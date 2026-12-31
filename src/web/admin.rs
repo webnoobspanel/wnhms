@@ -267,6 +267,7 @@ pub struct Client {
     reverse_charge: bool,
     notes: String,
     is_support: bool,
+    invoice_email: String,
 }
 
 async fn client_list(State(app): State<App>, Staff(user): Staff, Query(q): Query<ListQuery>) -> Page {
@@ -281,7 +282,7 @@ async fn client_list(State(app): State<App>, Staff(user): Staff, Query(q): Query
 /// of a name, company or email address; empty lists everyone.
 pub async fn client_rows(db: &sqlx::SqlitePool, page: i64, search: &str) -> sqlx::Result<(Vec<Client>, bool)> {
     let mut rows: Vec<Client> = sqlx::query_as(
-        "SELECT id, email, name, company, address, is_admin, created_at, vat_id, buyer_reference, country, reverse_charge, notes, is_support FROM users
+        "SELECT id, email, name, company, address, is_admin, created_at, vat_id, buyer_reference, country, reverse_charge, notes, is_support, invoice_email FROM users
          WHERE ?1 = '' OR instr(lower(name || char(10) || company || char(10) || email), lower(?1)) > 0
          ORDER BY id DESC LIMIT ?2 OFFSET ?3",
     )
@@ -456,7 +457,7 @@ async fn token_delete(State(app): State<App>, Admin(user): Admin, Path(id): Path
 /// Support staff see this page too, without its forms (the template leaves them out).
 async fn client(State(app): State<App>, Staff(user): Staff, Path(id): Path<i64>) -> Page {
     let client: Client =
-        sqlx::query_as("SELECT id, email, name, company, address, is_admin, created_at, vat_id, buyer_reference, country, reverse_charge, notes, is_support FROM users WHERE id = ?")
+        sqlx::query_as("SELECT id, email, name, company, address, is_admin, created_at, vat_id, buyer_reference, country, reverse_charge, notes, is_support, invoice_email FROM users WHERE id = ?")
             .bind(id)
             .fetch_optional(&app.db)
             .await?
@@ -515,6 +516,8 @@ struct ClientForm {
     notes: String,
     #[serde(default)]
     is_support: Option<String>,
+    /// Left as it is when the form does not send it.
+    invoice_email: Option<String>,
 }
 
 async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ClientForm>) -> Page {
@@ -523,7 +526,8 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
         return Err(bad(tr("Please enter your name and a valid email address.")));
     }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;
-    let saved = sqlx::query("UPDATE users SET name = ?, email = ?, company = ?, address = ?, vat_id = ?, reverse_charge = ?, notes = ?, is_support = ?, buyer_reference = ?, country = ? WHERE id = ?")
+    let invoice_email = form.invoice_email.as_deref().map(super::client::invoice_email).transpose()?;
+    let saved = sqlx::query("UPDATE users SET name = ?, email = ?, company = ?, address = ?, vat_id = ?, reverse_charge = ?, notes = ?, is_support = ?, buyer_reference = ?, country = ?, invoice_email = coalesce(?, invoice_email) WHERE id = ?")
         .bind(name)
         .bind(email)
         .bind(form.company.trim())
@@ -534,6 +538,7 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
         .bind(form.is_support.is_some())
         .bind(form.buyer_reference.trim())
         .bind(country)
+        .bind(invoice_email)
         .bind(id)
         .execute(&app.db)
         .await;

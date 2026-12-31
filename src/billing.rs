@@ -134,9 +134,9 @@ fn describe(product: &str, label: &str) -> String {
     if label.is_empty() { product.into() } else { format!("{product} – {label}") }
 }
 
-/// The discount in percent a promo code gives right now, None if it is unknown, switched off or used up.
+/// The discount in percent a promo code gives right now, None if it is unknown, switched off, used up or over.
 pub async fn promo_percent(db: &SqlitePool, code: &str) -> Result<Option<i64>> {
-    Ok(sqlx::query_scalar("SELECT percent FROM promo_codes WHERE code = ? AND active AND (max_uses = 0 OR uses < max_uses)")
+    Ok(sqlx::query_scalar("SELECT percent FROM promo_codes WHERE code = ? AND active AND (max_uses = 0 OR uses < max_uses) AND (valid_until = '' OR valid_until >= date('now', 'localtime'))")
         .bind(code.trim())
         .fetch_optional(db)
         .await?)
@@ -224,7 +224,7 @@ pub async fn order_lines(app: &App, user_id: i64, lines: &[Line], today: &str, p
     if !promo.is_empty() {
         // Counting the use and reading the discount in one statement: a code can't be overused.
         let percent: i64 = sqlx::query_scalar(
-            "UPDATE promo_codes SET uses = uses + 1 WHERE code = ? AND active AND (max_uses = 0 OR uses < max_uses) RETURNING percent",
+            "UPDATE promo_codes SET uses = uses + 1 WHERE code = ? AND active AND (max_uses = 0 OR uses < max_uses) AND (valid_until = '' OR valid_until >= date('now', 'localtime')) RETURNING percent",
         )
         .bind(promo)
         .fetch_optional(&mut *tx)
@@ -1284,6 +1284,13 @@ mod order_tests {
         assert!(order(&app, 1, 1, "b.example", "2026-03-01", "START", &[]).await.is_err());
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM services WHERE label = 'b.example'").fetch_one(&app.db).await.unwrap();
         assert_eq!(left, 0, "a refused order leaves nothing behind");
+        // A code with an end is taken up to and on that day.
+        sqlx::query("INSERT INTO promo_codes (code, percent, valid_until) VALUES ('OVER', 10, date('now', 'localtime', '-1 day')), ('TODAY', 10, date('now', 'localtime'))")
+            .execute(&app.db).await.unwrap();
+        assert_eq!((promo_percent(&app.db, "OVER").await.unwrap(), promo_percent(&app.db, "TODAY").await.unwrap()), (None, Some(10)));
+        assert!(order(&app, 1, 1, "c.example", "2026-03-01", "OVER", &[]).await.is_err());
+        let uses: i64 = sqlx::query_scalar("SELECT uses FROM promo_codes WHERE code = 'OVER'").fetch_one(&app.db).await.unwrap();
+        assert_eq!(uses, 0);
         let free = order(&app, 1, 1, "c.example", "2026-03-01", "FREE", &[]).await.unwrap();
         let state: (String, String) = sqlx::query_as(
             "SELECT v.status, s.status FROM invoices v JOIN services s ON s.label = 'c.example' WHERE v.id = ?",

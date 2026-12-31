@@ -207,6 +207,16 @@ async fn full_journey() {
     assert_eq!(stranger.status("GET", "/tickets/1").await, StatusCode::NOT_FOUND);
     assert_eq!(stranger.send("POST", "/tickets/1", "body=Hi", None).await.status, StatusCode::NOT_FOUND);
     admin.post("/tickets/1", "body=Schon+erledigt").await;
+    // An internal note: the team sees it, the client does not, no mail, and the ticket stays answered.
+    let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap();
+    admin.post("/tickets/1", "body=Kunde+zahlt+nie&internal=1").await;
+    assert!(admin.page("/tickets/1").await.contains("Kunde zahlt nie"));
+    assert!(!client.page("/tickets/1").await.contains("Kunde zahlt nie") && !client.page("/tickets/1").await.contains("name=\"internal\""));
+    assert_eq!(mails, sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap());
+    // A client who sends the tick box along writes an ordinary message.
+    client.post("/tickets/1", "body=Nachfrage&internal=1").await;
+    assert!(client.page("/tickets/1").await.contains("Nachfrage"));
+    admin.post("/tickets/1", "body=Antwort").await;
     let ticket = client.page("/tickets/1").await;
     assert!(ticket.contains("beantwortet") && ticket.contains("Boss (Support)"));
     client.post("/tickets/1", "body=Danke&close=1").await;
@@ -522,6 +532,8 @@ async fn full_journey() {
     admin.post("/admin/settings", "reply_templates=DNS%0D%0ADie+Nameserver+lauten+ns1.x.de%0D%0A---%0D%0AGru%C3%9F%0D%0AViele+Gr%C3%BC%C3%9Fe%0D%0A%0D%0ADas+Team").await;
     let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM ticket_messages").fetch_one(&app.db).await.unwrap();
     let drafted = buddy.send("POST", "/tickets/1", "body=Hallo+Kim&template=1&insert=1", None).await;
+    assert!(!drafted.body.contains("name=\"internal\" value=\"1\" checked"));
+    assert!(buddy.send("POST", "/tickets/1", "body=x&template=1&insert=1&internal=1", None).await.body.contains("name=\"internal\" value=\"1\" checked"), "the tick survives inserting a template");
     assert!(drafted.status == StatusCode::OK && drafted.body.contains("Hallo Kim\n\nViele Grüße\n\nDas Team</textarea>"), "{}", drafted.body);
     assert_eq!(messages, sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ticket_messages").fetch_one(&app.db).await.unwrap());
     assert!(!client.page("/tickets/1").await.contains("Antwortbaustein"), "clients get no templates");

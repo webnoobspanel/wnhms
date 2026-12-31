@@ -1,8 +1,18 @@
 # webnoobs
 
+WNHMS, the WebNoobs Hosting Management System. Website: [webnoobs.com](https://webnoobs.com).
+
+> **Status: under active development. Not production-ready.** Use it in development, testing and
+> evaluation environments only. Do not run live billing, real customer data or live hosting on
+> it. Features, APIs and data formats may still change, there is no tagged release, and it has
+> had no independent security review.
+
 Billing and automation for hosting companies: clients, products, orders, invoices with VAT,
 recurring billing, payment gateways, support tickets and automatic provisioning. A free
 alternative to WHMCS, written in Rust. One binary, one SQLite file, no JavaScript.
+
+The separate control panel for domains, mail, databases and files is
+[webnoobspanel/panel](https://github.com/webnoobspanel/panel).
 
 The repository holds three crates:
 
@@ -181,7 +191,7 @@ the client last chose. The activity log and mails to the team use `DEFAULT_LANG`
 
 ## Extending
 
-There is a JSON API for automation: see `docs/api.md`. For production (systemd, reverse proxy,
+There is a JSON API for automation: see `docs/api.md`. For a server installation (systemd, reverse proxy,
 backups) see `docs/deploy.md`.
 
 Payment gateways and provisioning modules are plugins: see `docs/plugins.md`. Modules can also

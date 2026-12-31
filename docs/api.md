@@ -45,3 +45,12 @@ Example:
 
     curl -H "Authorization: Bearer $TOKEN" https://billing.example.com/api/v1/invoices?status=unpaid
     curl -X POST -H "Authorization: Bearer $TOKEN" https://billing.example.com/api/v1/invoices/45/paid
+
+## Credit
+
+`POST /api/v1/clients/12/credit` with `{"cents": 500, "note": "Prepaid by transfer"}` books credit
+for a client, for a payment system of your own. Negative `cents` take credit back out; the balance
+never goes below zero (`400`). The answer is `{"client_id": 12, "credit_cents": 500}`.
+
+    curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+         -d '{"cents": 500, "note": "Prepaid by transfer"}' https://billing.example.com/api/v1/clients/12/credit

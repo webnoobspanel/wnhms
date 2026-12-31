@@ -25,6 +25,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/invoices/{id}/refund", post(invoice_refund))
         .route("/admin/services", get(service_list))
         .route("/admin/services/{id}/billing", post(service_billing))
+        .route("/admin/services/{id}/grace", post(service_grace))
         .route("/admin/services/{id}/module", post(service_module))
         .route("/admin/services/{id}/{action}", post(service_action))
         .route("/admin/tickets", get(ticket_list))
@@ -224,6 +225,26 @@ async fn service_billing(State(app): State<App>, Admin(user): Admin, Path(id): P
     }
     let line = logf("Service #{}: price {} and next due date {} set by hand", &[&id.to_string(), &i18n::money(&i18n::default(), price), form.next_due.trim()]);
     crate::log(&app.db, Some(user.id), &line).await?;
+    redirect(&format!("/services/{id}"))
+}
+
+#[derive(Deserialize)]
+struct ServiceGrace {
+    until: String,
+}
+
+/// The client has promised to pay: until that day the billing run leaves the service alone.
+async fn service_grace(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ServiceGrace>) -> Page {
+    let until = form.until.trim();
+    let changed = sqlx::query("UPDATE services SET grace_until = ?1 WHERE id = ?2 AND status IN ('active', 'suspended') AND (?1 = '' OR date(?1) IS ?1)")
+        .bind(until)
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    if changed.rows_affected() == 0 {
+        return Err(bad(tr("Not changed: the service needs to be running and the date a valid one.")));
+    }
+    crate::log(&app.db, Some(user.id), &logf("Service #{}: no suspension for an unpaid invoice until {}", &[&id.to_string(), if until.is_empty() { "-" } else { until }])).await?;
     redirect(&format!("/services/{id}"))
 }
 

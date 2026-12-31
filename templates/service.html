@@ -63,6 +63,11 @@
   <button class="quiet">{{ _("Save price and due date") }}</button>
   <p class="muted">{{ _("Applies from the next renewal. A plan change sets the price back to the list price.") }}</p>
 </form>
+<form class="stack" method="post" action="/admin/services/{{ service.id }}/grace">
+  <label>{{ _("Do not suspend for an unpaid invoice until (empty = as usual)") }} <input type="date" name="until" value="{{ grace_until }}"></label>
+  <button class="quiet">{{ _("Save the wait") }}</button>
+  <p class="muted">{{ _("For a client who has promised to pay. Reminders still go out. A service that is suspended already stays so until you unsuspend it.") }}</p>
+</form>
 {% endif %}
 <form class="stack" method="post" action="/admin/services/{{ service.id }}/module">
   <label>{{ _("Provisioning module of this service") }}

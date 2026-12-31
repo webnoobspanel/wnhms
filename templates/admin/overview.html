@@ -5,6 +5,7 @@
   <a href="/admin/invoices?status=unpaid"><strong>{{ unpaid_cents|money }}</strong>{{ _("unpaid invoices: {}", unpaid_count) }}</a>
   <a href="/admin/invoices?status=paid"><strong>{{ month_cents|money }}</strong>{{ _("received this month") }}</a>
   <a href="/admin/services?status=active"><strong>{{ active_services }}</strong>{{ _("active services") }}</a>
+  <a href="/admin/services?status=active"><strong>{{ recurring_cents|money }}</strong>{{ _("per month from running services") }}</a>
   <a href="/admin/services?status=pending"><strong>{{ pending_services }}</strong>{{ _("pending services") }}</a>
   <a href="/admin/tickets?status=open"><strong>{{ open_tickets }}</strong>{{ _("open tickets") }}</a>
   {% if open_cancellations %}<a href="/admin/cancellations"><strong>{{ open_cancellations }}</strong>{{ _("cancellations to handle") }}</a>{% endif %}

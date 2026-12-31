@@ -246,7 +246,9 @@ pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
     }
     let mut tx = app.tx().await?;
     for sql in [
-        "DELETE FROM emails WHERE to_addr IN (SELECT email FROM users WHERE id = ?1 UNION SELECT invoice_email FROM users WHERE id = ?1 AND invoice_email != '')",
+        // At the second address only this client's invoice mails: a bookkeeper may get those of other clients too.
+        "DELETE FROM emails WHERE to_addr = (SELECT email FROM users WHERE id = ?1)
+            OR (to_addr = (SELECT invoice_email FROM users WHERE id = ?1) AND invoice_id IN (SELECT id FROM invoices WHERE user_id = ?1))",
         "DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id = ?1)",
         "DELETE FROM sessions WHERE user_id = ?1",
         "DELETE FROM password_resets WHERE user_id = ?1",

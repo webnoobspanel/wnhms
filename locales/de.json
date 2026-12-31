@@ -94,6 +94,7 @@
  "Clients": "Kunden",
  "Close account": "Konto schließen",
  "Close account and remove personal data": "Konto schließen und persönliche Daten entfernen",
+ "Close answered tickets after this many days without a reply from the client (0 = never)": "Beantwortete Tickets nach so vielen Tagen ohne Antwort des Kunden schließen (0 = nie)",
  "Close my account for good": "Mein Konto endgültig schließen",
  "Close this ticket": "Ticket schließen",
  "Code": "Code",

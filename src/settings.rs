@@ -53,6 +53,7 @@ pub const DEFS: &[Def] = &[
     def("sepa_iban", key("SEPA direct debit: IBAN of the account that collects"), "", Kind::Text),
     def("terminate_days", key("Terminate suspended services after this many days overdue (0 = never)"), "0", Kind::Text),
     def("admin_email", key("Email address for notifications to the team"), "", Kind::Text),
+    def("ticket_close_days", key("Close answered tickets after this many days without a reply from the client (0 = never)"), "0", Kind::Text),
     def("reply_templates", key("Ticket reply templates for the team: a title line, then the text; a line with --- between templates"), "", Kind::Area),
     def("mail_from", key("Sender, e.g. Webnoobs <billing@example.com>"), "", Kind::Text),
     def("smtp_url", key("SMTP URL, e.g. smtps://user:password@mail.example.com:465"), "", Kind::Secret),

@@ -942,6 +942,19 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         }
     }
 
+    // Answered tickets the client never came back to. A reply from them opens the ticket again.
+    let close_days: i64 = s["ticket_close_days"].trim().parse().unwrap_or(0);
+    if close_days > 0 {
+        sqlx::query(
+            "UPDATE tickets SET status = 'closed' WHERE status = 'answered'
+             AND (SELECT max(created_at) FROM ticket_messages m WHERE m.ticket_id = tickets.id) < date(?1, ?2)",
+        )
+        .bind(today)
+        .bind(format!("-{close_days} days"))
+        .execute(&app.db)
+        .await?;
+    }
+
     // 6. Payment reminders. The counter makes each one go out exactly once.
     for (sent, days) in REMINDER_DAYS.iter().enumerate() {
         let late: Vec<(i64, i64, i64)> = sqlx::query_as(
@@ -1049,6 +1062,23 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", file.display()));
         }
+    }
+
+    #[tokio::test]
+    async fn answered_tickets_close_after_the_set_days() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO tickets (user_id, subject, status) VALUES (1, 'old', 'answered'), (1, 'fresh', 'answered'), (1, 'waiting for us', 'open')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO ticket_messages (ticket_id, user_id, body, created_at) VALUES (1, 1, 'a', '2026-03-01 09:00:00'), (2, 1, 'b', '2026-03-01 09:00:00'), (2, 1, 'c', '2026-03-09 09:00:00'), (3, 1, 'd', '2026-01-01 09:00:00')")
+            .execute(&app.db).await.unwrap();
+        let states = || async { sqlx::query_scalar::<_, String>("SELECT group_concat(status) FROM (SELECT status FROM tickets ORDER BY id)").fetch_one(&app.db).await.unwrap() };
+        // Off unless set.
+        run(&app, "2026-03-10").await.unwrap();
+        assert_eq!(states().await, "answered,answered,open");
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('ticket_close_days', '7')").execute(&app.db).await.unwrap();
+        run(&app, "2026-03-08").await.unwrap();
+        assert_eq!(states().await, "answered,answered,open", "seven days are not over yet");
+        run(&app, "2026-03-10").await.unwrap();
+        assert_eq!(states().await, "closed,answered,open", "counted from the last message; tickets waiting for the team stay");
     }
 
     #[tokio::test]

@@ -19,6 +19,7 @@ pub fn routes() -> Router<App> {
         .route("/login", get(auth_form).post(login))
         .route("/register", get(auth_form).post(register))
         .route("/logout", post(logout))
+        .route("/logout/everywhere", post(logout_everywhere))
         .route("/forgot", get(forgot_form).post(forgot))
         .route("/reset/{token}", get(reset_form).post(reset))
         .route("/verify/{token}", get(verify))
@@ -228,6 +229,14 @@ async fn login(State(app): State<App>, Form(form): Form<Credentials>) -> Page {
 async fn logout(State(app): State<App>, headers: HeaderMap) -> Page {
     let cookie = auth::logout(&app, &headers).await?;
     Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response())
+}
+
+/// For a lost phone or a login on someone else's computer: ends every session of the account,
+/// this one included.
+async fn logout_everywhere(State(app): State<App>, user: auth::User, headers: HeaderMap) -> Page {
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(user.id).execute(&app.db).await?;
+    let cookie = auth::logout(&app, &headers).await?;
+    Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/login")).into_response())
 }
 
 /// The link from the welcome mail.

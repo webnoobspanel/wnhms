@@ -87,12 +87,12 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
         (has_product, tr("A product to sell"), "/admin/products"),
     ];
     let ctx = context! {
+        untaken_tickets => sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tickets WHERE status = 'open' AND assigned_to IS NULL").fetch_one(&app.db).await?,
         setup => Serde(setup.iter().any(|step| !step.0).then_some(setup)),
         unpaid_count => stats.0, unpaid_cents => stats.1, month_cents => stats.2, active_services => stats.3,
         pending_services => stats.4, open_tickets => stats.5, clients => stats.6, queued_mails => stats.7,
         open_cancellations => stats.8, stuck_events => stats.9,
         two_factor => sqlx::query_scalar::<_, bool>("SELECT totp_secret != '' FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?,
-        untaken_tickets => sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tickets WHERE status = 'open' AND assigned_to IS NULL").fetch_one(&app.db).await?,
     };
     render(&app, "admin/overview.html", Some(&user), ctx).await
 }

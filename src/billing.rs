@@ -777,6 +777,21 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     } else {
         vec![]
     };
+    // Not within days of the suspension: a service suspended late (the run was down, a promise
+    // to wait ran out) would otherwise lose its data an hour after the first warning.
+    let mut warned = vec![];
+    for id in abandoned {
+        let long_enough: bool = sqlx::query_scalar("SELECT suspended_on < date(?1, ?2) FROM services WHERE id = ?3")
+            .bind(today)
+            .bind(format!("-{LAST_WARNING_DAYS} days"))
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
+        if long_enough {
+            warned.push(id);
+        }
+    }
+    let abandoned = warned;
 
     let actions = ended
         .into_iter()
@@ -787,15 +802,21 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         if let Err(e) = service_action(app, service_id, action, None).await {
             eprintln!("billing run: {e:#}");
             crate::log(&app.db, None, &logf("Billing run: {}", &[&format!("{e:#}")])).await?;
-        } else if action == Action::Suspend && terminate_days > 0 {
+        } else if action == Action::Suspend {
+            sqlx::query("UPDATE services SET suspended_on = ? WHERE id = ?").bind(today).bind(service_id).execute(&app.db).await?;
+            if terminate_days == 0 {
+                continue;
+            }
             // Terminating deletes the client's data: say on which day, while paying still prevents it.
             let (user_id, product, delete_on): (i64, String, String) = sqlx::query_as(
-                "SELECT s.user_id, p.name, date(min(v.due_date), ?2) FROM services s JOIN products p ON p.id = s.product_id
+                "SELECT s.user_id, p.name, max(date(min(v.due_date), ?2), date(?3, ?4)) FROM services s JOIN products p ON p.id = s.product_id
                  JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id AND v.status = 'unpaid'
                  WHERE s.id = ?1",
             )
             .bind(service_id)
             .bind(format!("+{} days", terminate_days + 1))
+            .bind(today)
+            .bind(format!("+{} days", LAST_WARNING_DAYS + 1))
             .fetch_one(&app.db)
             .await?;
             let lang = mail::user_lang(&app.db, user_id).await?;
@@ -963,6 +984,23 @@ mod tests {
         run(&app, "2026-03-03").await.unwrap();
         assert_eq!(service(&app).await.0, "suspended");
         run(&app, "2026-03-04").await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_service_suspended_late_keeps_its_data_for_the_days_the_mail_names() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('terminate_days', '30')").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        run(&app, "2026-01-20").await.unwrap(); // renewal invoice, due 02-01
+        // The run was down for months: by the invoice's age the service would end at once.
+        run(&app, "2026-06-01").await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE subject LIKE '%deleted on 2026-06-05%'").await, 1);
+        run(&app, "2026-06-01").await.unwrap();
+        run(&app, "2026-06-04").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended", "four days, as the mail said");
+        run(&app, "2026-06-05").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
     }
 

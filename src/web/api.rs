@@ -21,7 +21,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/invoices", get(invoice_list))
         .route("/api/v1/tickets", get(tickets))
         .route("/api/v1/orders", post(order))
-        .route("/api/v1/clients/{id}/credit", post(client_credit))
+        .route("/api/v1/clients/{id}/credit", get(client_credit_get).post(client_credit))
         .route("/api/v1/invoices/{id}/paid", post(invoice_paid))
         .route("/api/v1/invoices/{id}/cancel", post(invoice_cancel))
         .route("/api/v1/invoices/{id}/refund", post(invoice_refund))
@@ -186,6 +186,12 @@ struct Credit {
     /// Negative takes credit back out.
     cents: i64,
     note: String,
+}
+
+/// What a client has left, so a payment system can ask before it takes credit out.
+async fn client_credit_get(State(app): State<App>, _: Token, Path(id): Path<i64>) -> Api {
+    sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    ok(json!({ "client_id": id, "credit_cents": billing::credit_balance(&app.db, id).await? }))
 }
 
 /// Books money a client paid in advance, for a payment system of your own. Never below zero.

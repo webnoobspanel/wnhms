@@ -354,6 +354,8 @@ async fn full_journey() {
     sqlx::query("UPDATE users SET password_hash = '' WHERE id = 2").execute(&app.db).await.unwrap();
     assert!(script.send("POST", "/api/v1/clients/2/credit", r#"{"cents": 5, "note": "x"}"#, None).await.body.contains("closed"));
     sqlx::query("UPDATE users SET password_hash = ? WHERE id = 2").bind(hash).execute(&app.db).await.unwrap();
+    assert!(script.page("/api/v1/clients/2/credit").await.ends_with(r#""credit_cents":500}"#));
+    assert_eq!(script.status("GET", "/api/v1/clients/999/credit").await, StatusCode::NOT_FOUND);
     assert!(script.send("POST", "/api/v1/clients/2/credit", r#"{"cents": -500, "note": "Back out"}"#, None).await.body.ends_with(r#""credit_cents":0}"#));
     sqlx::query("DELETE FROM credits WHERE user_id = 2").execute(&app.db).await.unwrap();
     let paid = script.send("POST", "/api/v1/invoices/5/paid", "", None).await;

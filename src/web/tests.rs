@@ -301,6 +301,9 @@ async fn full_journey() {
     let wrong_state = script.send("POST", "/api/v1/services/1/create", "", None).await;
     assert!(wrong_state.status == StatusCode::BAD_REQUEST && wrong_state.body.starts_with(r#"{"error":"#), "{}", wrong_state.body);
     assert_eq!(script.status("POST", "/api/v1/invoices/999/paid").await, StatusCode::NOT_FOUND);
+    let one: serde_json::Value = serde_json::from_str(&script.page("/api/v1/invoices/5").await).unwrap();
+    assert!(one["status"] == "paid" && one["items"][0]["amount_cents"].as_i64() > Some(0) && one["items"][0]["description"].is_string(), "{one}");
+    assert_eq!(script.status("GET", "/api/v1/invoices/999").await, StatusCode::NOT_FOUND);
     assert!(script.page("/api/v1/clients").await.contains("kim@x.de") && script.page("/api/v1/products").await.contains("Web S"));
     for path in ["/api/v1/services?status=active", "/api/v1/tickets"] {
         script.page(path).await;

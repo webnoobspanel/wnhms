@@ -618,6 +618,7 @@
  "Your email address is not confirmed yet. The link is in our welcome mail.": "Ihre E-Mail-Adresse ist noch nicht bestätigt. Der Link steht in unserer Willkommensmail.",
  "Your invoices are charged to the payment method you last paid with, on their due date.": "Ihre Rechnungen werden am Fälligkeitstag von dem Zahlungsmittel abgebucht, mit dem Sie zuletzt bezahlt haben.",
  "Your invoices are collected from account {} (mandate {}, given on {}).": "Ihre Rechnungen werden vom Konto {} eingezogen (Mandat {}, erteilt am {}).",
+ "Your invoices have no postal address yet.": "Ihre Rechnungen tragen noch keine Postanschrift.",
  "Your new token. Copy it now; it is not shown again.": "Ihr neues Token. Kopieren Sie es jetzt, es wird nicht noch einmal angezeigt.",
  "Your postal address (it is printed on the invoice)": "Ihre Postanschrift (sie steht auf der Rechnung)",
  "_language": "Deutsch (Sie)",

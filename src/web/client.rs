@@ -51,6 +51,11 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
     let invoices = invoices(&app.db, &s, me, &q).await?;
     let tickets = list::<Ticket>(&app.db, TICKETS, me, &q).await?;
     let ctx = context! {
+        // Billed, and no postal address in the profile: renewals cannot ask for it, so this page does.
+        address_missing => sqlx::query_scalar::<_, bool>("SELECT trim(address) = '' AND EXISTS (SELECT 1 FROM invoices WHERE user_id = users.id) FROM users WHERE id = ?")
+            .bind(user.id)
+            .fetch_one(&app.db)
+            .await?,
         more => context! { page => invoices.page, has_next => services.has_next || invoices.has_next || tickets.has_next, status => "", q => "" },
         services => Serde(services),
         invoices => Serde(invoices),

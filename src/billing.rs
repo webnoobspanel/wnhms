@@ -871,6 +871,19 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
             eprintln!("paid plan change of service {service_id}: still failing: {e:#}");
         }
     }
+    // The same for a paid order the module could not set up: a service is pending after its
+    // payment only if that failed (modules must take a repeated create, see docs/plugins.md).
+    let unserved: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT s.id FROM services s JOIN invoice_items i ON i.service_id = s.id AND i.upgrade_to IS NULL
+         JOIN invoices v ON v.id = i.invoice_id WHERE s.status = 'pending' AND v.status = 'paid'",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for service_id in unserved {
+        if let Err(e) = service_action(app, service_id, Action::Create, None).await {
+            eprintln!("paid order, service {service_id}: still failing: {e:#}");
+        }
+    }
 
     // 1. Invoice upcoming renewals. Not while an upgrade is waiting for payment: the renewal's
     //    price depends on how that ends. What a client owes on the same day goes on one invoice

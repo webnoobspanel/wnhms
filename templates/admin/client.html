@@ -89,10 +89,10 @@
 {% endif %}
 
 <h2>{{ _("Tickets") }}</h2>
+{% if admin %}<p><a href="/admin/emails?q={{ client.email|urlencode }}">{{ _("What was mailed to this client") }}</a></p>{% endif %}
 <table>
   {% for t in tickets.rows %}
   <tr><td><a href="/tickets/{{ t.id }}">#{{ t.id }} {{ t.subject }}</a></td><td>{{ st(t.status) }}</td></tr>
   {% else %}<tr><td>{{ _("No tickets.") }}</td></tr>{% endfor %}
 </table>
-{% if admin %}<p><a href="/admin/emails?q={{ client.email|urlencode }}">{{ _("What was mailed to this client") }}</a></p>{% endif %}
 {% endblock %}

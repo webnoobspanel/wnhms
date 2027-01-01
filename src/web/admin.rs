@@ -618,17 +618,21 @@ async fn cancellation_done(State(app): State<App>, Admin(_): Admin, Path(id): Pa
 
 async fn activity(State(app): State<App>, Admin(user): Admin, Query(q): Query<ListQuery>) -> Page {
     let page = q.page();
+    // "#12" finds what happened to invoice or client 12, a name what that admin did.
+    let search = q.q.as_deref().unwrap_or_default().trim();
     let mut rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
         "SELECT a.at, u.name, a.text FROM activity a LEFT JOIN users u ON u.id = a.user_id
-         ORDER BY a.id DESC LIMIT ? OFFSET ?",
+         WHERE ?1 = '' OR instr(lower(a.text || char(10) || coalesce(u.name, '')), lower(?1)) > 0
+         ORDER BY a.id DESC LIMIT ?2 OFFSET ?3",
     )
+    .bind(search)
     .bind(PAGE_SIZE + 1)
     .bind((page - 1) * PAGE_SIZE)
     .fetch_all(&app.db)
     .await?;
     let has_next = rows.len() as i64 > PAGE_SIZE;
     rows.truncate(PAGE_SIZE as usize);
-    let ctx = context! { list => context! { rows => Serde(rows), page, has_next, status => "", q => "" } };
+    let ctx = context! { list => context! { rows => Serde(rows), page, has_next, status => "", q => search } };
     render(&app, "admin/log.html", Some(&user), ctx).await
 }
 

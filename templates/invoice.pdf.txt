@@ -53,6 +53,8 @@ _
 {% endif %}
 {% if invoice.reverse_charge %}. {{ _("Reverse charge: the recipient of the service owes the VAT.") }}
 {% endif %}
+{% if debit %}. {{ _("We collect this invoice by SEPA direct debit from account {} (mandate {}). You do not need to do anything.", debit[1], debit[0]) }}
+{% endif %}
 {% if not invoice.cancels %}~ {{ _("Unless stated otherwise, the service date is the invoice date.") }}
 {% endif %}
 _

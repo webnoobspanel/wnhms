@@ -28,6 +28,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/services/{id}/module", post(service_module))
         .route("/admin/services/{id}/{action}", post(service_action))
         .route("/admin/tickets", get(ticket_list))
+        .route("/admin/tickets/{id}/assign", post(ticket_assign))
         .route("/admin/clients", get(client_list))
         .route("/admin/clients/{id}", get(client).post(client_save))
         .route("/admin/clients/{id}/order", post(client_order))
@@ -248,8 +249,24 @@ async fn service_module(State(app): State<App>, Admin(user): Admin, Path(id): Pa
 }
 
 async fn ticket_list(State(app): State<App>, Staff(user): Staff, Query(q): Query<ListQuery>) -> Page {
-    let ctx = context! { list => Serde(list::<Ticket>(&app.db, TICKETS, None, &q).await?) };
+    // shortcut: all tickets somebody handles, not only this page's; join it into TICKETS when that gets slow.
+    let handlers: HashMap<String, String> =
+        sqlx::query_as("SELECT CAST(t.id AS TEXT), u.name FROM tickets t JOIN users u ON u.id = t.assigned_to").fetch_all(&app.db).await?.into_iter().collect();
+    let ctx = context! { list => Serde(list::<Ticket>(&app.db, TICKETS, None, &q).await?), handlers => Serde(handlers) };
     render(&app, "admin/tickets.html", Some(&user), ctx).await
+}
+
+/// "I take this ticket", or hands it back when it already is this person's. Taking one that a
+/// colleague has is allowed: they may be away.
+async fn ticket_assign(State(app): State<App>, Staff(user): Staff, Path(id): Path<i64>) -> Page {
+    let taken: Option<bool> = sqlx::query_scalar("UPDATE tickets SET assigned_to = CASE WHEN assigned_to IS ?1 THEN NULL ELSE ?1 END WHERE id = ?2 RETURNING assigned_to IS NOT NULL")
+        .bind(user.id)
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?;
+    let line = if taken.ok_or(Error::NotFound)? { logf("Ticket #{} taken", &[&id.to_string()]) } else { logf("Ticket #{} handed back", &[&id.to_string()]) };
+    crate::log(&app.db, Some(user.id), &line).await?;
+    redirect(&format!("/tickets/{id}"))
 }
 
 #[derive(serde::Serialize, sqlx::FromRow)]

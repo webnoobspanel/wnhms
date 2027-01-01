@@ -422,6 +422,11 @@ async fn full_journey() {
     let reply = format!("/api/v1/tickets/{opened}/reply");
     assert_eq!(script.send("POST", &reply, r#"{"message": "Wieder 40 % frei.", "close": true}"#, None).await.body, format!(r#"{{"status":"closed","ticket_id":{opened}}}"#));
     assert!(client.page(&format!("/tickets/{opened}")).await.contains("Wieder 40 % frei."));
+    let read: serde_json::Value = serde_json::from_str(&script.page(&format!("/api/v1/tickets/{opened}")).await).unwrap();
+    assert!(read["status"] == "closed" && read["messages"][0]["body"] == "Noch 3 % frei." && read["messages"][1]["from_client"] == false && read["messages"].as_array().unwrap().len() == 2, "{read}");
+    let first: serde_json::Value = serde_json::from_str(&script.page("/api/v1/tickets/1").await).unwrap();
+    assert!(first["messages"][0]["from_client"] == true && first["messages"][0]["body"] == "Geht nicht", "{first}");
+    assert_eq!(script.status("GET", "/api/v1/tickets/999").await, StatusCode::NOT_FOUND);
     assert_eq!(script.send("POST", &reply, r#"{"message": " "}"#, None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(script.send("POST", "/api/v1/tickets/999/reply", r#"{"message": "x"}"#, None).await.status, StatusCode::NOT_FOUND);
     assert_eq!(script.status("POST", "/api/v1/invoices/999/paid").await, StatusCode::NOT_FOUND);

@@ -686,7 +686,8 @@ async fn client_invoice(State(app): State<App>, Admin(user): Admin, Path(id): Pa
 
 /// An admin writes a one-off invoice for a client: the form and the API. Returns the invoice id.
 pub async fn invoice_for(app: &App, admin: &crate::auth::User, id: i64, description: &str, amount_cents: i64) -> Result<i64, Error> {
-    if amount_cents <= 0 {
+    // The upper limit is the form's (`parse_cents`): far away from what a 64-bit number holds.
+    if !(1..=100_000_000_000).contains(&amount_cents) {
         return Err(bad(tr("Please enter the amount like 9.99.")));
     }
     if description.trim().is_empty() {

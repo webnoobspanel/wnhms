@@ -30,7 +30,8 @@ WantedBy=multi-user.target
 
 `/opt/webnoobs` holds the binary and the three directories. `BASE_URL` must be exactly the
 address browsers use: form posts from anywhere else are refused, and with `https://` the session
-cookie is marked Secure.
+cookie is marked Secure and browsers are told to use HTTPS only for this host for a year
+(`Strict-Transport-Security`).
 
 ## nginx in front
 

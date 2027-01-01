@@ -75,6 +75,32 @@ impl Browser {
     }
 }
 
+/// Every address under /admin, read from the source so that a new one is covered the day it is
+/// written: a client and a visitor get nowhere, with GET and with POST.
+#[tokio::test]
+async fn admin_addresses_refuse_clients_and_visitors() {
+    let app = crate::test_app().await;
+    let (mut client, mut visitor) = (Browser::new(&app), Browser::new(&app));
+    client.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    let mut routes = vec![];
+    for file in std::fs::read_dir("src/web").unwrap().flatten() {
+        let source = std::fs::read_to_string(file.path()).unwrap();
+        routes.extend(source.split(".route(\"/admin").skip(1).map(|rest| format!("/admin{}", rest.split('"').next().unwrap())));
+    }
+    assert!(routes.len() > 20, "the routes were not found: {routes:?}");
+    for route in routes {
+        // Any value does for {id} and the like: the answer must not depend on it.
+        let path: String = route.split('/').map(|part| if part.starts_with('{') { "1" } else { part }).collect::<Vec<_>>().join("/");
+        for method in ["GET", "POST"] {
+            let as_client = client.send(method, &path, "", Some("http://test")).await.status;
+            assert!(matches!(as_client, StatusCode::FORBIDDEN | StatusCode::METHOD_NOT_ALLOWED), "client: {method} {path} -> {as_client}");
+            let as_visitor = visitor.send(method, &path, "", Some("http://test")).await;
+            let refused = as_visitor.location == "/login" || matches!(as_visitor.status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::METHOD_NOT_ALLOWED);
+            assert!(refused, "visitor: {method} {path} -> {}", as_visitor.status);
+        }
+    }
+}
+
 #[tokio::test]
 async fn full_journey() {
     let app = crate::test_app().await;

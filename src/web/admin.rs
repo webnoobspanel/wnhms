@@ -970,7 +970,8 @@ async fn activity(State(app): State<App>, Admin(user): Admin, Query(q): Query<Li
     let search = q.q.as_deref().unwrap_or_default().trim();
     let mut rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
         "SELECT a.at, u.name, a.text FROM activity a LEFT JOIN users u ON u.id = a.user_id
-         WHERE ?1 = '' OR instr(lower(a.text || char(10) || coalesce(u.name, '')), lower(?1)) > 0
+         -- lower() knows A to Z only, so the German capital umlauts are folded by hand.
+         WHERE ?1 = '' OR instr(replace(replace(replace(lower(a.text || char(10) || coalesce(u.name, '')), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü'), replace(replace(replace(lower(?1), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü')) > 0
          ORDER BY a.id DESC LIMIT ?2 OFFSET ?3",
     )
     .bind(search)

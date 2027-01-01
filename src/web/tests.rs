@@ -598,7 +598,7 @@ async fn full_journey() {
 
     // The overview tells a new operator what is still missing, and stops once it is all there.
     let overview = admin.page("/admin").await;
-    assert!(overview.contains("Erste Schritte") && overview.contains("Rechtstexte"), "{overview}");
+    assert!(overview.contains("Erste Schritte") && overview.contains("Rechtstexte") && overview.contains("Wohin das Team"), "{overview}");
 
     // A client with more than a page of invoices reaches the older ones.
     sqlx::query("INSERT INTO invoices (user_id, total_cents, tax_cents, tax_rate_bp, small_business, due_date) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60) SELECT (SELECT user_id FROM invoices WHERE id = 1), 100, 0, 0, 0, '2020-01-01' FROM n")

@@ -82,6 +82,8 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
             "/admin/settings",
         ),
         (!s["smtp_url"].is_empty() && !s["mail_from"].is_empty(), tr("Mail delivery (until then mails wait in the queue)"), "/admin/settings"),
+        // Without it nobody hears of a new ticket, a cancellation or a set-up that failed.
+        (!s["admin_email"].is_empty(), tr("Where the team is mailed about new tickets and problems"), "/admin/settings"),
         (!s["legal_links"].trim().is_empty(), tr("Legal pages: imprint, privacy policy, terms"), "/admin/settings"),
         (has_product, tr("A product to sell"), "/admin/products"),
     ];

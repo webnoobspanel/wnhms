@@ -84,12 +84,33 @@ async fn order_form(State(app): State<App>, user: User, Path(product_id): Path<i
         sqlx::query_as("SELECT id, name, price_cents FROM product_options WHERE product_id = ? AND active ORDER BY id").bind(product_id).fetch_all(&app.db).await?;
     let options: Vec<_> = options.into_iter().map(|(id, name, cents)| (id, name, cents, form.rest.contains_key(&format!("option_{id}")))).collect();
     let total = product.price_cents + product.setup_cents + options.iter().filter(|o| o.3).map(|o| o.2).sum::<i64>();
-    let ctx = context! { product => Serde(product), promos, options => Serde(options), total, label => form.label, promo => form.promo };
+    let no_address = no_address(&app, &user).await?;
+    let ctx = context! { product => Serde(product), promos, options => Serde(options), total, label => form.label, promo => form.promo, no_address, address => form.address };
     render(&app, "order.html", Some(&user), ctx).await
+}
+
+/// Whether the client has no postal address yet; the order forms ask for one then.
+async fn no_address(app: &App, user: &User) -> Result<bool, Error> {
+    Ok(sqlx::query_scalar("SELECT trim(address) = '' FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?)
+}
+
+/// Keeps the address typed into an order form in the profile, where the invoice takes it from.
+/// Only while the profile has none: an address is changed in the profile, not in passing here.
+async fn keep_address(app: &App, user: &User, address: &str) -> Result<(), Error> {
+    let address = address.trim();
+    if address.chars().count() > 500 || address.lines().count() > 8 || address.chars().any(|c| c.is_control() && c != '\n' && c != '\r') {
+        return Err(bad(tr("Your address is too long or has characters that are not allowed.")));
+    }
+    if !address.is_empty() {
+        sqlx::query("UPDATE users SET address = ? WHERE id = ? AND trim(address) = ''").bind(address).bind(user.id).execute(&app.db).await?;
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
 struct Order {
+    #[serde(default)]
+    address: String,
     #[serde(default)]
     label: String,
     #[serde(default)]
@@ -150,6 +171,7 @@ async fn order(State(app): State<App>, user: User, Path(product_id): Path<i64>, 
     if !form.promo.trim().is_empty() && billing::promo_percent(&app.db, &form.promo).await?.is_none() {
         return Err(bad(tr("This promo code is not valid.")));
     }
+    keep_address(&app, &user, &form.address).await?;
     let today = billing::today(&app.db).await?;
     let options: Vec<i64> = form.rest.keys().filter_map(|key| key.strip_prefix("option_")?.parse().ok()).collect();
     let invoice_id = billing::order(&app, user.id, product_id, &label, &today, &form.promo, &options).await.map_err(|e| bad(format!("{e:#}")))?;
@@ -169,7 +191,8 @@ async fn cart(State(app): State<App>, user: User) -> Page {
     .await?;
     let total: i64 = lines.iter().map(|line| line.4 + line.5).sum();
     let promos: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM promo_codes WHERE active)").fetch_one(&app.db).await?;
-    render(&app, "cart.html", Some(&user), context! { lines => Serde(lines), total, promos }).await
+    let no_address = no_address(&app, &user).await?;
+    render(&app, "cart.html", Some(&user), context! { lines => Serde(lines), total, promos, no_address }).await
 }
 
 async fn cart_remove(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
@@ -188,6 +211,7 @@ async fn cart_order(State(app): State<App>, user: User, Form(form): Form<Order>)
     if !form.promo.trim().is_empty() && billing::promo_percent(&app.db, &form.promo).await?.is_none() {
         return Err(bad(tr("This promo code is not valid.")));
     }
+    keep_address(&app, &user, &form.address).await?;
     let rows: Vec<(i64, String, String)> = sqlx::query_as("SELECT product_id, label, options FROM cart WHERE user_id = ? ORDER BY id").bind(user.id).fetch_all(&app.db).await?;
     let lines: Vec<billing::Line> = rows
         .into_iter()

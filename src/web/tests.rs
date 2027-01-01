@@ -16,6 +16,40 @@ struct Browser {
     bearer: String,
 }
 
+/// German law wants the recipient's address on an invoice above 250 EUR: the order form asks a
+/// client without one, keeps it in the profile, and a large order is refused without it.
+#[tokio::test]
+async fn an_order_asks_for_the_postal_address() {
+    let app = crate::test_app().await;
+    sqlx::query("INSERT INTO products (name, price_cents, cycle, module) VALUES ('Small', 1190, 'monthly', 'manual'), ('Big', 30000, 'monthly', 'manual')").execute(&app.db).await.unwrap();
+    let mut client = Browser::new(&app);
+    client.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    let address = || async { sqlx::query_scalar::<_, String>("SELECT address FROM users WHERE email = 'kim@x.de'").fetch_one(&app.db).await.unwrap() };
+    // Asked for on both forms, required only for the large order; a small one goes through without.
+    assert!(client.page("/order/1").await.contains("name=\"address\" rows=\"3\" maxlength=\"500\" autocomplete=\"street-address\">"));
+    assert!(client.page("/order/2").await.contains("autocomplete=\"street-address\" required>"));
+    assert_eq!(client.post("/order/1", "").await, "/invoices/1");
+    let refused = client.send("POST", "/order/2", "", Some("http://test")).await;
+    assert!(refused.status == StatusCode::BAD_REQUEST && refused.body.contains("250 Euro"), "{}", refused.body);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM invoices").fetch_one(&app.db).await.unwrap(), 1, "nothing is left of the refused order");
+    assert_eq!(client.send("POST", "/order/2", &format!("address={}", "x".repeat(501)), Some("http://test")).await.status, StatusCode::BAD_REQUEST);
+    // With the address the order goes through, the address is in the profile and on the invoice.
+    assert_eq!(client.post("/order/2", "address=Weg+1%0A50667+K%C3%B6ln").await, "/invoices/2");
+    assert_eq!(address().await, "Weg 1\n50667 K\u{f6}ln");
+    assert!(client.page("/invoices/2").await.contains("50667 K\u{f6}ln"));
+    // It is not asked again, and a form that sends one anyway does not overwrite the profile.
+    assert!(!client.page("/order/1").await.contains("name=\"address\""));
+    client.post("/order/1", "address=Anderswo+9").await;
+    assert_eq!(address().await, "Weg 1\n50667 K\u{f6}ln");
+    // The cart asks the same way.
+    sqlx::query("UPDATE users SET address = ''").execute(&app.db).await.unwrap();
+    client.post("/order/2", "cart=1").await;
+    assert!(client.page("/cart").await.contains("autocomplete=\"street-address\" required>"));
+    assert_eq!(client.send("POST", "/cart", "", Some("http://test")).await.status, StatusCode::BAD_REQUEST);
+    client.post("/cart", "address=Weg+2").await;
+    assert_eq!(address().await, "Weg 2");
+}
+
 struct Reply {
     status: StatusCode,
     location: String,

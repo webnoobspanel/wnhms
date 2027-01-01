@@ -258,7 +258,42 @@ pub async fn render(app: &App, name: &str, user: Option<&User>, ctx: Value) -> P
         languages => Serde(i18n::languages()),
         ..ctx
     };
-    Ok(Html(app.template(&s, name)?.render(ctx)?).into_response())
+    let site = if s["company_name"].is_empty() { "webnoobs" } else { &s["company_name"] };
+    Ok(Html(titled(app.template(&s, name)?.render(ctx)?, site)).into_response())
+}
+
+/// A page that sets no title of its own gets its heading in front of the site's name, so tabs,
+/// bookmarks and screen readers can tell the pages apart. Done here and not in each template,
+/// so a theme's own pages get it too.
+fn titled(html: String, site: &str) -> String {
+    let site = minijinja::HtmlEscape(site).to_string();
+    let inner = |tag: &str| {
+        let start = html.find(&format!("<{tag}"))?;
+        let from = start + html[start..].find('>')? + 1;
+        Some((from, from + html[from..].find(&format!("</{tag}>"))?))
+    };
+    let (Some((from, to)), Some((h_from, h_to))) = (inner("title"), inner("h1")) else { return html };
+    if html[from..to].trim() != site {
+        return html;
+    }
+    // The heading's text without its tags ("Kim <span class="muted">#2</span>" is "Kim #2").
+    let mut in_tag = false;
+    let text: String = html[h_from..h_to].chars().filter(|&c| { in_tag = c == '<' || (in_tag && c != '>'); !in_tag && c != '>' }).collect();
+    let heading = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if heading.is_empty() || heading == site {
+        return html;
+    }
+    format!("{}{heading} \u{2013} {site}{}", &html[..from], &html[to..])
+}
+
+#[cfg(test)]
+#[test]
+fn pages_are_titled_by_their_heading() {
+    let page = |title: &str, h1: &str| format!("<head><title>{title}</title></head><body><h1>{h1}</h1></body>");
+    assert!(titled(page("A &amp; B", "Kim\n <span class=\"muted\">#2</span>"), "A & B").contains("<title>Kim #2 \u{2013} A &amp; B</title>"));
+    assert!(titled(page("Invoice 7", "Invoice"), "Shop").contains("<title>Invoice 7</title>"), "an own title stays");
+    assert!(titled(page("Shop", "Shop"), "Shop").contains("<title>Shop</title>"));
+    assert_eq!(titled("no head at all".into(), "Shop"), "no head at all");
 }
 
 pub fn redirect(to: &str) -> Page {

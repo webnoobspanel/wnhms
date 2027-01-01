@@ -891,8 +891,9 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     // 2. End services the client cancelled, once the paid period is over.
     let ended = ids(
         app,
+        // What the team holds waits for the team here too: the contract is over, the data stays for now.
         "SELECT id FROM services WHERE cancel_at_period_end AND status IN ('active', 'suspended')
-         AND next_due <= date(?1, ?2)",
+         AND next_due <= date(?1, ?2) AND NOT held",
         today,
         "+0 days",
     )
@@ -1342,6 +1343,20 @@ mod tests {
         service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
         run(&app, "2026-06-01").await.unwrap();
         run(&app, "2026-06-01").await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_service_the_team_holds_ends_once_released() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap(); // paid until 02-01
+        sqlx::query("UPDATE services SET cancel_at_period_end = 1").execute(&app.db).await.unwrap();
+        service_action(&app, 1, Action::Suspend, Some(1)).await.unwrap();
+        run(&app, "2026-03-01").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended", "held: nothing is deleted");
+        service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
+        run(&app, "2026-03-01").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
     }
 

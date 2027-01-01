@@ -1065,7 +1065,7 @@ mod tests {
         // Released and suspended again for the money, the timer applies as for everyone.
         service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
         run(&app, "2026-06-01").await.unwrap();
-        run(&app, "2026-06-01").await.unwrap();
+        run(&app, "2026-06-10").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
     }
 

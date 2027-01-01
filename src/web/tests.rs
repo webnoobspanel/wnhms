@@ -296,6 +296,10 @@ async fn full_journey() {
     // What the framework refuses by itself is answered in JSON too, as docs/api.md promises.
     let refused = script.send("GET", "/api/v1/invoices?page=abc", "", None).await;
     assert!(refused.status == StatusCode::BAD_REQUEST && serde_json::from_str::<serde_json::Value>(&refused.body).is_ok_and(|v| v["error"].is_string()), "{}", refused.body);
+    for (method, path, status) in [("GET", "/api/v1/nope", StatusCode::NOT_FOUND), ("DELETE", "/api/v1/clients", StatusCode::METHOD_NOT_ALLOWED)] {
+        let refused = script.send(method, path, "", None).await;
+        assert!(refused.status == status && refused.body.starts_with("{\"error\":\""), "{method} {path}: {} {}", refused.status, refused.body);
+    }
     let unpaid: serde_json::Value = serde_json::from_str(&script.page("/api/v1/invoices?status=unpaid&client=2").await).unwrap();
     assert_eq!(unpaid["rows"][0]["number"], "RE-00005");
     assert_eq!(unpaid["rows"][0]["total_cents"], 1190);

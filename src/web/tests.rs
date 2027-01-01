@@ -442,6 +442,16 @@ async fn full_journey() {
     sqlx::query("UPDATE emails SET attempts = 5 WHERE subject = 'Wartung am Sonntag'").execute(&app.db).await.unwrap();
     sqlx::query("UPDATE emails SET attempts = 5, sent_at = datetime('now') WHERE id = 1").execute(&app.db).await.unwrap();
     assert!(admin.page("/admin").await.contains("nicht mehr versucht werden: 1."), "the overview warns");
+    // The mail search finds umlauts, whatever their case.
+    sqlx::query("INSERT INTO emails (to_addr, subject, body, sent_at) VALUES ('x@x.de', 'Änderung der Überweisung', '', datetime('now'))").execute(&app.db).await.unwrap();
+    for q in ["%C3%A4nderung", "%C3%9CBERWEISUNG"] {
+        assert!(admin.page(&format!("/admin/emails?q={q}")).await.contains("Änderung der Überweisung"), "{q}");
+    }
+    sqlx::query("DELETE FROM emails WHERE to_addr = 'x@x.de'").execute(&app.db).await.unwrap();
+    // The mail list can be searched by recipient or subject, whatever the case.
+    let found = admin.page("/admin/emails?q=WARTUNG").await;
+    assert!(found.contains("Wartung am Sonntag") && !found.contains("RE-00001"), "{found}");
+    assert!(admin.page("/admin/emails?q=KIM%40x.de").await.contains("RE-00001"));
     assert_eq!(client.send("POST", "/admin/emails/retry", "", None).await.status, StatusCode::FORBIDDEN);
     assert_eq!(admin.post("/admin/emails/retry", "").await, "/admin/emails");
     let attempts: Vec<i64> = sqlx::query_scalar("SELECT attempts FROM emails WHERE subject = 'Wartung am Sonntag' OR id = 1 ORDER BY id").fetch_all(&app.db).await.unwrap();

@@ -892,13 +892,18 @@ async fn email_retry(State(app): State<App>, Admin(user): Admin) -> Page {
     redirect("/admin/emails")
 }
 
-async fn email_list(State(app): State<App>, Admin(user): Admin) -> Page {
+async fn email_list(State(app): State<App>, Admin(user): Admin, Query(q): Query<ListQuery>) -> Page {
+    // "Did the client get that mail?": by address or by subject (which carries the invoice number).
+    let search = q.q.as_deref().unwrap_or_default().trim();
     let emails: Vec<(String, String, String, Option<String>, i64, Option<String>)> = sqlx::query_as(
-        "SELECT to_addr, subject, created_at, sent_at, attempts, last_error FROM emails ORDER BY id DESC LIMIT 100",
+        "SELECT to_addr, subject, created_at, sent_at, attempts, last_error FROM emails
+         -- lower() knows A to Z only, so the German capital umlauts are folded by hand.
+         WHERE ?1 = '' OR instr(replace(replace(replace(lower(to_addr || char(10) || subject), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü'), replace(replace(replace(lower(?1), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü')) > 0 ORDER BY id DESC LIMIT 100",
     )
+    .bind(search)
     .fetch_all(&app.db)
     .await?;
-    render(&app, "admin/emails.html", Some(&user), context! { emails => Serde(emails) }).await
+    render(&app, "admin/emails.html", Some(&user), context! { emails => Serde(emails), search }).await
 }
 
 #[cfg(test)]

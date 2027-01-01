@@ -1055,6 +1055,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_suspension_mail_says_how_to_get_the_service_back() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        run(&app, "2026-03-20").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended");
+        let mails: Vec<String> = sqlx::query_scalar("SELECT body FROM emails WHERE body LIKE '%once it is paid%'").fetch_all(&app.db).await.unwrap();
+        assert!(mails.len() == 1 && mails[0].contains("/dashboard"), "only the suspension mail carries the hint: {mails:?}");
+    }
+
+    #[tokio::test]
     async fn direct_debit_invoices_are_not_chased() {
         let app = app_with_client().await;
         let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();

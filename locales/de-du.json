@@ -10,6 +10,7 @@
  "Paste the lines of your bank statement here (copied from online banking or its CSV export), one transfer per line. An open invoice is marked as paid when its number and its exact amount stand on the same line. Everything else stays as it is, for you to book by hand.": "Füge hier die Zeilen deines Kontoauszugs ein (aus dem Online-Banking kopiert oder aus dessen CSV-Export), eine Überweisung pro Zeile. Eine offene Rechnung wird als bezahlt gebucht, wenn ihre Nummer und ihr genauer Betrag in derselben Zeile stehen. Alles andere bleibt unverändert und ist von Hand zu buchen.",
  "Phone lost, or still logged in on someone else's computer? This ends your login on every device and browser, this one included.": "Handy verloren oder noch an einem fremden Rechner angemeldet? Das beendet deine Anmeldung auf jedem Gerät und in jedem Browser, auch in diesem.",
  "Please accept the terms to order.": "Bitte stimme den Bedingungen zu, um zu bestellen.",
+ "Please add your postal address: an invoice over 250 euros has to carry it.": "Bitte ergänze deine Postanschrift: Eine Rechnung über 250 Euro muss sie enthalten.",
  "Please confirm your email address first: open the link in the mail we sent you.": "Bitte bestätige zuerst deine E-Mail-Adresse: Öffne den Link in der Mail, die wir dir geschickt haben.",
  "Please enter the current 6-digit code from your authenticator app.": "Bitte gib den aktuellen 6-stelligen Code aus deiner Authenticator-App ein.",
  "Please keep the subject to one line of at most 150 characters.": "Bitte fasse den Betreff in einer Zeile mit höchstens 150 Zeichen.",
@@ -40,6 +41,7 @@
  "You have no services yet.": "Du hast noch keine Dienste.",
  "You opened many tickets today. Please write into one of your open tickets.": "Du hast heute schon viele Tickets eröffnet. Bitte schreib in eines deiner offenen Tickets.",
  "Your account cannot be closed yet: it still has running services, open invoices or credit. Cancel or settle those first, or write to us.": "Dein Konto kann noch nicht geschlossen werden: Es gibt noch laufende Dienste, offene Rechnungen oder Guthaben. Bitte kündige bzw. begleiche diese zuerst oder schreib uns.",
+ "Your address is too long or has characters that are not allowed.": "Deine Anschrift ist zu lang oder enthält unzulässige Zeichen.",
  "Your admin account is protected by its password alone. Whoever gets it controls every client account.": "Dein Admin-Konto ist nur durch das Passwort geschützt. Wer es kennt, kontrolliert alle Kundenkonten.",
  "Your cart is empty.": "Dein Warenkorb ist leer.",
  "Your cart is full. Please order what is in it first.": "Dein Warenkorb ist voll. Bitte bestelle zuerst, was darin liegt.",
@@ -49,5 +51,6 @@
  "Your invoices are charged to the payment method you last paid with, on their due date.": "Deine Rechnungen werden am Fälligkeitstag von dem Zahlungsmittel abgebucht, mit dem du zuletzt bezahlt hast.",
  "Your invoices are collected from account {} (mandate {}, given on {}).": "Deine Rechnungen werden vom Konto {} eingezogen (Mandat {}, erteilt am {}).",
  "Your new token. Copy it now; it is not shown again.": "Dein neues Token. Kopiere es jetzt, es wird nicht noch einmal angezeigt.",
+ "Your postal address (it is printed on the invoice)": "Deine Postanschrift (sie steht auf der Rechnung)",
  "_language": "Deutsch (Du)"
 }

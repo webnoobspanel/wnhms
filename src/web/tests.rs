@@ -34,7 +34,7 @@ impl Browser {
             .header(header::COOKIE, &self.cookie)
             .header(header::ACCEPT_LANGUAGE, self.accept_language)
             // A body that starts like a multipart upload with the boundary X is sent as one.
-            .header(header::CONTENT_TYPE, if form.starts_with("--X\r\n") { "multipart/form-data; boundary=X" } else { "application/x-www-form-urlencoded" });
+            .header(header::CONTENT_TYPE, if form.starts_with("--X\r\n") { "multipart/form-data; boundary=X" } else if form.starts_with('{') { "application/json" } else { "application/x-www-form-urlencoded" });
         if !self.bearer.is_empty() {
             req = req.header(header::AUTHORIZATION, format!("Bearer {}", self.bearer));
         }
@@ -296,6 +296,24 @@ async fn full_journey() {
     let unpaid: serde_json::Value = serde_json::from_str(&script.page("/api/v1/invoices?status=unpaid&client=2").await).unwrap();
     assert_eq!(unpaid["rows"][0]["number"], "RE-00005");
     assert_eq!(unpaid["rows"][0]["total_cents"], 1190);
+    // Credit through the API: booked, taken out again, never below zero, only for clients that exist.
+    let credit = script.send("POST", "/api/v1/clients/2/credit", r#"{"cents": 500, "note": "Prepaid"}"#, None).await;
+    assert_eq!((credit.status, credit.body.as_str()), (StatusCode::OK, r#"{"client_id":2,"credit_cents":500}"#));
+    assert_eq!(script.send("POST", "/api/v1/clients/2/credit", r#"{"cents": -501, "note": "x"}"#, None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(script.send("POST", "/api/v1/clients/2/credit", r#"{"cents": 5, "note": " "}"#, None).await.status, StatusCode::BAD_REQUEST);
+    for huge in [i64::MAX, i64::MIN, 100_000_001] {
+        assert_eq!(script.send("POST", "/api/v1/clients/2/credit", &format!(r#"{{"cents": {huge}, "note": "x"}}"#), None).await.status, StatusCode::BAD_REQUEST, "{huge}");
+    }
+    assert_eq!(script.send("POST", "/api/v1/clients/999/credit", r#"{"cents": 5, "note": "x"}"#, None).await.status, StatusCode::NOT_FOUND);
+    // A closed account ('' = no password) takes no credit.
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
+    sqlx::query("UPDATE users SET password_hash = '' WHERE id = 2").execute(&app.db).await.unwrap();
+    assert!(script.send("POST", "/api/v1/clients/2/credit", r#"{"cents": 5, "note": "x"}"#, None).await.body.contains("closed"));
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = 2").bind(hash).execute(&app.db).await.unwrap();
+    assert!(script.page("/api/v1/clients/2/credit").await.ends_with(r#""credit_cents":500}"#));
+    assert_eq!(script.status("GET", "/api/v1/clients/999/credit").await, StatusCode::NOT_FOUND);
+    assert!(script.send("POST", "/api/v1/clients/2/credit", r#"{"cents": -500, "note": "Back out"}"#, None).await.body.ends_with(r#""credit_cents":0}"#));
+    sqlx::query("DELETE FROM credits WHERE user_id = 2").execute(&app.db).await.unwrap();
     let paid = script.send("POST", "/api/v1/invoices/5/paid", "", None).await;
     assert_eq!((paid.status, paid.body.as_str()), (StatusCode::OK, r#"{"id":5,"status":"paid"}"#));
     let wrong_state = script.send("POST", "/api/v1/services/1/create", "", None).await;

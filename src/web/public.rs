@@ -17,7 +17,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/", get(store))
         .route("/login", get(auth_form).post(login_back))
-        .route("/register", get(auth_form).post(register))
+        .route("/register", get(auth_form).post(register_back))
         .route("/logout", post(logout))
         .route("/logout/everywhere", post(logout_everywhere))
         .route("/forgot", get(forgot_form).post(forgot))
@@ -278,7 +278,15 @@ async fn login(State(app): State<App>, Form(form): Form<Credentials>) -> Page {
 
 /// Logs in; whoever was sent here from a page that needs a login goes back to that page.
 async fn login_back(state: State<App>, headers: HeaderMap, form: Form<Credentials>) -> Page {
-    let mut page = login(state, form).await?;
+    back(&headers, login(state, form).await?)
+}
+
+/// The same for a new account: "Order" in the shop, sign up, and the order form is there.
+async fn register_back(state: State<App>, headers: HeaderMap, form: Form<Credentials>) -> Page {
+    back(&headers, register(state, form).await?)
+}
+
+fn back(headers: &HeaderMap, mut page: axum::response::Response) -> Page {
     let cookies = headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).unwrap_or("");
     let wanted = cookies.split("; ").find_map(|c| c.strip_prefix("next=")).filter(|n| super::next_ok(n));
     if let Some(next) = wanted

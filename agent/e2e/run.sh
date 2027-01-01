@@ -239,6 +239,15 @@ expect "the other account's mailbox still works" "$(imap post@other.org "$OPW")"
 expect "terminate again is harmless" "$(call terminate 7 '')" "200"
 expect "other account still up" "$(site other.org /)" "200"
 
+# An agent started after an update brings the sites an older one wrote up to date.
+CONF=$(grep -rl "server_name other.org" /etc/nginx | head -1)
+sed -i '/client_max_body_size/d' "$CONF"
+pkill -x webnoobs-agent; sleep 1
+/src/target/release/webnoobs-agent &
+sleep 2
+grep -q "client_max_body_size" "$CONF" && echo "ok: a restarted agent rewrites an older site" || fail "the restarted agent left the old configuration in $CONF"
+expect "and the site is still served" "$(site other.org /)" "200"
+
 if [ -n "${QUOTA_FILESYSTEM:-}" ]; then
     # Disk quota: the plan's limit holds, and a plan change moves it.
     fill() { runuser -u wn9 -- dd if=/dev/zero of=/var/www/wn9/public/big bs=1M count=10 2>/dev/null || true; stat -c %s /var/www/wn9/public/big; }

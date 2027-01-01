@@ -139,4 +139,13 @@ mod tests {
         assert_eq!(names, ["service.cancel_requested", "service.cancel_withdrawn", "service.plan_changed", "client.closed"]);
         assert_eq!(events[2].1, r#"{"service_id":1,"client_id":1,"product_id":2,"status":"pending"}"#);
     }
+
+    #[tokio::test]
+    async fn every_credit_entry_is_an_event() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 2500, 'gift'), (1, -700, 'spent')").execute(&app.db).await.unwrap();
+        let data: Vec<String> = sqlx::query_scalar("SELECT data FROM events WHERE event = 'credit.booked' ORDER BY id").fetch_all(&app.db).await.unwrap();
+        assert_eq!(data, [r#"{"credit_id":1,"client_id":1,"amount_cents":2500,"invoice_id":null}"#, r#"{"credit_id":2,"client_id":1,"amount_cents":-700,"invoice_id":null}"#]);
+    }
 }

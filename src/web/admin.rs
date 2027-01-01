@@ -51,6 +51,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/reports", get(reports))
         .route("/admin/reports/{month}", get(invoices_csv))
         .route("/admin/events", get(event_list).post(event_retry))
+        .route("/admin/events/test", post(event_test))
         .route("/admin/api", get(token_list).post(token_new))
         .route("/admin/api/{id}/delete", post(token_delete))
 }
@@ -436,6 +437,12 @@ async fn event_list(State(app): State<App>, Admin(user): Admin) -> Page {
 async fn event_retry(State(app): State<App>, Admin(user): Admin) -> Page {
     let again = sqlx::query("UPDATE events SET tries = 0, next_try = datetime('now') WHERE sent_at IS NULL").execute(&app.db).await?.rows_affected();
     crate::log(&app.db, Some(user.id), &logf("Events for the webhook are tried again: {}", &[&again.to_string()])).await?;
+    redirect("/admin/events")
+}
+
+/// For setting the webhook up: an event that means nothing, to see whether the other side answers.
+async fn event_test(State(app): State<App>, Admin(_): Admin) -> Page {
+    sqlx::query("INSERT INTO events (event, data) VALUES ('test.ping', '{}')").execute(&app.db).await?;
     redirect("/admin/events")
 }
 

@@ -75,6 +75,42 @@ impl Browser {
     }
 }
 
+/// Every address under /admin, read from the source so that a new one is covered the day it is
+/// written: a client and a visitor get nowhere, with GET and with POST. The same for the API
+/// without a token: a login cookie is no key to it.
+#[tokio::test]
+async fn admin_addresses_refuse_clients_and_visitors() {
+    let app = crate::test_app().await;
+    let (mut client, mut visitor) = (Browser::new(&app), Browser::new(&app));
+    client.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    let (mut routes, mut api) = (vec![], vec![]);
+    for file in std::fs::read_dir("src/web").unwrap().flatten() {
+        let source = std::fs::read_to_string(file.path()).unwrap();
+        routes.extend(source.split(".route(\"/admin").skip(1).map(|rest| format!("/admin{}", rest.split('"').next().unwrap())));
+        api.extend(source.split(".route(\"/api/").skip(1).map(|rest| format!("/api/{}", rest.split('"').next().unwrap())));
+    }
+    assert!(routes.len() > 20 && api.len() > 5, "the routes were not found: {routes:?} {api:?}");
+    // Any value does for {id} and the like: the answer must not depend on it.
+    let filled = |route: String| route.split('/').map(|part| if part.starts_with('{') { "1" } else { part }).collect::<Vec<_>>().join("/");
+    for path in api.into_iter().map(filled) {
+        for method in ["GET", "POST"] {
+            for browser in [&mut client, &mut visitor] {
+                let status = browser.send(method, &path, "", Some("http://test")).await.status;
+                assert!(matches!(status, StatusCode::UNAUTHORIZED | StatusCode::METHOD_NOT_ALLOWED), "API without a token: {method} {path} -> {status}");
+            }
+        }
+    }
+    for path in routes.into_iter().map(filled) {
+        for method in ["GET", "POST"] {
+            let as_client = client.send(method, &path, "", Some("http://test")).await.status;
+            assert!(matches!(as_client, StatusCode::FORBIDDEN | StatusCode::METHOD_NOT_ALLOWED), "client: {method} {path} -> {as_client}");
+            let as_visitor = visitor.send(method, &path, "", Some("http://test")).await;
+            let refused = as_visitor.location == "/login" || matches!(as_visitor.status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::METHOD_NOT_ALLOWED);
+            assert!(refused, "visitor: {method} {path} -> {}", as_visitor.status);
+        }
+    }
+}
+
 #[tokio::test]
 async fn full_journey() {
     let app = crate::test_app().await;
@@ -572,6 +608,25 @@ async fn full_journey() {
     assert_eq!(client.status("GET", &format!("{with_option}/xml")).await, StatusCode::BAD_REQUEST);
     assert!(admin.page(&with_option).await.contains("Für eine E-Rechnung fehlen Angaben") && !client.page(&with_option).await.contains("E-Rechnung"));
     assert_eq!(stranger.status("GET", "/invoices/1/xml").await, StatusCode::NOT_FOUND);
+    // The same for every address of a service, an invoice or a ticket, read from the source so
+    // that a new one is covered too: what belongs to Kim gives a stranger nothing, with GET or POST.
+    let source = std::fs::read_to_string("src/web/client.rs").unwrap();
+    let mut swept = 0;
+    for (table, prefix) in [("services", "/services/{id}"), ("invoices", "/invoices/{id}"), ("tickets", "/tickets/{id}")] {
+        let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT id FROM {table} WHERE user_id = 2"))).fetch_all(&app.db).await.unwrap();
+        assert!(!ids.is_empty(), "{table}");
+        for route in source.split(".route(\"").skip(1).map(|rest| rest.split('"').next().unwrap()).filter(|route| route.starts_with(prefix)) {
+            for id in &ids {
+                let path: String = route.replacen("{id}", &id.to_string(), 1).split('/').map(|part| if part.starts_with('{') { "1" } else { part }).collect::<Vec<_>>().join("/");
+                for method in ["GET", "POST"] {
+                    let reply = stranger.send(method, &path, "", Some("http://test")).await;
+                    assert!(reply.status != StatusCode::OK && reply.status != StatusCode::SEE_OTHER, "stranger: {method} {path} -> {}", reply.status);
+                    swept += 1;
+                }
+            }
+        }
+    }
+    assert!(swept > 20, "the addresses were not found");
     let attached: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE invoice_id IS NOT NULL AND subject LIKE 'Neue Rechnung%'").fetch_one(&app.db).await.unwrap();
     assert!(attached > 0);
 

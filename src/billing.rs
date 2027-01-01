@@ -340,6 +340,11 @@ async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, cus
         .bind(service_id)
         .execute(&mut *tx)
         .await?;
+    // Who suspended decides what lifts it: the billing run's suspension ends with the payment,
+    // one set by a person only when a person ends it.
+    if matches!(action, Action::Suspend | Action::Unsuspend) {
+        sqlx::query("UPDATE services SET held = ? WHERE id = ?").bind(action == Action::Suspend && actor.is_some()).bind(service_id).execute(&mut *tx).await?;
+    }
     // The mail template words each action itself, so it reads naturally in every language.
     let mut action_name = format!("{action:?}").to_lowercase();
     if action == Action::Custom {
@@ -442,7 +447,8 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
     let Some(user_id) = user_id else { return Ok(()) };
     freeze_parties(&mut tx, &s, invoice_id).await?;
     let items: Vec<(i64, String, String, String)> = sqlx::query_as(
-        "SELECT s.id, i.period, p.cycle, s.status FROM invoice_items i
+        // 'held': suspended by the team, not for the money. The payment counts, the service stays off.
+        "SELECT s.id, i.period, p.cycle, CASE WHEN s.status = 'suspended' AND s.held THEN 'held' ELSE s.status END FROM invoice_items i
          JOIN services s ON s.id = i.service_id JOIN products p ON p.id = s.product_id
          WHERE i.invoice_id = ? AND i.upgrade_to IS NULL",
     )
@@ -1256,6 +1262,25 @@ mod tests {
         assert_eq!(net_of_gross(107, 700), 100);
         assert_eq!(net_of_gross(500, 0), 500);
         assert_eq!((net_of_gross(-300, 0), net_of_gross(-1190, 1900)), (-300, -1000), "discounts and cancellations");
+    }
+
+    #[tokio::test]
+    async fn a_suspension_by_the_team_outlasts_a_payment() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        // The renewal is invoiced, then the team takes the site off, then the invoice is paid
+        // (by hand, by a saved card): the site stays off.
+        run(&app, "2026-02-01").await.unwrap();
+        service_action(&app, 1, Action::Suspend, Some(1)).await.unwrap();
+        mark_paid(&app, 2, "bank", None).await.unwrap();
+        assert_eq!(service(&app).await, ("suspended".into(), Some("2026-03-10".into())), "paid for, still held");
+        // The team lifts it; from then on a suspension for the money ends with the money again.
+        service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
+        run(&app, "2026-04-20").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended");
+        mark_paid(&app, 3, "bank", None).await.unwrap();
+        assert_eq!(service(&app).await.0, "active");
     }
 
     #[tokio::test]

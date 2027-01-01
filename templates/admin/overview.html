@@ -23,6 +23,9 @@
 <p class="note">{{ _("Your admin account is protected by its password alone. Whoever gets it controls every client account.") }}
   <a href="/profile">{{ _("Set up two-factor login") }}</a></p>
 {% endif %}
+{% for job, error in failing_jobs()|items %}
+<p class="note"><a href="/admin/log">{{ _("A background job fails at the moment ({}): {}", job, error) }}</a></p>
+{% endfor %}
 {% if stuck_events %}
 <p class="note">{{ _("The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.", stuck_events) }}</p>
 {% endif %}

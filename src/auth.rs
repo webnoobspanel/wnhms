@@ -20,6 +20,9 @@ pub struct User {
     pub name: String,
     pub is_admin: bool,
     pub is_support: bool,
+    /// The address was never confirmed through its link. False where a query leaves the column out.
+    #[sqlx(default)]
+    pub unconfirmed: bool,
 }
 
 pub struct Admin(pub User);
@@ -77,7 +80,8 @@ pub async fn logout(app: &App, headers: &HeaderMap) -> Result<String> {
 pub async fn current_user(app: &App, headers: &HeaderMap) -> Result<Option<User>> {
     let Some(token) = session_token(headers) else { return Ok(None) };
     Ok(sqlx::query_as(
-        "SELECT u.id, u.email, u.name, u.is_admin, u.is_support FROM sessions s JOIN users u ON u.id = s.user_id
+        "SELECT u.id, u.email, u.name, u.is_admin, u.is_support, NOT u.email_verified AS unconfirmed
+         FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token = ? AND s.expires_at > datetime('now')",
     )
     .bind(sha256_hex(token))

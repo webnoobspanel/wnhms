@@ -818,8 +818,12 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     .await?;
     for (invoice_id, user_id) in chargeable {
         let ctx = invoice_ctx(app, &s, invoice_id, mail::user_lang(&app.db, user_id).await?).await?;
-        let Some(gateway) = app.plugins.gateway(&ctx.pay_gateway).filter(|g| g.enabled(&s)) else { continue };
-        match gateway.charge(&s, &ctx).await {
+        // A gateway that was switched off since cannot charge either: the client was promised a charge.
+        let outcome = match app.plugins.gateway(&ctx.pay_gateway).filter(|g| g.enabled(&s)) {
+            Some(gateway) => gateway.charge(&s, &ctx).await,
+            None => Err(anyhow::anyhow!("the payment gateway is switched off")),
+        };
+        match outcome {
             Ok(Some(reference)) => {
                 mark_paid(app, invoice_id, &ctx.pay_gateway, None).await?;
                 sqlx::query("UPDATE invoices SET payment_ref = ? WHERE id = ? AND gateway = ?")
@@ -1055,6 +1059,19 @@ mod tests {
 
         mark_paid(&app, 2, "bank", None).await.unwrap();
         assert_eq!(service(&app).await, ("active".into(), Some("2026-03-28".into())));
+    }
+
+    #[tokio::test]
+    async fn a_saved_payment_method_without_its_gateway_tells_the_client() {
+        let app = app_with_client().await;
+        sqlx::query("UPDATE users SET pay_gateway = 'stripe', pay_customer = 'cus_1'").execute(&app.db).await.unwrap();
+        manual_invoice(&app, 1, "A", 500, "2026-01-01").await.unwrap();
+        let told = || async { count(&app, "SELECT count(*) FROM emails WHERE subject LIKE 'Payment failed%'").await };
+        run(&app, "2026-01-14").await.unwrap();
+        assert_eq!(told().await, 0, "not before the due date");
+        run(&app, "2026-01-15").await.unwrap();
+        run(&app, "2026-01-16").await.unwrap();
+        assert_eq!(told().await, 1);
     }
 
     #[tokio::test]

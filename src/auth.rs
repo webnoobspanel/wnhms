@@ -180,6 +180,8 @@ pub enum EmailChange {
     /// A link went to the new address.
     Mailed,
     Taken,
+    /// A link went out less than five minutes ago.
+    TooSoon,
 }
 
 /// Starts changing a user's email address: the new one has to prove itself through a mailed link.
@@ -193,9 +195,14 @@ pub async fn change_email(app: &App, user: &User, new: &str) -> Result<EmailChan
         sqlx::query("UPDATE users SET email = ? WHERE id = ?").bind(new).bind(user.id).execute(&app.db).await?;
         return Ok(EmailChange::Done);
     }
+    // One link per five minutes: the link goes to an address the client just typed in, so without
+    // a limit an account could be used to send mail to anybody, as often as wanted.
+    if sqlx::query_scalar("SELECT email_change_at > datetime('now', '-5 minutes') FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await? {
+        return Ok(EmailChange::TooSoon);
+    }
     let token = random_token()?;
     let mut tx = app.tx().await?;
-    sqlx::query("UPDATE users SET pending_email = ?, verify_hash = ? WHERE id = ?")
+    sqlx::query("UPDATE users SET pending_email = ?, verify_hash = ?, email_change_at = datetime('now') WHERE id = ?")
         .bind(new)
         .bind(sha256_hex(&token))
         .bind(user.id)

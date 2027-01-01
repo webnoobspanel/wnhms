@@ -32,6 +32,9 @@ pub struct Config {
     pub mysqldump: String,
     /// Contact address for Let's Encrypt. Empty = no HTTPS.
     pub certbot_email: String,
+    /// HTTP/2 on the HTTPS sites: `on` writes `http2 on;` (nginx from 1.25.1), `listen` the older
+    /// `listen 443 ssl http2;` (any nginx; newer ones warn that it is deprecated). Empty = HTTP/1.1.
+    pub http2: String,
     /// Where certbot keeps certificates: `<cert_dir>/<domain>/fullchain.pem`.
     pub cert_dir: String,
     /// Where the mailbox tables for Postfix and Dovecot are kept (see mail.rs). Empty = no mailboxes.
@@ -160,13 +163,17 @@ impl<'a> Account<'a> {
             return format!("{head}server {{\n    listen 80;\n    listen [::]:80;\n{names}{body}}}\n");
         }
         // Port 80 keeps answering Let's Encrypt's renewal checks and sends everyone else to HTTPS.
-        // shortcut: no HTTP/2 line, its syntax differs between nginx versions; add `http2 on;` once
-        // every supported distribution ships nginx 1.25+.
+        // The syntax for HTTP/2 differs between nginx versions, so the operator says which one (HTTP2).
+        let (on_listen, own_line) = match self.cfg.http2.as_str() {
+            "on" => ("", "    http2 on;\n"),
+            "listen" => (" http2", ""),
+            _ => ("", ""),
+        };
         format!(
             "{head}server {{\n    listen 80;\n    listen [::]:80;\n{names}    \
              location /.well-known/acme-challenge/ {{ root {home}/public; }}\n    \
              location / {{ return 301 https://$host$request_uri; }}\n}}\n\
-             server {{\n    listen 443 ssl;\n    listen [::]:443 ssl;\n{names}    \
+             server {{\n    listen 443 ssl{on_listen};\n    listen [::]:443 ssl{on_listen};\n{own_line}{names}    \
              ssl_certificate {dir}/{domain}/fullchain.pem;\n    ssl_certificate_key {dir}/{domain}/privkey.pem;\n{body}}}\n",
             home = self.home,
             dir = self.cfg.cert_dir,
@@ -761,6 +768,7 @@ pub mod tests {
             quota_filesystem: String::new(),
             cron_dir: "/etc/cron.d".into(),
             certbot_email: String::new(),
+            http2: String::new(),
             cert_dir: "/etc/letsencrypt/live".into(),
             mail_dir: String::new(),
             mail_update: "postmap-all".into(),
@@ -1018,6 +1026,17 @@ pub mod tests {
         let before = sys.log.len();
         retry_certificates(&mut sys, &cfg).unwrap();
         assert_eq!(sys.log.len(), before, "nothing to do once every site has its certificate");
+
+        // HTTP/2 in the syntax the operator's nginx takes; a restarted agent brings the sites along.
+        assert!(!sys.files[VHOST].contains("http2"));
+        for (setting, line) in [("listen", "    listen [::]:443 ssl http2;\n    server_name"), ("on", "    listen [::]:443 ssl;\n    http2 on;\n    server_name")] {
+            cfg.http2 = setting.into();
+            refresh_sites(&mut sys, &cfg).unwrap();
+            assert!(sys.files[VHOST].contains(line), "{}", sys.files[VHOST]);
+            assert_eq!(sys.files[VHOST].matches("http2").count(), if setting == "on" { 1 } else { 2 }, "not on the port 80 server");
+        }
+        cfg.http2 = String::new();
+        refresh_sites(&mut sys, &cfg).unwrap();
 
         apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap();
         assert!(sys.files[VHOST].contains("listen 443 ssl;") && sys.files[VHOST].contains("return 503"));

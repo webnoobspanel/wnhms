@@ -88,6 +88,11 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     let ctx = context! {
         setup => Serde(setup.iter().any(|step| !step.0).then_some(setup)),
         unpaid_count => stats.0, unpaid_cents => stats.1, month_cents => stats.2, active_services => stats.3,
+        // Nobody reminds these clients: they wait for us to send the bank a collection file.
+        debits_waiting => match crate::sepa::enabled(&s) {
+            true => sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM invoices v WHERE {}", crate::sepa::COLLECTABLE))).fetch_one(&app.db).await?,
+            false => 0i64,
+        },
         pending_services => stats.4, open_tickets => stats.5, clients => stats.6, queued_mails => stats.7,
         open_cancellations => stats.8, stuck_events => stats.9,
         two_factor => sqlx::query_scalar::<_, bool>("SELECT totp_secret != '' FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?,

@@ -12,6 +12,7 @@
   {% endfor %}
 </table>
 {% if service.status == "suspended" and not user.is_admin %}<p class="note">{{ _("Suspended: if an invoice is overdue, paying it switches the service on again by itself; for anything else, please open a ticket.") }}</p>{% endif %}
+{% if service.status == "pending" and not user.is_admin %}<p class="note">{{ _("Not started yet: the service starts once its invoice is paid. If it is paid already, we are setting it up and write to you when it is ready.") }}</p>{% endif %}
 
 {% if service.status == "active" and has_password and module != "manual" %}
 <form method="post" action="/services/{{ service.id }}/password"><p class="actions"><button class="quiet">{{ _("Generate a new password") }}</button>

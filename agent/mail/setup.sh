@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prepares Postfix and Dovecot (Debian 12 packages postfix, dovecot-imapd, dovecot-lmtpd) for the
+# Prepares Postfix and Dovecot (Debian 12 or 13 packages postfix, dovecot-imapd, dovecot-lmtpd) for the
 # mailboxes webnoobs-agent manages. Run once as root, then restart both and start the agent with
 #   MAIL_DIR=/etc/webnoobs-mail
 #   MAIL_UPDATE="postmap /etc/webnoobs-mail/mailboxes /etc/webnoobs-mail/domains /etc/webnoobs-mail/forwards"
@@ -26,4 +26,6 @@ postconf -P "submission/inet/smtpd_tls_security_level=encrypt" "submission/inet/
 
 # Dovecot: only the mailboxes log in, not the server's system users.
 sed -i 's/^!include auth-system.conf.ext/#&/' /etc/dovecot/conf.d/10-auth.conf
-cp "$(dirname "$0")/dovecot.conf" /etc/dovecot/conf.d/99-webnoobs.conf
+# Dovecot 2.4 (Debian 13) wants its settings written differently from 2.3 (Debian 12).
+case "$(dovecot --version)" in 2.[0-3].*) conf=dovecot.conf ;; *) conf=dovecot-2.4.conf ;; esac
+cp "$(dirname "$0")/$conf" /etc/dovecot/conf.d/99-webnoobs.conf

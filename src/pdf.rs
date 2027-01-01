@@ -70,18 +70,29 @@ fn width(text: &str, size: f32) -> f32 {
     units as f32 * size / 1000.0
 }
 
-/// Breaks a text into lines that fit `max` points. A single word longer than that sticks out.
+/// Breaks a text into lines that fit `max` points. A single word longer than that (a web
+/// address, a name without blanks) is cut where the line ends instead of running off the page.
 fn wrap(text: &str, size: f32, max: f32) -> Vec<String> {
     let mut lines = vec![String::new()];
-    for word in text.split_whitespace() {
-        let last = lines.last_mut().expect("starts with one line");
-        if last.is_empty() {
-            *last = word.to_owned();
-        } else if width(&format!("{last} {word}"), size) <= max {
-            *last += " ";
-            *last += word;
-        } else {
-            lines.push(word.to_owned());
+    for mut word in text.split_whitespace() {
+        loop {
+            let last = lines.last_mut().expect("starts with one line");
+            let joined = if last.is_empty() { word.to_owned() } else { format!("{last} {word}") };
+            if width(&joined, size) <= max {
+                *last = joined;
+                break;
+            }
+            if last.is_empty() {
+                // At least one character per line, so that this ends even on a line too narrow for any.
+                let first = word.chars().next().map_or(0, char::len_utf8);
+                let cut = word.char_indices().map(|(at, c)| at + c.len_utf8()).take_while(|end| width(&word[..*end], size) <= max).last().unwrap_or(first);
+                *last = word[..cut].to_owned();
+                word = &word[cut..];
+                if word.is_empty() {
+                    break;
+                }
+            }
+            lines.push(String::new());
         }
     }
     lines
@@ -322,5 +333,8 @@ mod tests {
     fn amounts_end_at_the_right_margin() {
         assert!((width("1.234,56", 10.0) - (6.0 * 5.56 + 2.0 * 2.78)).abs() < 0.001);
         assert_eq!(wrap("aaa bbb ccc", 10.0, width("aaa bbb", 10.0)), ["aaa bbb", "ccc"]);
+        // A word wider than the line is cut, also with letters of more than one byte, and nothing is lost.
+        assert_eq!(wrap("aa bbbbb\u{e4}\u{e4} c", 10.0, width("bbb", 10.0)), ["aa", "bbb", "bb\u{e4}", "\u{e4} c"]);
+        assert_eq!(wrap("abc", 10.0, 0.0), ["a", "b", "c"]);
     }
 }

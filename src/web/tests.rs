@@ -220,6 +220,11 @@ async fn full_journey() {
     let details = client.page("/services/1").await;
     assert!(details.contains("<td>web7.x.de:8443</td>") && details.contains("<th scope=\"row\">Benutzer</th><td>kim</td>") && !details.contains("name=\"access\""), "{details}");
     assert!(admin.page("/services/1").await.contains("Server: web7.x.de:8443\nBenutzer: kim") || admin.page("/services/1").await.contains("Benutzer: kim\nServer: web7.x.de:8443"));
+    // A password written by hand is shown, but no new one is offered: nothing could make it.
+    admin.post("/admin/services/1/access", "access=Password%3A+geheim123").await;
+    let by_hand = client.page("/services/1").await;
+    assert!(by_hand.contains("geheim123") && !by_hand.contains("/services/1/password"), "{by_hand}");
+    assert_eq!(client.status("POST", "/services/1/password").await, StatusCode::NOT_FOUND);
     admin.post("/admin/services/1/access", "access=").await;
     // Invoice numbers never change, so neither does their prefix once there are invoices.
     assert_eq!(admin.send("POST", "/admin/settings", "invoice_prefix=R2027-", None).await.status, StatusCode::BAD_REQUEST);

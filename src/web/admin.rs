@@ -50,6 +50,8 @@ pub fn routes() -> Router<App> {
         .route("/admin/promos/{code}/toggle", post(promo_toggle))
         .route("/admin/reports", get(reports))
         .route("/admin/reports/{month}", get(invoices_csv))
+        .route("/admin/events", get(event_list).post(event_retry))
+        .route("/admin/events/test", post(event_test))
         .route("/admin/api", get(token_list).post(token_new))
         .route("/admin/api/{id}/delete", post(token_delete))
 }
@@ -420,6 +422,29 @@ async fn token_page(app: &App, user: &crate::auth::User, new_token: &str) -> Pag
     .await?;
     let ctx = context! { tokens => Serde(tokens), new_token, base_url => &*app.base_url };
     render(app, "admin/api.html", Some(user), ctx).await
+}
+
+/// What went to the event webhook and what is still waiting: the place to look when the
+/// receiving system says it never heard of something.
+async fn event_list(State(app): State<App>, Admin(user): Admin) -> Page {
+    let events: Vec<(i64, String, String, String, Option<String>, i64)> =
+        sqlx::query_as("SELECT id, event, data, created_at, sent_at, tries FROM events ORDER BY id DESC LIMIT 100").fetch_all(&app.db).await?;
+    let hook_set = !settings::load(&app.db).await?["hook_url"].is_empty();
+    render(&app, "admin/events.html", Some(&user), context! { events => Serde(events), hook_set, max_tries => crate::hooks::MAX_TRIES }).await
+}
+
+/// After the receiving system is repaired: everything unsent is due at once, also what was
+/// given up on. The sender picks it up within seconds.
+async fn event_retry(State(app): State<App>, Admin(user): Admin) -> Page {
+    let again = sqlx::query("UPDATE events SET tries = 0, next_try = datetime('now') WHERE sent_at IS NULL").execute(&app.db).await?.rows_affected();
+    crate::log(&app.db, Some(user.id), &logf("Events for the webhook are tried again: {}", &[&again.to_string()])).await?;
+    redirect("/admin/events")
+}
+
+/// For setting the webhook up: an event that means nothing, to see whether the other side answers.
+async fn event_test(State(app): State<App>, Admin(_): Admin) -> Page {
+    sqlx::query("INSERT INTO events (event, data) VALUES ('test.ping', '{}')").execute(&app.db).await?;
+    redirect("/admin/events")
 }
 
 async fn token_list(State(app): State<App>, Admin(user): Admin) -> Page {

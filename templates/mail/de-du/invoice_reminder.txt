@@ -2,7 +2,7 @@
 
 Hallo,
 
-die Rechnung {{ number }} über {{ total_cents|money }} ist noch offen. Bitte begleiche sie, damit deine Dienste nicht gesperrt werden.
+die Rechnung {{ number }} über {{ total_cents|money }} ist noch offen. Bitte begleiche sie. Dienste, die zu dieser Rechnung gehören, werden gesperrt, wenn sie offen bleibt.
 
 {{ base_url }}/invoices/{{ id }}
 

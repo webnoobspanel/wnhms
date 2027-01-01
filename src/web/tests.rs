@@ -298,13 +298,13 @@ async fn full_journey() {
     assert_eq!(unpaid["rows"][0]["total_cents"], 1190);
     let paid = script.send("POST", "/api/v1/invoices/5/paid", "", None).await;
     assert_eq!((paid.status, paid.body.as_str()), (StatusCode::OK, r#"{"id":5,"status":"paid"}"#));
+    let one: serde_json::Value = serde_json::from_str(&script.page("/api/v1/services/1").await).unwrap();
+    assert!(one["id"] == 1 && one["email"] == "kim@x.de" && one["product"].is_string(), "{one}");
+    assert_eq!(script.status("GET", "/api/v1/services/999").await, StatusCode::NOT_FOUND);
     let wrong_state = script.send("POST", "/api/v1/services/1/create", "", None).await;
     assert!(wrong_state.status == StatusCode::BAD_REQUEST && wrong_state.body.starts_with(r#"{"error":"#), "{}", wrong_state.body);
     assert_eq!(script.status("POST", "/api/v1/invoices/999/paid").await, StatusCode::NOT_FOUND);
     assert!(script.page("/api/v1/clients").await.contains("kim@x.de") && script.page("/api/v1/products").await.contains("Web S"));
-    let one: serde_json::Value = serde_json::from_str(&script.page("/api/v1/services/1").await).unwrap();
-    assert!(one["id"] == 1 && one["email"] == "kim@x.de" && one["product"].is_string(), "{one}");
-    assert_eq!(script.status("GET", "/api/v1/services/999").await, StatusCode::NOT_FOUND);
     for path in ["/api/v1/services?status=active", "/api/v1/tickets"] {
         script.page(path).await;
     }

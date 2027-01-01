@@ -10,6 +10,7 @@
   <p class="actions"><button class="quiet">{{ _("Send the mail again") }}</button></p>
 </form>
 {% endif %}
+{% if address_missing %}<p class="note">{{ _("Your invoices have no postal address yet.") }} <a href="/profile">{{ _("Profile") }}</a></p>{% endif %}
 
 <h2>{{ _("Services") }}</h2>
 <table>

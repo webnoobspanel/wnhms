@@ -28,7 +28,9 @@ async fn an_order_asks_for_the_postal_address() {
     // Asked for on both forms, required only for the large order; a small one goes through without.
     assert!(client.page("/order/1").await.contains("name=\"address\" rows=\"3\" maxlength=\"500\" autocomplete=\"street-address\">"));
     assert!(client.page("/order/2").await.contains("autocomplete=\"street-address\" required>"));
+    assert!(!client.page("/dashboard").await.contains("keine Postanschrift"), "nothing billed yet, nothing to point out");
     assert_eq!(client.post("/order/1", "").await, "/invoices/1");
+    assert!(client.page("/dashboard").await.contains("keine Postanschrift. <a href=\"/profile\">"), "the client area points at the missing address");
     let refused = client.send("POST", "/order/2", "", Some("http://test")).await;
     assert!(refused.status == StatusCode::BAD_REQUEST && refused.body.contains("250 Euro"), "{}", refused.body);
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM invoices").fetch_one(&app.db).await.unwrap(), 1, "nothing is left of the refused order");
@@ -37,6 +39,7 @@ async fn an_order_asks_for_the_postal_address() {
     assert_eq!(client.post("/order/2", "address=Weg+1%0A50667+K%C3%B6ln").await, "/invoices/2");
     assert_eq!(address().await, "Weg 1\n50667 K\u{f6}ln");
     assert!(client.page("/invoices/2").await.contains("50667 K\u{f6}ln"));
+    assert!(!client.page("/dashboard").await.contains("keine Postanschrift"));
     // It is not asked again, and a form that sends one anyway does not overwrite the profile.
     assert!(!client.page("/order/1").await.contains("name=\"address\""));
     client.post("/order/1", "address=Anderswo+9").await;

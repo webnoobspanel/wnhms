@@ -38,6 +38,7 @@
  "Your data": "Deine Daten",
  "Your invoices are charged to the payment method you last paid with, on their due date.": "Deine Rechnungen werden am Fälligkeitstag von dem Zahlungsmittel abgebucht, mit dem du zuletzt bezahlt hast.",
  "Your invoices are collected from account {} (mandate {}, given on {}).": "Deine Rechnungen werden vom Konto {} eingezogen (Mandat {}, erteilt am {}).",
+ "Your invoices have no postal address yet.": "Deine Rechnungen tragen noch keine Postanschrift.",
  "Your new token. Copy it now; it is not shown again.": "Dein neues Token. Kopiere es jetzt, es wird nicht noch einmal angezeigt.",
  "Your postal address (it is printed on the invoice)": "Deine Postanschrift (sie steht auf der Rechnung)",
  "_language": "Deutsch (Du)"

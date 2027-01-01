@@ -679,15 +679,25 @@ struct ManualInvoice {
 }
 
 async fn client_invoice(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ManualInvoice>) -> Page {
-    let amount = parse_cents(&form.amount).filter(|a| *a > 0).ok_or_else(|| bad(tr("Please enter the amount like 9.99.")))?;
-    if form.description.trim().is_empty() {
+    let amount = parse_cents(&form.amount).ok_or_else(|| bad(tr("Please enter the amount like 9.99.")))?;
+    let invoice_id = invoice_for(&app, &user, id, &form.description, amount).await?;
+    redirect(&format!("/invoices/{invoice_id}"))
+}
+
+/// An admin writes a one-off invoice for a client: the form and the API. Returns the invoice id.
+pub async fn invoice_for(app: &App, admin: &crate::auth::User, id: i64, description: &str, amount_cents: i64) -> Result<i64, Error> {
+    // The upper limit is the form's (`parse_cents`): far away from what a 64-bit number holds.
+    if !(1..=100_000_000_000).contains(&amount_cents) {
+        return Err(bad(tr("Please enter the amount like 9.99.")));
+    }
+    if description.trim().is_empty() {
         return Err(bad(tr("The description must not be empty.")));
     }
-    open_account(&app, id).await?;
+    open_account(app, id).await?;
     let today = billing::today(&app.db).await?;
-    let invoice_id = billing::manual_invoice(&app, id, form.description.trim(), amount, &today).await?;
-    crate::log(&app.db, Some(user.id), &logf("Invoice #{} written for client #{}", &[&invoice_id.to_string(), &id.to_string()])).await?;
-    redirect(&format!("/invoices/{invoice_id}"))
+    let invoice_id = billing::manual_invoice(app, id, description.trim(), amount_cents, &today).await?;
+    crate::log(&app.db, Some(admin.id), &logf("Invoice #{} written for client #{}", &[&invoice_id.to_string(), &id.to_string()])).await?;
+    Ok(invoice_id)
 }
 
 /// Module keys a product can use: built-in modules plus every configured HTTP module.

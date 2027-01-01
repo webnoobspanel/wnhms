@@ -57,6 +57,10 @@ they read `unpaid` like the others.
 | `POST /api/v1/invoices/45/refund-part` with `{"cents": 300, "reason": "Outage on 3 January"}` | Gives back part of a paid invoice (gross amount) with a correction document; the invoice stays paid. Returns `{"id": 45, "document_id": 46, "money_sent": true}`; `money_sent` false means you send the money back yourself |
 | `POST /api/v1/services/7/suspend` | Runs a service action through its module: `create`, `suspend`, `unsuspend`, `terminate`, `password` |
 
+A `suspend` sent here counts as set by the team, like the button on the admin page: a payment
+does not lift it and the billing run does not end the service; only `unsuspend` (or `terminate`)
+does. Do not use it to suspend for unpaid invoices: the billing run does that itself.
+
 Example:
 
     curl -H "Authorization: Bearer $TOKEN" https://billing.example.com/api/v1/invoices?status=unpaid

@@ -21,6 +21,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/invoices", get(invoice_list))
         .route("/admin/bank", get(bank_form).post(bank_book))
         .route("/admin/invoices/{id}/paid", post(invoice_paid))
+        .route("/admin/invoices/{id}/remind", post(invoice_remind))
         .route("/admin/invoices/{id}/cancel", post(invoice_cancel))
         .route("/admin/invoices/{id}/refund", post(invoice_refund))
         .route("/admin/invoices/{id}/refund-part", post(invoice_refund_part))
@@ -202,6 +203,19 @@ async fn bank_book(State(app): State<App>, Admin(user): Admin, Form(form): Form<
 
 async fn invoice_paid(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
     billing::mark_paid(&app, id, "manual", Some(user.id)).await?;
+    redirect(&format!("/invoices/{id}"))
+}
+
+/// A payment reminder outside the schedule, for a client who asks for the invoice again.
+/// The automatic reminders still go out as planned: this one is not counted.
+async fn invoice_remind(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
+    let unpaid: Option<(i64, i64)> = sqlx::query_as("SELECT user_id, total_cents FROM invoices WHERE id = ? AND status = 'unpaid'").bind(id).fetch_optional(&app.db).await?;
+    let (client, total) = unpaid.ok_or(Error::NotFound)?;
+    let s = settings::load(&app.db).await?;
+    let lang = mail::user_lang(&app.db, client).await?;
+    let ctx = context! { id, attach_invoice => id, number => settings::invoice_number(&s, id), total_cents => total, last => false };
+    mail::send(&app.db, &app, &s, mail::To::User(client), &lang, "invoice_reminder", ctx).await?;
+    crate::log(&app.db, Some(user.id), &logf("Reminder for invoice #{} sent", &[&id.to_string()])).await?;
     redirect(&format!("/invoices/{id}"))
 }
 

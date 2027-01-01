@@ -595,6 +595,13 @@ async fn full_journey() {
     let to: Vec<String> = sqlx::query_scalar("SELECT to_addr FROM emails WHERE subject = 'Wartung am Sonntag' ORDER BY to_addr").fetch_all(&app.db).await.unwrap();
     assert_eq!(to, ["kim@x.de"]);
     assert_eq!(client.send("POST", "/admin/emails", "subject=a&body=b", None).await.status, StatusCode::FORBIDDEN);
+    // A mail that was given up on gets its attempts back; one that was sent is left alone.
+    sqlx::query("UPDATE emails SET attempts = 5 WHERE subject = 'Wartung am Sonntag'").execute(&app.db).await.unwrap();
+    sqlx::query("UPDATE emails SET attempts = 5, sent_at = datetime('now') WHERE id = 1").execute(&app.db).await.unwrap();
+    assert_eq!(client.send("POST", "/admin/emails/retry", "", None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(admin.post("/admin/emails/retry", "").await, "/admin/emails");
+    let attempts: Vec<i64> = sqlx::query_scalar("SELECT attempts FROM emails WHERE subject = 'Wartung am Sonntag' OR id = 1 ORDER BY id").fetch_all(&app.db).await.unwrap();
+    assert_eq!(attempts, [5, 0]);
 
     // Product options: the admin adds one, the client ticks it, and it is on the invoice and in the price.
     admin.post("/admin/products/1/options", "name=Backup&price=2").await;

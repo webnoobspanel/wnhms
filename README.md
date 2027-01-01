@@ -87,6 +87,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
   next billing run invoices it again. To waive a period, move the service's due date instead.
 - Clients can cancel to the end of the paid period. Unpaid orders expire after 14 days.
 - Suspended, unpaid services are only terminated automatically if `terminate_days` is set.
+  The client is told the day by mail when the service is suspended, and once more three days
+  before it.
 - Prices are gross. Each invoice stores the VAT rate and amount valid when it was created.
 - Each invoice item stores a copy of the product description (one feature per line) and the
   service period, so an invoice says exactly what was delivered and when, even after the product

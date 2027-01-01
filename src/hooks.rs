@@ -59,6 +59,21 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[tokio::test]
+    async fn closing_and_reopening_a_ticket_are_events() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO tickets (user_id, subject) VALUES (1, 'Help')").execute(&app.db).await.unwrap();
+        // Every message sets whose turn it is; that alone is no event of its own.
+        for status in ["answered", "open", "closed", "closed", "answered"] {
+            sqlx::query("UPDATE tickets SET status = ?").bind(status).execute(&app.db).await.unwrap();
+        }
+        let events: Vec<(String, String)> = sqlx::query_as("SELECT event, data FROM events WHERE event LIKE 'ticket.%' ORDER BY id").fetch_all(&app.db).await.unwrap();
+        let names: Vec<&str> = events.iter().map(|(event, _)| event.as_str()).collect();
+        assert_eq!(names, ["ticket.created", "ticket.closed", "ticket.reopened"]);
+        assert_eq!(events[1].1, r#"{"ticket_id":1,"client_id":1}"#);
+    }
+
+    #[tokio::test]
     async fn events_reach_the_hook_signed_and_in_order() {
         let got: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
         let (seen, fail) = (got.clone(), Arc::new(Mutex::new(false)));

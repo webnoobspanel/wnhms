@@ -636,6 +636,7 @@ async fn client(State(app): State<App>, Staff(user): Staff, Path(id): Path<i64>)
         two_factor,
         last_login,
         credits => Serde(credits),
+        closed => open_account(&app, id).await.is_err(),
         credit_cents => billing::credit_balance(&app.db, id).await?,
         products => Serde(products),
         client => Serde(client),
@@ -699,6 +700,8 @@ struct ClientForm {
 }
 
 async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ClientForm>) -> Page {
+    // Closing removed the personal data; saving the form would write some back.
+    open_account(&app, id).await?;
     let (name, email) = (form.name.trim(), form.email.trim());
     if !super::name_ok(name) || !email.contains('@') {
         return Err(bad(tr("Please enter your name and a valid email address.")));
@@ -750,8 +753,7 @@ pub async fn order_for(app: &App, admin: &crate::auth::User, client_id: i64, pro
         .fetch_optional(&app.db)
         .await?
         .ok_or(Error::NotFound)?;
-    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE id = ?").bind(client_id).fetch_optional(&app.db).await?;
-    exists.ok_or(Error::NotFound)?;
+    open_account(app, client_id).await?;
     let label = super::client::order_label(&product, label)?;
     let today = billing::today(&app.db).await?;
     let invoice_id = billing::order(app, client_id, product.id, &label, &today, "", options).await.map_err(|e| bad(format!("{e:#}")))?;
@@ -879,7 +881,7 @@ struct CreditForm {
     take: Option<String>,
 }
 
-/// Closed accounts take no new bookings: nobody is left to use credit or pay an invoice.
+/// Closed accounts take no bookings, orders or edits: nobody is left to use or pay for them.
 async fn open_account(app: &App, id: i64) -> Result<(), Error> {
     let closed: bool = sqlx::query_scalar("SELECT password_hash = '' FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
     if closed { Err(bad(tr("This account is closed."))) } else { Ok(()) }

@@ -323,6 +323,11 @@ async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, cus
         .bind(service_id)
         .execute(&mut *tx)
         .await?;
+    // Who suspended decides what lifts it: the billing run's suspension ends with the payment,
+    // one set by a person only when a person ends it.
+    if matches!(action, Action::Suspend | Action::Unsuspend) {
+        sqlx::query("UPDATE services SET held = ? WHERE id = ?").bind(action == Action::Suspend && actor.is_some()).bind(service_id).execute(&mut *tx).await?;
+    }
     // The mail template words each action itself, so it reads naturally in every language.
     let mut action_name = format!("{action:?}").to_lowercase();
     if action == Action::Custom {
@@ -405,7 +410,8 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
     let Some(user_id) = user_id else { return Ok(()) };
     freeze_parties(&mut tx, &s, invoice_id).await?;
     let items: Vec<(i64, String, String, String)> = sqlx::query_as(
-        "SELECT s.id, i.period, p.cycle, s.status FROM invoice_items i
+        // 'held': suspended by the team, not for the money. The payment counts, the service stays off.
+        "SELECT s.id, i.period, p.cycle, CASE WHEN s.status = 'suspended' AND s.held THEN 'held' ELSE s.status END FROM invoice_items i
          JOIN services s ON s.id = i.service_id JOIN products p ON p.id = s.product_id
          WHERE i.invoice_id = ? AND i.upgrade_to IS NULL",
     )
@@ -743,8 +749,9 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     // 2. End services the client cancelled, once the paid period is over.
     let ended = ids(
         app,
+        // What the team holds waits for the team here too: the contract is over, the data stays for now.
         "SELECT id FROM services WHERE cancel_at_period_end AND status IN ('active', 'suspended')
-         AND next_due <= date(?1, ?2)",
+         AND next_due <= date(?1, ?2) AND NOT held",
         today,
         "+0 days",
     )
@@ -765,7 +772,8 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     let abandoned = if terminate_days > 0 {
         ids(
             app,
-            "SELECT DISTINCT s.id FROM services s
+            // Not what the team holds: data in a dispute or an abuse case is not deleted by a timer.
+            "SELECT DISTINCT s.id FROM (SELECT * FROM services WHERE NOT held) s
              JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id
              WHERE s.status = 'suspended' AND v.status = 'unpaid' AND v.due_date < date(?1, ?2)",
             today,
@@ -1023,6 +1031,56 @@ mod tests {
         assert_eq!(net_of_gross(107, 700), 100);
         assert_eq!(net_of_gross(500, 0), 500);
         assert_eq!((net_of_gross(-300, 0), net_of_gross(-1190, 1900)), (-300, -1000), "discounts and cancellations");
+    }
+
+    #[tokio::test]
+    async fn a_suspension_by_the_team_outlasts_a_payment() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        // The renewal is invoiced, then the team takes the site off, then the invoice is paid
+        // (by hand, by a saved card): the site stays off.
+        run(&app, "2026-02-01").await.unwrap();
+        service_action(&app, 1, Action::Suspend, Some(1)).await.unwrap();
+        mark_paid(&app, 2, "bank", None).await.unwrap();
+        assert_eq!(service(&app).await, ("suspended".into(), Some("2026-03-10".into())), "paid for, still held");
+        // The team lifts it; from then on a suspension for the money ends with the money again.
+        service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
+        run(&app, "2026-04-20").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended");
+        mark_paid(&app, 3, "bank", None).await.unwrap();
+        assert_eq!(service(&app).await.0, "active");
+    }
+
+    #[tokio::test]
+    async fn what_the_team_holds_is_not_terminated_by_the_run() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('terminate_days', '30')").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        run(&app, "2026-01-20").await.unwrap(); // renewal invoice, never paid
+        service_action(&app, 1, Action::Suspend, Some(1)).await.unwrap();
+        run(&app, "2026-06-01").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended", "held: the data stays");
+        // Released and suspended again for the money, the timer applies as for everyone.
+        service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
+        run(&app, "2026-06-01").await.unwrap();
+        run(&app, "2026-06-10").await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_service_the_team_holds_ends_once_released() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap(); // paid until 02-01
+        sqlx::query("UPDATE services SET cancel_at_period_end = 1").execute(&app.db).await.unwrap();
+        service_action(&app, 1, Action::Suspend, Some(1)).await.unwrap();
+        run(&app, "2026-03-01").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended", "held: nothing is deleted");
+        service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
+        run(&app, "2026-03-01").await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
     }
 
     #[tokio::test]

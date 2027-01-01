@@ -437,7 +437,13 @@ async fn full_journey() {
     sqlx::query("INSERT INTO events (event, data, tries) VALUES ('ticket.created', '{\"ticket_id\":1}', 3)").execute(&app.db).await.unwrap();
     let events = admin.page("/admin/events").await;
     assert!(events.contains("Webhook-Ereignisse") && events.contains("ticket.created") && events.contains("Versuche: 3"), "{events}");
-    sqlx::query("DELETE FROM events WHERE tries = 3").execute(&app.db).await.unwrap();
+    assert_eq!(client.status("POST", "/admin/events").await, StatusCode::FORBIDDEN);
+    assert!(events.contains("action=\"/admin/events\""), "something waits, so it can be sent again");
+    sqlx::query("UPDATE events SET next_try = '2099-01-01' WHERE tries = 3").execute(&app.db).await.unwrap();
+    admin.post("/admin/events", "").await;
+    let due: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE tries = 0 AND next_try <= datetime('now') AND data = '{\"ticket_id\":1}'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(due, 1);
+    sqlx::query("DELETE FROM events WHERE data = '{\"ticket_id\":1}' AND event = 'ticket.created' AND sent_at IS NULL").execute(&app.db).await.unwrap();
     admin.post("/admin/emails", "subject=Wartung+am+Sonntag&body=Kurz+offline.").await;
     let to: Vec<String> = sqlx::query_scalar("SELECT to_addr FROM emails WHERE subject = 'Wartung am Sonntag' ORDER BY to_addr").fetch_all(&app.db).await.unwrap();
     assert_eq!(to, ["kim@x.de"]);

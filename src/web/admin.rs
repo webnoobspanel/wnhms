@@ -50,7 +50,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/promos/{code}/toggle", post(promo_toggle))
         .route("/admin/reports", get(reports))
         .route("/admin/reports/{month}", get(invoices_csv))
-        .route("/admin/events", get(event_list))
+        .route("/admin/events", get(event_list).post(event_retry))
         .route("/admin/api", get(token_list).post(token_new))
         .route("/admin/api/{id}/delete", post(token_delete))
 }
@@ -429,6 +429,14 @@ async fn event_list(State(app): State<App>, Admin(user): Admin) -> Page {
     let events: Vec<(i64, String, String, String, Option<String>, i64)> =
         sqlx::query_as("SELECT id, event, data, created_at, sent_at, tries FROM events ORDER BY id DESC LIMIT 100").fetch_all(&app.db).await?;
     render(&app, "admin/events.html", Some(&user), context! { events => Serde(events) }).await
+}
+
+/// After the receiving system is repaired: everything unsent is due at once, also what was
+/// given up on. The sender picks it up within seconds.
+async fn event_retry(State(app): State<App>, Admin(user): Admin) -> Page {
+    let again = sqlx::query("UPDATE events SET tries = 0, next_try = datetime('now') WHERE sent_at IS NULL").execute(&app.db).await?.rows_affected();
+    crate::log(&app.db, Some(user.id), &logf("Events for the webhook are tried again: {}", &[&again.to_string()])).await?;
+    redirect("/admin/events")
 }
 
 async fn token_list(State(app): State<App>, Admin(user): Admin) -> Page {

@@ -274,6 +274,13 @@ async fn full_journey() {
     sqlx::query("UPDATE users SET is_admin = 0 WHERE id = 1").execute(&app.db).await.unwrap();
     assert_eq!(sqlx::query_scalar::<_, i64>(with).fetch_one(&app.db).await.unwrap(), 0);
     sqlx::query("UPDATE users SET is_admin = 1 WHERE id = 1").execute(&app.db).await.unwrap();
+    // A closed account (no password) gives them back too.
+    sqlx::query("INSERT INTO users (email, name, password_hash, is_support) VALUES ('gone@x.de', 'Gone', 'x', 1)").execute(&app.db).await.unwrap();
+    sqlx::query("UPDATE tickets SET assigned_to = (SELECT id FROM users WHERE email = 'gone@x.de') WHERE id = ?").bind(ticket).execute(&app.db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(with).fetch_one(&app.db).await.unwrap(), 1);
+    sqlx::query("UPDATE users SET password_hash = '' WHERE email = 'gone@x.de'").execute(&app.db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(with).fetch_one(&app.db).await.unwrap(), 0);
+    sqlx::query("DELETE FROM users WHERE email = 'gone@x.de'").execute(&app.db).await.unwrap();
     // An internal note: the team sees it, the client does not, no mail, and the ticket stays answered.
     let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap();
     admin.post("/tickets/1", "body=Kunde+zahlt+nie&internal=1").await;

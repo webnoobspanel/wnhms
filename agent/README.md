@@ -8,7 +8,8 @@ Let's Encrypt certificate and mailboxes. It speaks the HTTP module protocol
 
 A site takes uploads up to 64 MB. With PHP, an address that is no file goes to the site's
 `public/index.php` (what WordPress, Laravel and the like need for their own addresses); without an
-`index.php` it is a 404.
+`index.php` it is a 404. Files and folders whose name starts with a dot (`.env`, `.git`) are not
+handed out, except `.well-known`.
 
 | Action | Effect |
 |---|---|

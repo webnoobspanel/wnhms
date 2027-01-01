@@ -54,6 +54,11 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
         services => Serde(services),
         invoices => Serde(invoices),
         tickets => Serde(tickets),
+        // All of them, not only the ones on this page of the list.
+        unpaid_cents => sqlx::query_scalar::<_, i64>("SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE user_id = ? AND status = 'unpaid'")
+            .bind(user.id)
+            .fetch_one(&app.db)
+            .await?,
         must_verify => auth::must_verify(&app, &user).await?,
         credit_cents => billing::credit_balance(&app.db, user.id).await?,
         // The newest bookings behind that balance; all of them are in the data export.

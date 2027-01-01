@@ -524,6 +524,8 @@ async fn full_journey() {
 
     // Credit: the admin books it, the client pays an invoice with it; too little is refused.
     let bill = admin.post("/admin/clients/2/invoice", "description=Extra&amount=30").await;
+    let owed: i64 = sqlx::query_scalar("SELECT sum(total_cents) FROM invoices WHERE user_id = 2 AND status = 'unpaid'").fetch_one(&app.db).await.unwrap();
+    assert!(owed >= 3000 && client.page("/dashboard").await.contains(&format!("Offen insgesamt: {},{:02}", owed / 100, owed % 100)), "{owed}");
     admin.post("/admin/clients/2/credit", "amount=29,99&note=%C3%9Cberweisung").await;
     assert_eq!(client.send("POST", &format!("{bill}/credit"), "", None).await.status, StatusCode::BAD_REQUEST);
     assert!(!client.page(&bill).await.contains("Mit Guthaben bezahlen"));

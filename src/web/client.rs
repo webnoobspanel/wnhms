@@ -268,6 +268,7 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
             name => then_or("seller_name", &s["company_name"]),
             address => then_or("seller_address", &s["company_address"]),
             tax_id => then_or("seller_tax_id", &s["tax_id"]),
+            bank => s["bank_details"].as_str(),
             footer => s["invoice_footer"].as_str(),
         },
     })

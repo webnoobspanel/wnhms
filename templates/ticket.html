@@ -4,6 +4,11 @@
 <h1>{{ _("Ticket #{}", ticket.id) }}: {{ ticket.subject }}</h1>
 <p>{{ st(ticket.status) }}
   {% if user.is_admin or user.is_support %}<a href="/admin/clients/{{ ticket.user_id }}">{{ ticket.email }}</a>{% endif %}</p>
+{% if user.is_admin or user.is_support %}
+<form method="post" action="/admin/tickets/{{ ticket.id }}/assign"><p class="actions">
+  <span class="muted">{{ _("This ticket is with {}.", handler) if handler else _("This ticket is with nobody yet.") }}</span>
+  <button class="quiet">{{ _("Hand this ticket back") if handled_by_me else _("I take this ticket") }}</button></p></form>
+{% endif %}
 {% for author, is_staff, body, created_at, message_id, file_name, kilobytes, internal in messages %}
 <div class="msg{% if is_staff %} staff{% endif %}{% if internal %} internal{% endif %}"><header><strong>{{ author }}{% if is_staff %} ({{ _("Support") }}){% endif %}</strong>, {{ created_at|date }} UTC{% if internal %} · {{ _("Internal note, hidden from the client") }}{% endif %}</header>{% if file_name %}<a href="/tickets/{{ ticket.id }}/files/{{ message_id }}">{{ file_name }}</a> ({{ kilobytes }} kB){% else %}{{ body }}{% endif %}</div>
 {% endfor %}

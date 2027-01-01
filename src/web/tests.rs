@@ -254,6 +254,17 @@ async fn full_journey() {
     assert_eq!(stranger.status("GET", "/tickets/1").await, StatusCode::NOT_FOUND);
     assert_eq!(stranger.send("POST", "/tickets/1", "body=Hi", None).await.status, StatusCode::NOT_FOUND);
     admin.post("/tickets/1", "body=Schon+erledigt").await;
+    // Who on the team has a ticket: taken, shown in the list and on the ticket, and handed back.
+    let ticket: i64 = sqlx::query_scalar("SELECT max(id) FROM tickets").fetch_one(&app.db).await.unwrap();
+    assert_eq!(client.status("POST", &format!("/admin/tickets/{ticket}/assign")).await, StatusCode::FORBIDDEN);
+    assert!(admin.page(&format!("/tickets/{ticket}")).await.contains("Dieses Ticket liegt noch bei niemandem."));
+    assert!(!client.page(&format!("/tickets/{ticket}")).await.contains("/assign"), "clients do not see who has it");
+    admin.post(&format!("/admin/tickets/{ticket}/assign"), "").await;
+    let (taken, listed) = (admin.page(&format!("/tickets/{ticket}")).await, admin.page("/admin/tickets").await);
+    assert!(taken.contains("Dieses Ticket liegt bei Boss.") && taken.contains("Ticket wieder abgeben") && listed.contains("<td>Boss</td>"), "{taken}");
+    admin.post(&format!("/admin/tickets/{ticket}/assign"), "").await;
+    assert!(admin.page(&format!("/tickets/{ticket}")).await.contains("Ich übernehme dieses Ticket"));
+    assert_eq!(admin.status("POST", "/admin/tickets/999/assign").await, StatusCode::NOT_FOUND);
     // An internal note: the team sees it, the client does not, no mail, and the ticket stays answered.
     let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap();
     admin.post("/tickets/1", "body=Kunde+zahlt+nie&internal=1").await;

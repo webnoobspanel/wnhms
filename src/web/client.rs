@@ -37,6 +37,7 @@ pub fn routes() -> Router<App> {
         .route("/profile/password", post(password_change))
         .route("/profile/payment-method/remove", post(payment_method_remove))
         .route("/profile/email", post(email_change))
+        .route("/profile/confirm", post(confirm_again))
         .route("/profile/export", get(export))
         .route("/profile/close", post(account_close))
         .route("/profile/2fa/{step}", post(two_factor))
@@ -669,6 +670,26 @@ async fn profile_page(app: &App, user: &User, message: &str) -> Page {
 
 async fn profile(State(app): State<App>, user: User) -> Page {
     profile_page(&app, &user, "").await
+}
+
+/// Mails the link that confirms the address once more: the welcome mail got lost or was deleted.
+async fn confirm_again(State(app): State<App>, user: User) -> Page {
+    // With a change of address under way the link belongs to the new address, not to this one.
+    let changing: bool = sqlx::query_scalar("SELECT pending_email != '' FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+    if !user.unconfirmed || changing {
+        return redirect("/profile");
+    }
+    let just_sent: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM emails WHERE to_addr = ? AND body LIKE '%/verify/%' AND created_at > datetime('now', '-5 minutes'))",
+    )
+    .bind(&user.email)
+    .fetch_one(&app.db)
+    .await?;
+    if just_sent {
+        return profile_page(&app, &user, &tr("The link was sent a moment ago. Please wait five minutes before asking again.")).await;
+    }
+    auth::send_verification(&app, user.id).await?;
+    profile_page(&app, &user, &tr("The link is on its way again. Please look into your mailbox.")).await
 }
 
 async fn profile_save(State(app): State<App>, user: User, Form(form): Form<Profile>) -> Page {

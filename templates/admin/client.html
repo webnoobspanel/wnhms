@@ -73,6 +73,8 @@
 </form>
 {% endif %}
 
+{% if admin %}<p><a href="/admin/emails?q={{ client.email|urlencode }}">{{ _("What was mailed to this client") }}</a></p>{% endif %}
+
 <h2>{{ _("Invoices") }}</h2>
 <table>
   {% for v in invoices.rows %}

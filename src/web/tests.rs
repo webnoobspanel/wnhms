@@ -638,6 +638,7 @@ async fn full_journey() {
     // A service message goes to every client with a running service, not to the others.
     sqlx::query("INSERT INTO events (event, data, tries) VALUES ('ticket.created', '{\"ticket_id\":1}', 3)").execute(&app.db).await.unwrap();
     let events = admin.page("/admin/events").await;
+    assert!(events.contains("Kein Event-Webhook eingetragen") && !events.contains("/admin/events/test"), "no webhook, so no test button");
     assert!(events.contains("Webhook-Ereignisse") && events.contains("ticket.created") && events.contains("Versuche: 3"), "{events}");
     assert_eq!(client.status("POST", "/admin/events").await, StatusCode::FORBIDDEN);
     assert_eq!(client.status("POST", "/admin/events/test").await, StatusCode::FORBIDDEN);

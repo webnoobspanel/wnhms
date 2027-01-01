@@ -16,6 +16,10 @@
 {% if events|selectattr(4, "none")|list %}
 <form method="post" action="/admin/events"><p class="actions"><button class="quiet">{{ _("Send the waiting events again now") }}</button></p></form>
 {% endif %}
+{% if not hook_set %}
+<p class="note"><a href="/admin/settings">{{ _("No event webhook is set, so nothing is sent or kept. Enter its URL in the settings to test it.") }}</a></p>
+{% else %}
 <form method="post" action="/admin/events/test"><p class="actions"><button class="quiet">{{ _("Webhook test: send an event") }}</button>
   <span class="muted">{{ _("Sends test.ping, and the list shows within seconds whether the receiving system answered.") }}</span></p></form>
+{% endif %}
 {% endblock %}

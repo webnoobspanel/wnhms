@@ -57,7 +57,7 @@ body { margin: 0; display: grid; grid-template-columns: 15rem minmax(0, 1fr); mi
 .rail .who { font-size: .85rem; color: #9aa1c9; padding: 0 .65rem .5rem; overflow-wrap: anywhere; }
 
 /* ---- content ---- */
-main { padding: 2rem clamp(1rem, 4vw, 3rem) 4rem; max-width: 68rem; width: 100%; min-width: 0; }
+main { padding: 2rem clamp(1rem, 4vw, 3rem) 4rem; max-width: 68rem; width: 100%; min-width: 0; overflow-wrap: break-word; }
 h1, h2, h3 { font-family: "Bricolage", system-ui, sans-serif; font-stretch: 85%; color: var(--ink); line-height: 1.15; }
 h1 { font-size: 2.25rem; font-weight: 700; margin: 0 0 1.25rem; }
 h2 { font-size: 1.4rem; font-weight: 650; margin: 2.5rem 0 .75rem; }
@@ -69,6 +69,10 @@ a:hover { color: var(--ink); }
 .muted { color: var(--quiet); }
 .error { color: var(--stop); font-weight: 600; }
 .pre, pre { white-space: pre-wrap; font: inherit; margin: 0; }
+/* A word without a place to break (a web address) is cut inside its cell instead of widening the table. */
+td { max-width: 30rem; }
+/* An invoice number stays in one piece: a narrow table would break it at its dash. */
+td a[href^="/invoices/"] { white-space: nowrap; }
 
 /* ---- tables: a ledger on a white panel ---- */
 table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

@@ -76,21 +76,31 @@ impl Browser {
 }
 
 /// Every address under /admin, read from the source so that a new one is covered the day it is
-/// written: a client and a visitor get nowhere, with GET and with POST.
+/// written: a client and a visitor get nowhere, with GET and with POST. The same for the API
+/// without a token: a login cookie is no key to it.
 #[tokio::test]
 async fn admin_addresses_refuse_clients_and_visitors() {
     let app = crate::test_app().await;
     let (mut client, mut visitor) = (Browser::new(&app), Browser::new(&app));
     client.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
-    let mut routes = vec![];
+    let (mut routes, mut api) = (vec![], vec![]);
     for file in std::fs::read_dir("src/web").unwrap().flatten() {
         let source = std::fs::read_to_string(file.path()).unwrap();
         routes.extend(source.split(".route(\"/admin").skip(1).map(|rest| format!("/admin{}", rest.split('"').next().unwrap())));
+        api.extend(source.split(".route(\"/api/").skip(1).map(|rest| format!("/api/{}", rest.split('"').next().unwrap())));
     }
-    assert!(routes.len() > 20, "the routes were not found: {routes:?}");
-    for route in routes {
-        // Any value does for {id} and the like: the answer must not depend on it.
-        let path: String = route.split('/').map(|part| if part.starts_with('{') { "1" } else { part }).collect::<Vec<_>>().join("/");
+    assert!(routes.len() > 20 && api.len() > 5, "the routes were not found: {routes:?} {api:?}");
+    // Any value does for {id} and the like: the answer must not depend on it.
+    let filled = |route: String| route.split('/').map(|part| if part.starts_with('{') { "1" } else { part }).collect::<Vec<_>>().join("/");
+    for path in api.into_iter().map(filled) {
+        for method in ["GET", "POST"] {
+            for browser in [&mut client, &mut visitor] {
+                let status = browser.send(method, &path, "", Some("http://test")).await.status;
+                assert!(matches!(status, StatusCode::UNAUTHORIZED | StatusCode::METHOD_NOT_ALLOWED), "API without a token: {method} {path} -> {status}");
+            }
+        }
+    }
+    for path in routes.into_iter().map(filled) {
         for method in ["GET", "POST"] {
             let as_client = client.send(method, &path, "", Some("http://test")).await.status;
             assert!(matches!(as_client, StatusCode::FORBIDDEN | StatusCode::METHOD_NOT_ALLOWED), "client: {method} {path} -> {as_client}");

@@ -110,6 +110,7 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
 - Bank transfers are booked from the statement: paste its lines under *Invoices → Book bank
   transfers*, and every open invoice whose number and exact amount stand on one line is marked as
   paid; the rest is shown back for booking by hand.
+- The PDF of an open invoice prints the bank details from the settings and the payment reference.
 - Cart: clients put several products aside and order them together, with one invoice and one
   payment for all of them.
 - Products can sit in shop categories. Promo codes take a percentage off an order's first invoice.

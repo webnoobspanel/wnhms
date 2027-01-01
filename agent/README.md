@@ -57,6 +57,7 @@ create a product with module `http:panel` and the order question `Domain`.
 | `MYSQL` | empty | Shell command that runs SQL from stdin as database admin, e.g. `mariadb` or `mysql`. Empty disables databases |
 | `CERTBOT_EMAIL` | empty | Contact address for Let's Encrypt. Set it to switch on HTTPS; needs `certbot` installed |
 | `CERT_DIR` | `/etc/letsencrypt/live` | Where certbot keeps certificates |
+| `HTTP2` | empty | HTTP/2 on the HTTPS sites: `on` for nginx from 1.25.1 (Debian 13), `listen` for older ones (Debian 12); empty leaves HTTP/1.1. Existing sites follow when the agent is restarted |
 | `MAIL_DIR` | empty | Where the mailbox tables for Postfix and Dovecot are kept: `/etc/webnoobs-mail` after `mail/setup.sh`. Empty: no mailboxes |
 | `MAIL_UPDATE` | empty | Shell command run after the tables changed: `postmap /etc/webnoobs-mail/mailboxes /etc/webnoobs-mail/domains /etc/webnoobs-mail/forwards` |
 

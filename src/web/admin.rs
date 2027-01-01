@@ -897,7 +897,8 @@ async fn email_list(State(app): State<App>, Admin(user): Admin, Query(q): Query<
     let search = q.q.as_deref().unwrap_or_default().trim();
     let emails: Vec<(String, String, String, Option<String>, i64, Option<String>)> = sqlx::query_as(
         "SELECT to_addr, subject, created_at, sent_at, attempts, last_error FROM emails
-         WHERE ?1 = '' OR instr(lower(to_addr || char(10) || subject), lower(?1)) > 0 ORDER BY id DESC LIMIT 100",
+         -- lower() knows A to Z only, so the German capital umlauts are folded by hand.
+         WHERE ?1 = '' OR instr(replace(replace(replace(lower(to_addr || char(10) || subject), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü'), replace(replace(replace(lower(?1), 'Ä', 'ä'), 'Ö', 'ö'), 'Ü', 'ü')) > 0 ORDER BY id DESC LIMIT 100",
     )
     .bind(search)
     .fetch_all(&app.db)

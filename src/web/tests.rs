@@ -798,6 +798,13 @@ async fn full_journey() {
     assert!(visitor.page("/").await.contains("Verträge hier kündigen"));
     assert!(visitor.page("/cancel").await.contains("Jetzt kündigen"));
     assert_eq!(visitor.send("POST", "/cancel", "name=Kim&email=nope&contract=Web", None).await.status, StatusCode::BAD_REQUEST);
+    // An address with a blank in it or of absurd length is no address, at sign-up or when the team edits a client.
+    for email in ["a+b%40x.de".to_owned(), format!("{}%40x.de", "a".repeat(250))] {
+        assert!(visitor.send("POST", "/register", &format!("name=Bot&email={email}&password=supersecret1"), None).await.body.contains("g\u{fc}ltige E-Mail angeben"), "{email}");
+        assert_eq!(admin.send("POST", "/admin/clients/2", &format!("name=Kim&email={email}&company=&address="), None).await.status, StatusCode::BAD_REQUEST, "{email}");
+    }
+    let odd: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE email LIKE '% %' OR length(email) > 254").fetch_one(&app.db).await.unwrap();
+    assert_eq!(odd, 0);
     assert_eq!(visitor.page("/health").await, "ok");
     // Programs that fill in the hidden field get nowhere, here and when registering.
     assert_eq!(visitor.send("POST", "/cancel", "name=Bot&email=bot%40x.de&contract=Web&hp_note=x", None).await.status, StatusCode::BAD_REQUEST);

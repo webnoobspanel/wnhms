@@ -235,6 +235,12 @@ pub async fn order_lines(app: &App, user_id: i64, lines: &[Line], today: &str, p
         items.push(Item { service_id: None, period: None, description, details: String::new(), cycle: None, amount_cents });
     }
     let free = items.iter().map(|i| i.amount_cents).sum::<i64>() == 0;
+    // Above 250 EUR gross an invoice has to carry the recipient's address (§ 14 (4) UStG; up to
+    // that it is a "Kleinbetragsrechnung", § 33 UStDV, which needs none).
+    let no_address: bool = sqlx::query_scalar("SELECT trim(address) = '' FROM users WHERE id = ?").bind(user_id).fetch_one(&mut *tx).await?;
+    if no_address && items.iter().map(|i| i.amount_cents).sum::<i64>() > 25_000 {
+        bail!("{}", i18n::tr("Please add your postal address: an invoice over 250 euros has to carry it."));
+    }
     let invoice_id = insert_invoice(&mut tx, app, &s, user_id, &lang, &due, &items).await?;
     if from_cart {
         sqlx::query("DELETE FROM cart WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;

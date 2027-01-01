@@ -18,6 +18,7 @@
 </table>
 <p>{{ _("Recurring products renew at the end of their period. You can cancel each of them at any time to the end of the paid period.") }}</p>
 <form class="stack" method="post" action="/cart">
+  {% if no_address %}<label>{{ _("Billing address (street, then postcode and city as the last line)") }} <textarea name="address" rows="3" maxlength="500" autocomplete="street-address"{% if total > 25000 %} required{% endif %}></textarea></label>{% endif %}
   {% if promos %}<label>{{ _("Promo code (optional)") }} <input name="promo" maxlength="40" autocomplete="off"></label>{% endif %}
   {% if legal_links %}
   <label class="check"><input type="checkbox" name="accept" value="1" required>

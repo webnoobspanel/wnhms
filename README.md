@@ -86,6 +86,9 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
 - Cancelling an unpaid renewal invoice does not give the period away: while the service runs, the
   next billing run invoices it again. To waive a period, move the service's due date instead.
 - Clients can cancel to the end of the paid period. Unpaid orders expire after 14 days.
+- An order asks a client without a postal address for one and keeps it in the profile. Above
+  250 EUR an order is refused without it: German law wants the recipient's address on such an
+  invoice (§ 14 UStG; up to 250 EUR it is a "Kleinbetragsrechnung" and needs none).
 - Suspended, unpaid services are only terminated automatically if `terminate_days` is set.
 - Prices are gross. Each invoice stores the VAT rate and amount valid when it was created.
 - Each invoice item stores a copy of the product description (one feature per line) and the

@@ -19,6 +19,7 @@
   <label class="check"><input type="checkbox" name="option_{{ id }}" value="1"{% if ticked %} checked{% endif %}> <span>{{ name }} (+ {{ cents|money }}{{ per_cycle(product.cycle) }})</span></label>
   {% endfor %}
   {% if options %}<button class="quiet" formmethod="get" formnovalidate>{{ _("Update total") }}</button>{% endif %}
+  {% if no_address %}<label>{{ _("Billing address (street, then postcode and city as the last line)") }} <textarea name="address" rows="3" maxlength="500" autocomplete="street-address"{% if total > 25000 %} required{% endif %}>{{ address }}</textarea></label>{% endif %}
   {% if promos %}<label>{{ _("Promo code (optional)") }} <input name="promo" maxlength="40" autocomplete="off" value="{{ promo }}"></label>{% endif %}
   {% if legal_links %}
   <label class="check"><input type="checkbox" name="accept" value="1" required>

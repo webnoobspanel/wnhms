@@ -52,5 +52,6 @@
  "Your invoices are collected from account {} (mandate {}, given on {}).": "Deine Rechnungen werden vom Konto {} eingezogen (Mandat {}, erteilt am {}).",
  "Your invoices have no postal address yet.": "Deine Rechnungen tragen noch keine Postanschrift.",
  "Your new token. Copy it now; it is not shown again.": "Dein neues Token. Kopiere es jetzt, es wird nicht noch einmal angezeigt.",
+ "Your saved payment method is charged with this invoice on the due date. You do not need to do anything.": "Diese Rechnung buchen wir am Fälligkeitstag von deinem gespeicherten Zahlungsmittel ab. Du musst nichts weiter tun.",
  "_language": "Deutsch (Du)"
 }

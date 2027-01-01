@@ -335,6 +335,15 @@ async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, cus
         let ctx = context! { product => ctx.product.as_str(), label => ctx.label.as_str(), service_id, action => action_name.as_str() };
         mail::send(&mut *tx, app, &s, To::User(client_id), &lang, "service", ctx).await?;
     }
+    // The manual module does nothing. When a payment, the billing run or the client got here,
+    // and not an admin's own click, nobody on the team knows there is work waiting: tell them.
+    let by_admin: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND is_admin)").bind(actor).fetch_one(&mut *tx).await?;
+    if ctx.module == "manual" && !by_admin && !matches!(action, Action::Custom | Action::Renew) && !s["admin_email"].is_empty() {
+        let (id, what) = (service_id.to_string(), describe(&ctx.product, &ctx.label));
+        #[rustfmt::skip] // the i18n test needs the key right behind the opening parenthesis
+        let body = logf("Service #{} ({}) of {}: {}. Its module does nothing by itself, so this is yours to do.", &[&id, &what, &ctx.client_email, &action_name]);
+        mail::queue(&mut *tx, &s["admin_email"], &logf("To do by hand: service #{}", &[&id]), &body).await?;
+    }
     let line = logf("Service #{} ({}): {}", &[&service_id.to_string(), &ctx.module, &action_name]);
     crate::log(&mut *tx, actor, &line).await?;
     tx.commit().await?;
@@ -877,6 +886,22 @@ mod tests {
     }
     async fn count(app: &App, sql: &str) -> i64 {
         sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string())).fetch_one(&app.db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_team_hears_of_manual_work_nobody_on_it_started() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('admin_email', 'team@x.de')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO users (email, name, password_hash, is_admin) VALUES ('boss@b.c', 'Boss', 'x', 1)").execute(&app.db).await.unwrap();
+        let told = "SELECT count(*) FROM emails WHERE to_addr = 'team@x.de' AND body LIKE 'Service #1 (Web S) of a@b.c: %'";
+        let invoice = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, invoice, "bank", None).await.unwrap();
+        assert_eq!(count(&app, told).await, 1, "a payment came in");
+        // An admin who clicks the action is there already; the client asking for a password is not.
+        service_action(&app, 1, Action::Suspend, Some(2)).await.unwrap();
+        assert_eq!(count(&app, told).await, 1);
+        service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
+        assert_eq!(count(&app, told).await, 2);
     }
 
     #[tokio::test]

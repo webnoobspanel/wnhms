@@ -161,7 +161,10 @@ async fn full_journey() {
     // Products.
     let product = "name=Web+S&description=10+GB%0D%0A2+Domains&price=11%2C90&cycle=monthly&module=manual&config=";
     admin.post("/admin/products", product).await;
-    assert!(admin.page("/admin/products").await.contains("Web S"));
+    let products = admin.page("/admin/products").await;
+    assert!(products.contains("Web S"));
+    // The module that does nothing says so; the form still sends its bare name.
+    assert!(products.contains("manual (wird von Hand eingerichtet)</td>") && products.contains("<option value=\"manual\" selected>manual (wird von Hand eingerichtet)</option>"), "{products}");
     assert!(admin.page("/admin/products/1").await.contains("value=\"11.90\""));
     admin.post("/admin/products/1", &format!("{product}%7B%22plan%22%3A%22s%22%7D&active=1")).await;
     let bad_config = admin.send("POST", "/admin/products/1", &format!("{product}nope"), None).await;

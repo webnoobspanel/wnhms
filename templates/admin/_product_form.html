@@ -13,7 +13,7 @@
   <label>{{ _("In stock (empty = no limit; each order takes one)") }} <input name="stock" value="{% if p.stock is defined and p.stock >= 0 %}{{ p.stock }}{% endif %}" inputmode="numeric"></label>
   <label>{{ _("Question at order time, e.g. Domain (optional)") }} <input name="ask" value="{{ p.ask }}"></label>
   <label>{{ _("Provisioning module") }}
-    <select name="module">{% for m in modules %}<option {% if p.module == m %}selected{% endif %}>{{ m }}</option>{% endfor %}</select>
+    <select name="module">{% for m in modules %}<option value="{{ m }}" {% if p.module == m %}selected{% endif %}>{{ m }}{% if m == "manual" %} ({{ _("set up by hand") }}){% endif %}</option>{% endfor %}</select>
   </label>
   {% if editing %}<p class="muted">{{ _("Changing the module applies to new orders. Running services stay with the module that created them.") }}</p>{% endif %}
   <label>{{ _("Module configuration (JSON)") }} <textarea name="config" rows="3">{{ p.config }}</textarea></label>

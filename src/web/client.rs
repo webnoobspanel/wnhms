@@ -325,6 +325,7 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
             .flatten()
             .map(|iban| giro_code(&s["company_name"].replace('|', "/"), &iban, invoice.total_cents, &invoice.number.replace('|', "/")).replace('\n', "|")),
         invoice => Serde(invoice),
+        debit => collected(app, s, invoice).await?,
         items => Serde(items),
         buyer => Serde(buyer),
         refs,
@@ -339,16 +340,21 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
     })
 }
 
+/// The mandate (reference, masked IBAN, date) an open invoice is collected with, if it is.
+async fn collected(app: &App, s: &settings::Settings, invoice: &Invoice) -> Result<Option<(String, String, String)>, sqlx::Error> {
+    match (invoice.status.as_str(), invoice.sepa_file_id) {
+        ("unpaid", None | Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(app, s, invoice.user_id).await,
+        _ => Ok(None),
+    }
+}
+
 async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
     let s = settings::load(&app.db).await?;
     let invoice = load_invoice(&app, &user, id).await?;
     let doc = invoice_doc(&app, &s, &invoice).await?;
     let ictx = billing::invoice_ctx(&app, &s, invoice.id, i18n::current()).await?;
     // An invoice that is collected by direct debit offers no other way to pay, or it gets paid twice.
-    let debit = match (invoice.status.as_str(), invoice.sepa_file_id) {
-        ("unpaid", None | Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(&app, &s, invoice.user_id).await?,
-        _ => None,
-    };
+    let debit = collected(&app, &s, &invoice).await?;
     let gateways: Vec<PayOption> = if invoice.status == "unpaid" && debit.is_none() {
         app.plugins
             .gateways

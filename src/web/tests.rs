@@ -801,6 +801,8 @@ async fn full_journey() {
     assert!(mail.contains("per SEPA-Lastschrift") && mail.contains("DE98ZZZ09999999999"), "{mail}");
     let page = client.page(&debit).await;
     assert!(page.contains("per SEPA-Lastschrift vom Konto DE89 … 3000") && !page.contains("Bezahlen per") && !page.contains("Mit Guthaben bezahlen"));
+    // "SEPA-Lastschrift": the PDF says it too, so nobody transfers what is collected anyway.
+    assert!(client.page(&format!("{debit}/pdf")).await.contains("534550412D4C617374736368726966"));
     assert!(admin.page("/admin/sepa").await.contains("Wartet auf Einzug"));
     assert_eq!(admin.send("POST", "/admin/sepa", "collect_on=2020-01-01", None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(client.send("POST", "/admin/sepa", "collect_on=2999-01-01", None).await.status, StatusCode::FORBIDDEN);

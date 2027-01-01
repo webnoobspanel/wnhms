@@ -175,6 +175,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
   The same for withdrawals at `/withdraw` (the consumer's 14 days; EU directive 2023/2673).
 - Admin overview with a getting-started checklist for a new installation, and search in the
   invoice, service and ticket lists (client, text or number).
+- A suspension the team sets by hand (abuse, a dispute) stays until the team lifts it; only the
+  billing run's own suspension for an overdue invoice ends when the invoice is paid.
 - Hosting agent answers clients in their language (error messages in English and German).
 - Billing cycles: monthly, quarterly, half-yearly, yearly or one-time.
 - Answered tickets close by themselves after a number of days without a reply from the client (a

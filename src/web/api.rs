@@ -18,6 +18,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/clients", get(clients))
         .route("/api/v1/products", get(products))
         .route("/api/v1/services", get(services))
+        .route("/api/v1/services/{id}", get(service))
         .route("/api/v1/invoices", get(invoice_list))
         .route("/api/v1/tickets", get(tickets))
         .route("/api/v1/orders", post(order))
@@ -90,6 +91,22 @@ async fn products(State(app): State<App>, _: Token) -> Api {
 
 async fn services(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -> Api {
     ok(list::<Service>(&app.db, SERVICES, q.client, &q).await?)
+}
+
+/// One service as in the list: what a system needs after an event that only names the service.
+async fn service(State(app): State<App>, _: Token, Path(id): Path<i64>) -> Api {
+    // The list's own query with its filters off, so both always give the same fields.
+    let row: Service = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT * FROM ({SERVICES}) WHERE id = ?6")))
+        .bind(None::<i64>)
+        .bind(None::<String>)
+        .bind(-1)
+        .bind(0)
+        .bind(None::<String>)
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    ok(serde_json::to_value(row).map_err(anyhow::Error::from)?)
 }
 
 async fn invoice_list(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -> Api {

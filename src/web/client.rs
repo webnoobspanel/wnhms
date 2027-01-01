@@ -289,7 +289,7 @@ async fn charged(app: &App, invoice: &Invoice) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND u.pay_customer != ''
            AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))
          FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?",
     )
     .bind(invoice.id)

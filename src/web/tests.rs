@@ -700,6 +700,13 @@ async fn full_journey() {
     // Notes of the team stay on the admin's page.
     admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=Kim+GmbH&address=Wien&notes=ruft+gern+an").await;
     assert!(admin.page("/admin/clients/2").await.contains("ruft gern an"));
+    // The team sees whether the address was ever confirmed: mails to an unconfirmed one may go nowhere.
+    let confirmed: bool = sqlx::query_scalar("SELECT email_verified FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
+    sqlx::query("UPDATE users SET email_verified = 0 WHERE id = 2").execute(&app.db).await.unwrap();
+    assert!(admin.page("/admin/clients/2").await.contains("noch nicht best\u{e4}tigt"));
+    sqlx::query("UPDATE users SET email_verified = 1 WHERE id = 2").execute(&app.db).await.unwrap();
+    assert!(!admin.page("/admin/clients/2").await.contains("noch nicht best\u{e4}tigt"));
+    sqlx::query("UPDATE users SET email_verified = ? WHERE id = 2").bind(confirmed).execute(&app.db).await.unwrap();
     assert!(!client.page("/profile").await.contains("ruft gern an") && !client.page("/dashboard").await.contains("ruft gern an"));
 
     // The client list can be searched.

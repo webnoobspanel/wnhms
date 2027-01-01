@@ -749,6 +749,8 @@ async fn client(State(app): State<App>, Staff(user): Staff, Path(id): Path<i64>)
     let (owner, q) = (Some(id), ListQuery::default());
     let products: Vec<(i64, String, String)> =
         sqlx::query_as("SELECT id, name, ask FROM products WHERE active ORDER BY name").fetch_all(&app.db).await?;
+    let unconfirmed: bool =
+        sqlx::query_scalar("SELECT NOT email_verified AND password_hash != '' FROM users WHERE id = ?").bind(id).fetch_one(&app.db).await?;
     let two_factor: bool =
         sqlx::query_scalar("SELECT totp_secret != '' FROM users WHERE id = ?").bind(id).fetch_one(&app.db).await?;
     let credits: Vec<(i64, String, String)> =
@@ -761,6 +763,7 @@ async fn client(State(app): State<App>, Staff(user): Staff, Path(id): Path<i64>)
         closed => open_account(&app, id).await.is_err(),
         credit_cents => billing::credit_balance(&app.db, id).await?,
         products => Serde(products),
+        unconfirmed,
         client => Serde(client),
         services => Serde(list::<Service>(&app.db, SERVICES, owner, &q).await?),
         invoices => Serde(invoices(&app.db, &s, owner, &q).await?),

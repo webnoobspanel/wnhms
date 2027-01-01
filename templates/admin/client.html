@@ -8,7 +8,7 @@
 <p class="muted">{% if last_login %}{{ _("Was last here on {}", last_login[:10]|date) }}{% else %}{{ _("never logged in") }}{% endif %}</p>
 {% if not admin %}
 <table>
-  <tr><th scope="row">{{ _("Email") }}</th><td>{{ client.email }}</td></tr>
+  <tr><th scope="row">{{ _("Email") }}</th><td>{{ client.email }}{% if unconfirmed %} ({{ _("not confirmed yet") }}){% endif %}</td></tr>
   <tr><th scope="row">{{ _("Company") }}</th><td>{{ client.company }}</td></tr>
   <tr><th scope="row">{{ _("Billing address") }}</th><td class="pre">{{ client.address }}</td></tr>
   {% if client.invoice_email %}<tr><th scope="row">{{ _("Second address for invoices") }}</th><td>{{ client.invoice_email }}</td></tr>{% endif %}
@@ -17,7 +17,7 @@
 {% elif not closed %}
 <form class="stack" method="post" action="/admin/clients/{{ client.id }}">
   <label>{{ _("Name") }} <input name="name" value="{{ client.name }}" required></label>
-  <label>{{ _("Email") }} <input type="email" name="email" value="{{ client.email }}" required></label>
+  <label>{{ _("Email") }}{% if unconfirmed %} ({{ _("not confirmed yet") }}){% endif %} <input type="email" name="email" value="{{ client.email }}" required></label>
   <label>{{ _("Company") }} <input name="company" value="{{ client.company }}"></label>
   <label>{{ _("Billing address") }} <textarea name="address" rows="3">{{ client.address }}</textarea></label>
   <label>{{ _("VAT ID") }} <input name="vat_id" value="{{ client.vat_id }}"></label>

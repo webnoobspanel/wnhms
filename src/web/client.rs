@@ -468,6 +468,8 @@ async fn notify_team(app: &App, ticket_id: i64, subject: &str, body: &str) -> an
     Ok(())
 }
 
+const TICKETS_PER_DAY: i64 = 20;
+
 async fn ticket_new(State(app): State<App>, user: User, Form(form): Form<NewTicket>) -> Page {
     let (subject, body) = (form.subject.trim(), form.body.trim());
     if subject.is_empty() || body.is_empty() {
@@ -593,7 +595,6 @@ async fn post_message(app: &App, user: &User, ticket: &Ticket, body: &str, file:
     Ok(())
 }
 
-const TICKETS_PER_DAY: i64 = 20;
 const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 /// Per account and day, so that nobody fills the database with uploads.
 const FILES_PER_DAY: i64 = 10;

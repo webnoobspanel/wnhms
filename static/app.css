@@ -75,7 +75,8 @@ table { width: 100%; border-collapse: collapse; background: var(--panel); border
 th, td { text-align: left; padding: .6rem .9rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
 tr:last-child > * { border-bottom: 0; }
 tr:first-child > th:not([scope]) { font-size: .85rem; font-weight: 600; color: var(--quiet); background: #f6f8fc; }
-th[scope="row"] { font-weight: 600; white-space: nowrap; width: 15rem; }
+/* On a phone the row heading takes a third at most, so the text beside it keeps room. */
+th[scope="row"] { font-weight: 600; white-space: nowrap; width: min(15rem, 30%); }
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 tbody tr:hover td { background: #fafbfe; }
 

@@ -294,6 +294,15 @@ pub async fn request_reset(app: &App, email: &str) -> Result<()> {
     else {
         return Ok(());
     };
+    // One link per five minutes: otherwise anybody who knows an address could fill its inbox from
+    // this server, and each new mail would make the link of the one before useless.
+    if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM password_resets WHERE user_id = ? AND expires_at > datetime('now', '+55 minutes'))")
+        .bind(user_id)
+        .fetch_one(&app.db)
+        .await?
+    {
+        return Ok(());
+    }
     let token = random_token()?;
     // Loaded before the transaction: it would otherwise wait for a second connection.
     let s = crate::settings::load(&app.db).await?;
@@ -381,6 +390,22 @@ mod tests {
         assert!(verify_password("correct horse", &hash));
         assert!(!verify_password("wrong", &hash));
         assert!(!verify_password("correct horse", "not a hash"));
+    }
+
+    #[tokio::test]
+    async fn a_second_reset_mail_waits_five_minutes() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        let mails = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap() };
+        request_reset(&app, "a@b.c").await.unwrap();
+        request_reset(&app, "a@b.c").await.unwrap();
+        assert_eq!(mails().await, 1);
+        // The first link still works: the second request did not replace it.
+        let body: String = sqlx::query_scalar("SELECT body FROM emails").fetch_one(&app.db).await.unwrap();
+        assert!(reset_token_valid(&app, body.split("/reset/").nth(1).unwrap().split_whitespace().next().unwrap()).await.unwrap());
+        sqlx::query("UPDATE password_resets SET expires_at = datetime('now', '+54 minutes')").execute(&app.db).await.unwrap();
+        request_reset(&app, "a@b.c").await.unwrap();
+        assert_eq!(mails().await, 2, "six minutes later a new link goes out");
     }
 
     #[tokio::test]

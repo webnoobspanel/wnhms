@@ -3,6 +3,7 @@
 <h1>{{ _("Forgot your password?") }}</h1>
 {% if sent %}
 <p role="status">{{ _("If an account exists for this address, a mail with a link is on its way.") }}</p>
+<p class="muted">{{ _("Nothing arrived? A new link can be requested five minutes after the last one.") }}</p>
 {% else %}
 <form class="stack auth" method="post">
   <label>{{ _("Email") }} <input type="email" name="email" required autocomplete="email"></label>

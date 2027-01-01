@@ -82,7 +82,7 @@ async fn full_journey() {
 
     // Nobody is logged in yet.
     assert_eq!(admin.send("GET", "/dashboard", "", None).await.location, "/login");
-    admin.page("/").await;
+    assert!(admin.page("/").await.contains("<code>webnoobs admin you@example.com</code>"), "a fresh installation says how to become its admin");
     admin.page("/login").await;
     admin.page("/register").await;
     let short = admin.send("POST", "/register", "name=Boss&email=boss%40x.de&password=short", None).await;
@@ -125,6 +125,7 @@ async fn full_journey() {
     // A client orders.
     client.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
     assert!(client.page("/").await.contains("11,90 €"));
+    assert!(!client.page("/").await.contains("webnoobs admin"), "no hint once there is an admin");
     assert!(client.page("/order/1").await.contains("Zahlungspflichtig bestellen"));
     assert_eq!(client.post("/order/1", "").await, "/invoices/1");
     let invoice = client.page("/invoices/1").await;

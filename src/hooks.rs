@@ -103,4 +103,25 @@ mod tests {
         }
         assert_eq!(count().await, 0);
     }
+
+    #[tokio::test]
+    async fn cancelling_a_plan_change_and_closing_an_account_are_events() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO products (name, price_cents, cycle, module) VALUES ('S', 500, 'monthly', 'manual'), ('L', 900, 'monthly', 'manual')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO services (user_id, product_id, price_cents) VALUES (1, 1, 500)").execute(&app.db).await.unwrap();
+        sqlx::query("DELETE FROM events").execute(&app.db).await.unwrap();
+        // Writing the same value again is no news.
+        for change in [
+            "UPDATE services SET cancel_at_period_end = 1", "UPDATE services SET cancel_at_period_end = 1", "UPDATE services SET cancel_at_period_end = 0",
+            "UPDATE services SET product_id = 2, price_cents = 900", "UPDATE services SET product_id = 2",
+            "UPDATE users SET password_hash = 'y'", "UPDATE users SET password_hash = ''", "UPDATE users SET password_hash = ''",
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(change)).execute(&app.db).await.unwrap();
+        }
+        let events: Vec<(String, String)> = sqlx::query_as("SELECT event, data FROM events ORDER BY id").fetch_all(&app.db).await.unwrap();
+        let names: Vec<&str> = events.iter().map(|(event, _)| event.as_str()).collect();
+        assert_eq!(names, ["service.cancel_requested", "service.cancel_withdrawn", "service.plan_changed", "client.closed"]);
+        assert_eq!(events[2].1, r#"{"service_id":1,"client_id":1,"product_id":2,"status":"pending"}"#);
+    }
 }

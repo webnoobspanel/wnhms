@@ -398,6 +398,18 @@ async fn service(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
     let (module, grace_until): (String, String) = sqlx::query_as("SELECT module, grace_until FROM services WHERE id = ?").bind(id).fetch_one(&app.db).await?;
     let modules = if user.is_admin { super::admin::modules(&app, &settings::load(&app.db).await?) } else { vec![] };
     let ctx = context! { actions => Serde(actions), data => Serde(data), has_password, options, plans => Serde(plans), service => Serde(&service), price_plain, module, modules, grace_until };
+    // What this service was billed with, so nobody has to search the whole invoice list for it.
+    // shortcut: the latest 24 only, add paging when someone keeps a monthly service for longer and asks.
+    let billed: Vec<(i64, String, String, i64)> = sqlx::query_as(
+        "SELECT v.id, v.status, v.due_date, v.total_cents FROM invoices v
+         WHERE v.id IN (SELECT invoice_id FROM invoice_items WHERE service_id = ?) ORDER BY v.id DESC LIMIT 24",
+    )
+    .bind(id)
+    .fetch_all(&app.db)
+    .await?;
+    let s = settings::load(&app.db).await?;
+    let billed: Vec<_> = billed.into_iter().map(|(id, status, due, total)| (id, settings::invoice_number(&s, id), status, due, total)).collect();
+    let ctx = context! { billed => Serde(billed), ..ctx };
     render(&app, "service.html", Some(&user), ctx).await
 }
 

@@ -220,6 +220,7 @@
  "Invoiced": "Berechnet",
  "Invoiced counts every document by its date; a cancellation document takes its invoice back out. Received counts payments by the day they arrived.": "„Berechnet“ zählt jeden Beleg nach seinem Datum; eine Stornorechnung nimmt ihre Rechnung wieder heraus. „Eingegangen“ zählt Zahlungen nach dem Tag ihres Eingangs.",
  "Invoices": "Rechnungen",
+ "Invoices for this service": "Rechnungen zu diesem Dienst",
  "Invoices marked as paid: {}": "Als bezahlt gebuchte Rechnungen: {}",
  "It also runs by itself every hour.": "Läuft sonst stündlich von selbst.",
  "Item": "Position",

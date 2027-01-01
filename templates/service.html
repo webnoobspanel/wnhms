@@ -46,6 +46,16 @@
   {% endif %}
 {% endif %}
 
+{% if billed %}
+<h2>{{ _("Invoices for this service") }}</h2>
+<table>
+  <tr><th>{{ _("No.") }}</th><th>{{ _("Status") }}</th><th>{{ _("Due") }}</th><th class="num">{{ _("Amount") }}</th></tr>
+  {% for id, number, status, due, total in billed %}
+  <tr><td><a href="/invoices/{{ id }}">{{ number }}</a></td><td>{{ st(status) }}</td><td>{{ due|date }}</td><td class="num">{{ total|money }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
 {% if user.is_admin %}
 <h2>{{ _("Administration") }}</h2>
 <p>{{ _("Client") }}: <a href="/admin/clients/{{ service.user_id }}">{{ service.email }}</a></p>

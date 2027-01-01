@@ -509,6 +509,7 @@
  "closed": "geschlossen",
  "done": "erledigt",
  "for cause (extraordinary)": "außerordentlich (aus wichtigem Grund)",
+ "given up after {} tries": "aufgegeben nach {} Versuchen",
  "half-yearly": "halbjährlich",
  "mails waiting to be sent": "Mails in der Warteschlange",
  "monthly": "monatlich",

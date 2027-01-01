@@ -7,7 +7,7 @@
   {% for id, event, data, created_at, sent_at, tries in events %}
   <tr>
     <td>{{ id }}</td><td>{{ event }} <span class="muted">{{ data }}</span></td><td>{{ created_at|date }}</td>
-    <td>{% if sent_at %}{{ sent_at|date }}{% else %}{{ _("waiting") }}{% if tries %}, {{ _("tries: {}", tries) }}{% endif %}{% endif %}</td>
+    <td>{% if sent_at %}{{ sent_at|date }}{% elif tries >= max_tries %}{{ _("given up after {} tries", tries) }}{% else %}{{ _("waiting") }}{% if tries %}, {{ _("tries: {}", tries) }}{% endif %}{% endif %}</td>
   </tr>
   {% else %}
   <tr><td colspan="4">{{ _("No events yet. They are only kept while an event webhook is set.") }}</td></tr>

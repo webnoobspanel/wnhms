@@ -22,12 +22,24 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{FromRow, SqlitePool};
 
 pub enum Error {
-    Redirect(&'static str),
+    /// Nobody is logged in; holds the page that was asked for.
+    Login(String),
     Forbidden,
     NotFound,
     /// The user's fault; the message is shown to them.
     Bad(String),
     Internal(anyhow::Error),
+}
+
+/// Whether the login may lead to this address afterwards: a plain path of this site with, at
+/// most, a plain query (a filtered list); nothing that could name another site or end the cookie.
+pub fn next_ok(address: &str) -> bool {
+    let (path, query) = address.split_once('?').unwrap_or((address, ""));
+    path.starts_with('/')
+        && path != "/dashboard"
+        && !path.contains("//")
+        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_-.".contains(&b))
+        && query.bytes().all(|b| b.is_ascii_alphanumeric() || b"=&_-.%+".contains(&b))
 }
 
 pub fn bad(msg: impl Into<String>) -> Error {
@@ -43,7 +55,12 @@ impl<E: Into<anyhow::Error>> From<E> for Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         match self {
-            Self::Redirect(to) => Redirect::to(to).into_response(),
+            Self::Login(wanted) if next_ok(&wanted) => {
+                // Kept for ten minutes, in a cookie: the address of the login page stays the same.
+                let keep = format!("next={wanted}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600");
+                ([(axum::http::header::SET_COOKIE, keep)], Redirect::to("/login")).into_response()
+            }
+            Self::Login(_) => Redirect::to("/login").into_response(),
             Self::Forbidden => (StatusCode::FORBIDDEN, tr("Access denied")).into_response(),
             Self::NotFound => (StatusCode::NOT_FOUND, tr("Not found")).into_response(),
             Self::Bad(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),

@@ -35,7 +35,7 @@ impl<E: Into<Error>> From<E> for ApiError {
         match e.into() {
             Error::Bad(msg) => Self(StatusCode::BAD_REQUEST, msg),
             Error::NotFound => Self(StatusCode::NOT_FOUND, "not found".into()),
-            Error::Forbidden | Error::Redirect(_) => Self(StatusCode::FORBIDDEN, "access denied".into()),
+            Error::Forbidden | Error::Login(_) => Self(StatusCode::FORBIDDEN, "access denied".into()),
             Error::Internal(e) => {
                 eprintln!("api error: {e:#}");
                 Self(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())

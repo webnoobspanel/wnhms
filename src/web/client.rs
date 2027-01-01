@@ -261,7 +261,7 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
         tax_percent => format!("{}", invoice.tax_rate_bp as f64 / 100.0).replace('.', ","),
         invoice => Serde(invoice),
         debit => collected(app, s, invoice).await?,
-        charged => charged(app, s, invoice).await?,
+        charged => charged(app, invoice).await?,
         items => Serde(items),
         buyer => Serde(buyer),
         refs,
@@ -285,14 +285,16 @@ async fn collected(app: &App, s: &settings::Settings, invoice: &Invoice) -> Resu
 
 /// Whether the billing run will charge this open invoice to a saved payment method (its rule:
 /// once, on the due date, and not what a direct debit collects).
-async fn charged(app: &App, s: &settings::Settings, invoice: &Invoice) -> Result<bool, sqlx::Error> {
-    if invoice.status != "unpaid" || invoice.total_cents <= 0 || collected(app, s, invoice).await?.is_some() {
-        return Ok(false);
-    }
-    sqlx::query_scalar("SELECT NOT v.charge_tried AND u.pay_customer != '' FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?")
-        .bind(invoice.id)
-        .fetch_one(&app.db)
-        .await
+async fn charged(app: &App, invoice: &Invoice) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND u.pay_customer != ''
+           AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))
+         FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?",
+    )
+    .bind(invoice.id)
+    .fetch_one(&app.db)
+    .await
 }
 
 async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {

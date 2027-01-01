@@ -2,6 +2,10 @@
 {% from "_macros.html" import pager %}
 {% block admin %}
 <h1>{{ _("Activity log") }}</h1>
+<form class="actions" method="get" action="/admin/log">
+  <input type="search" name="q" value="{{ list.q }}" aria-label="{{ _("What or who") }}" placeholder="{{ _("What or who") }}">
+  <button class="quiet">{{ _("Search") }}</button>
+</form>
 <table>
   <tr><th>{{ _("When (UTC)") }}</th><th>{{ _("Who") }}</th><th>{{ _("What") }}</th></tr>
   {% for at, who, text in list.rows %}

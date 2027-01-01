@@ -6,7 +6,7 @@
   {% for id, title, created_at in posts %}
   <tr><td>{{ created_at[:10]|date }}</td><td>{{ title }}</td>
     <td><a href="/admin/news/{{ id }}">{{ _("Change") }}</a>
-      <form class="inline" method="post" action="/admin/news/{{ id }}/delete"><button class="quiet">{{ _("Delete") }}</button></form></td></tr>
+      <form class="inline" method="post" action="/admin/news/{{ id }}/delete"><button class="danger">{{ _("Delete") }}</button></form></td></tr>
   {% else %}<tr><td>{{ _("No news yet.") }}</td></tr>{% endfor %}
 </table>
 {% if edit %}

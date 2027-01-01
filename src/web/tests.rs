@@ -164,6 +164,7 @@ async fn full_journey() {
     assert_eq!(admin.post("/admin/invoices/1/paid", "").await, "/invoices/1");
     let service = client.page("/services/1").await;
     assert!(service.contains("aktiv") && service.contains("kündigen"));
+    assert!(service.contains("Rechnungen zu diesem Dienst") && service.contains("<a href=\"/invoices/1\">RE-00001</a>"), "the service shows what it was billed with");
     client.post("/services/1/cancel", "").await;
     assert!(client.page("/services/1").await.contains("Gekündigt zum"));
     client.post("/services/1/cancel", "").await;

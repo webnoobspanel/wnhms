@@ -75,6 +75,7 @@
 {% if g.online %}<form method="post" action="/invoices/{{ invoice.id }}/pay/{{ g.key }}"><p class="actions"><button>{{ _("Pay now") }}</button></p></form>{% endif %}
 {% endfor %}
 {% if invoice.status == "unpaid" and not gateways and not debit %}<p class="note">{{ _("No payment method is set up at the moment. Please contact us.") }}</p>{% endif %}
+{% if debit_on and not debit and invoice.status == "unpaid" and invoice.total_cents > 0 and invoice.sepa_file_id is none and user.id == invoice.user_id %}<p>{{ _("Paying by SEPA direct debit is possible too:") }} <a href="/profile">{{ _("Give a mandate in your profile") }}</a></p>{% endif %}
 
 {% if user.is_admin and invoice.status == "unpaid" %}
 <h2>{{ _("Administration") }}</h2>

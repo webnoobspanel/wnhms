@@ -794,7 +794,12 @@ async fn full_journey() {
     admin.post("/admin/settings", "sepa_creditor_id=DE98ZZZ09999999999&sepa_iban=DE02120300000000202051").await;
     assert_eq!(client.send("POST", "/profile/sepa", "holder=Kim&iban=DE89370400440532013001&accept=1", None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(client.send("POST", "/profile/sepa", "holder=Kim&iban=DE89370400440532013000", None).await.status, StatusCode::BAD_REQUEST);
+    // Without a mandate, an open invoice tells its client that direct debit exists (and nobody else).
+    let open: i64 = sqlx::query_scalar("SELECT id FROM invoices WHERE user_id = 2 AND status = 'unpaid' AND total_cents > 0").fetch_one(&app.db).await.unwrap();
+    assert!(client.page(&format!("/invoices/{open}")).await.contains("href=\"/profile\">Mandat im Profil erteilen"));
+    assert!(!admin.page(&format!("/invoices/{open}")).await.contains("Mandat im Profil erteilen"));
     client.post("/profile/sepa", "holder=Kim+M%C3%BCller&iban=de89+3704+0044+0532+0130+00&accept=1").await;
+    assert!(!client.page(&format!("/invoices/{open}")).await.contains("Mandat im Profil erteilen"), "with a mandate the invoice is collected");
     assert!(client.page("/profile").await.contains("DE89 … 3000"));
     let debit = admin.post("/admin/clients/2/invoice", "description=Wartung&amount=20").await;
     let mail: String = sqlx::query_scalar("SELECT body FROM emails ORDER BY id DESC").fetch_one(&app.db).await.unwrap();

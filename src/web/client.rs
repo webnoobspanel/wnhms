@@ -394,6 +394,8 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
         // None = the e-invoice can be made; else what the admin has to fill in first.
         e_invoice_missing => crate::einvoice::xml(&app, &s, &invoice, i18n::current()).await?.err().map(|missing| e_invoice_missing(&missing)),
         debit => Serde(debit),
+        // Direct debit is offered: the page says so to a client who has given no mandate yet.
+        debit_on => crate::sepa::enabled(&s),
         gateways => Serde(gateways),
         ..doc
     };

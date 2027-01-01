@@ -108,7 +108,7 @@ mod tests {
         sqlx::query("UPDATE events SET next_try = datetime('now')").execute(&app.db).await.unwrap();
         super::deliver(&app).await.unwrap();
 
-        let got = got.lock().unwrap();
+        let got = got.lock().unwrap().clone(); // a copy, so the lock is not held across the await below
         let events: Vec<serde_json::Value> = got.iter().map(|(_, body)| serde_json::from_str(body).unwrap()).collect();
         assert_eq!(events.iter().map(|e| e["event"].as_str().unwrap()).collect::<Vec<_>>(), ["invoice.created", "invoice.paid"]);
         assert_eq!(events[1]["data"], serde_json::json!({ "invoice_id": invoice, "client_id": 1, "status": "paid" }));

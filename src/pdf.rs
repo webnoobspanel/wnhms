@@ -201,8 +201,8 @@ pub fn render(markup: &str, pictures: Option<&std::path::Path>) -> Vec<u8> {
             y -= 8.0;
             continue;
         }
-        // A line marked "@ " is drawn as a QR code, tabs in it standing for line breaks.
-        if let Some(Ok(code)) = line.strip_prefix("@ ").map(|text| qrcode::QrCode::new(text.replace('\t', "\n"))) {
+        // A line marked "@ " is drawn as a QR code, each "|" in it standing for a line break.
+        if let Some(Ok(code)) = line.strip_prefix("@ ").map(|text| qrcode::QrCode::new(text.replace('|', "\n"))) {
             // 90 pt (32 mm) wide: banking apps read that from paper without trouble.
             let (n, side) = (code.width(), 90.0);
             if y - side < MARGIN {

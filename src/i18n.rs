@@ -187,6 +187,19 @@ mod tests {
         assert_eq!(tf("en", "{} of {}", &["1"]), "1 of {}");
     }
 
+    /// A mail without an informal version falls back to the formal one, which is right only
+    /// while that text addresses nobody as "Sie".
+    #[test]
+    fn formal_mails_have_an_informal_version() {
+        for entry in std::fs::read_dir("templates/mail/de").unwrap().flatten() {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            // shortcut: a sentence that starts with "Sie" for a thing counts as formal too; reword it or add the file.
+            let formal = text.split(|c: char| !c.is_alphabetic()).any(|word| word == "Sie" || word == "Ihnen" || word.starts_with("Ihr"));
+            let informal = std::path::Path::new("templates/mail/de-du").join(entry.file_name());
+            assert!(!formal || informal.exists(), "{} says Sie, but {} is missing", entry.path().display(), informal.display());
+        }
+    }
+
     #[test]
     fn formats() {
         assert_eq!(money("de", 1234), "12,34 €");

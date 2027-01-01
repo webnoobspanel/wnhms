@@ -19,7 +19,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/products", get(products))
         .route("/api/v1/services", get(services))
         .route("/api/v1/invoices", get(invoice_list))
-        .route("/api/v1/tickets", get(tickets))
+        .route("/api/v1/tickets", get(tickets).post(new_ticket))
         .route("/api/v1/orders", post(order))
         .route("/api/v1/invoices/{id}/paid", post(invoice_paid))
         .route("/api/v1/invoices/{id}/cancel", post(invoice_cancel))
@@ -95,6 +95,19 @@ async fn services(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) 
 async fn invoice_list(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -> Api {
     let s = settings::load(&app.db).await?;
     ok(invoices(&app.db, &s, q.client, &q).await?)
+}
+
+#[derive(Deserialize)]
+struct NewTicket {
+    client_id: i64,
+    subject: String,
+    message: String,
+}
+
+/// Opens a ticket with a client, who gets it by mail: for monitoring, or a notice about their server.
+async fn new_ticket(State(app): State<App>, Token(user): Token, Json(form): Json<NewTicket>) -> Api {
+    let ticket = super::admin::ticket_for(&app, &user, form.client_id, &form.subject, &form.message).await?;
+    ok(json!({ "ticket_id": ticket }))
 }
 
 async fn tickets(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -> Api {

@@ -122,6 +122,7 @@ choose a secret. webnoobs then sends each event as a `POST` with a JSON body:
 | `service.created`, `service.active`, `service.suspended`, `service.cancelled`, `service.pending` | `service_id`, `client_id`, `product_id`, `status` |
 | `ticket.created` | `ticket_id`, `client_id` |
 | `ticket.message` | `ticket_id`, `author_id` |
+| `ticket.closed`, `ticket.reopened` | `ticket_id`, `client_id`. Closed by either side or by itself; reopened when someone writes into a closed ticket |
 | `cancellation.received` | `cancellation_id`, `client_id` (null if no client has that address) |
 
 Events carry ids, not personal data; read the details through the [API](api.md).

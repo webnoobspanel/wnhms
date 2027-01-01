@@ -11,6 +11,7 @@
   <tr><th scope="row">{{ _(key) }}</th><td>{{ value }}</td></tr>
   {% endfor %}
 </table>
+{% if service.status == "suspended" and not user.is_admin %}<p class="note">{{ _("Suspended: if an invoice is overdue, paying it switches the service on again by itself; for anything else, please open a ticket.") }}</p>{% endif %}
 
 {% if service.status == "active" and has_password %}
 <form method="post" action="/services/{{ service.id }}/password"><p class="actions"><button class="quiet">{{ _("Generate a new password") }}</button>

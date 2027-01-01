@@ -995,6 +995,8 @@ async fn full_journey() {
         let id: i64 = sqlx::query_scalar("SELECT id FROM invoices WHERE status = ? AND cancels IS NULL AND total_cents > 0 LIMIT 1").bind(status).fetch_one(&app.db).await.unwrap();
         let page = admin.page(&format!("/invoices/{id}")).await;
         assert_eq!(page.contains("class=\"qr\"") && page.contains("<svg"), shown, "{status} {details}");
+        // The PDF draws the same code, square by square.
+        assert_eq!(admin.send("GET", &format!("/invoices/{id}/pdf"), "", None).await.body.matches(" re\n").count() > 200, shown, "PDF {status} {details}");
     }
     sqlx::query("UPDATE settings SET value = ? WHERE key = 'bank_details'").bind(bank).execute(&app.db).await.unwrap();
 

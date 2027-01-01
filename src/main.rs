@@ -173,11 +173,23 @@ pub async fn test_app() -> App {
 
 /// The background jobs whose last run failed, with the error; the admin overview shows them.
 // shortcut: kept in memory, so empty after a restart until the job has run again (within its interval); store it when that matters.
-static FAILING: std::sync::Mutex<std::collections::BTreeMap<&'static str, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+type Failing = std::sync::Mutex<std::collections::BTreeMap<&'static str, String>>;
+static FAILING: Failing = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// What `GET /health` answers: "ok", or the jobs that fail, so that an uptime monitor looking
+/// for "ok" raises the alarm. Only their names: the page is public.
+pub fn health() -> String {
+    health_line(&FAILING)
+}
+
+fn health_line(failing: &Failing) -> String {
+    let failing = failing.lock().unwrap();
+    if failing.is_empty() { "ok".into() } else { format!("failing: {}", failing.keys().copied().collect::<Vec<_>>().join(", ")) }
+}
 
 /// Puts a job's failure into the activity log, where an admin sees it; the console alone is read
 /// by nobody. Once per distinct error, not on every tick, and once when the job works again.
-async fn note_job(db: &sqlx::SqlitePool, name: &'static str, result: Result<()>, last: &mut String) {
+async fn note_job(db: &sqlx::SqlitePool, failing: &Failing, name: &'static str, result: Result<()>, last: &mut String) {
     let now = result.err().map(|e| format!("{e:#}").chars().take(300).collect::<String>()).unwrap_or_default();
     if now != *last {
         #[rustfmt::skip] // the i18n test needs each key right behind the opening parenthesis
@@ -185,7 +197,7 @@ async fn note_job(db: &sqlx::SqlitePool, name: &'static str, result: Result<()>,
         if let Err(e) = log(db, None, &line).await {
             eprintln!("{name}: {line} (not logged: {e:#})");
         }
-        let mut failing = FAILING.lock().unwrap();
+        let mut failing = failing.lock().unwrap();
         if now.is_empty() { failing.remove(name) } else { failing.insert(name, now.clone()) };
         *last = now;
     }
@@ -206,7 +218,7 @@ where
             if let Err(e) = &result {
                 eprintln!("{name} failed: {e:#}");
             }
-            note_job(&app.db, name, result, &mut last).await;
+            note_job(&app.db, &FAILING, name, result, &mut last).await;
         }
     });
 }
@@ -297,17 +309,17 @@ fn parses_prices() {
 
 #[tokio::test]
 async fn a_failing_job_is_in_the_activity_log_once() {
-    let app = test_app().await;
-    let mut last = String::new();
+    // Its own list of failing jobs, so that tests running beside this one see none.
+    let (app, failing, mut last) = (test_app().await, Failing::default(), String::new());
     for result in [Ok(()), Err(anyhow::anyhow!("disk full")), Err(anyhow::anyhow!("disk full")), Ok(()), Ok(()), Err(anyhow::anyhow!("no route"))] {
-        note_job(&app.db, "mail queue", result, &mut last).await;
+        note_job(&app.db, &failing, "mail queue", result, &mut last).await;
     }
     let lines: Vec<String> = sqlx::query_scalar("SELECT text FROM activity ORDER BY id").fetch_all(&app.db).await.unwrap();
     assert_eq!(lines.len(), 3, "{lines:?}");
-    // What the admin overview shows. The template is a variable: written inside the call, the i18n test takes it for a key.
-    let shown = "{% for job, error in failing_jobs()|items %}{{ job }}: {{ error }}{% endfor %}";
-    assert_eq!(app.tpl.render_str(shown, ()).unwrap(), "mail queue: no route");
-    note_job(&app.db, "mail queue", Ok(()), &mut last).await;
-    assert_eq!(app.tpl.render_str(shown, ()).unwrap(), "");
     assert!(lines[0].contains("mail queue") && lines[0].contains("disk full") && !lines[1].contains("disk full") && lines[2].contains("no route"), "{lines:?}");
+    // What the admin overview and the health check get.
+    assert_eq!(*failing.lock().unwrap(), [("mail queue", "no route".to_string())].into());
+    assert_eq!(health_line(&failing), "failing: mail queue");
+    note_job(&app.db, &failing, "mail queue", Ok(()), &mut last).await;
+    assert_eq!(health_line(&failing), "ok");
 }

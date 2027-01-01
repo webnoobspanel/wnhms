@@ -51,6 +51,8 @@ server {
 ```
 
 `GET /health` answers `ok` while the server and its database work; point your uptime monitor at it.
+While a background job fails (billing run, mail queue, event webhook) it answers `failing: <job>`
+instead, still with status 200: let the monitor look for the word `ok` to hear about that too.
 
 ## Backups
 

@@ -72,9 +72,9 @@ async fn news(State(app): State<App>, headers: HeaderMap) -> Page {
 }
 
 /// For uptime monitors: 200 while the database answers.
-async fn health(State(app): State<App>) -> Result<&'static str, Error> {
+async fn health(State(app): State<App>) -> Result<String, Error> {
     sqlx::query("SELECT 1").execute(&app.db).await?;
-    Ok("ok")
+    Ok(crate::health())
 }
 
 async fn cancel_form(State(app): State<App>, headers: HeaderMap) -> Page {

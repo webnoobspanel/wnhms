@@ -155,6 +155,7 @@
  "Extras the client can tick when ordering. The price is added for every billing period; the module finds the booked ones in its configuration, as a list named options.": "Extras, die der Kunde bei der Bestellung ankreuzen kann. Der Preis kommt in jeder Abrechnungsperiode dazu; das Modul findet die gebuchten in seiner Konfiguration als Liste namens options.",
  "File": "Datei",
  "Filter": "Filtern",
+ "Final warning sent for service #{}: its data is deleted on {}": "Letzte Warnung für Dienst #{} verschickt: Seine Daten werden am {} gelöscht",
  "Footer text on invoices": "Fußtext auf Rechnungen",
  "For a client who asks to be deleted. Works once nothing is running, unpaid or left as credit; invoices are kept.": "Für Kunden, die ihre Löschung verlangen. Geht, sobald nichts mehr läuft, offen ist oder als Guthaben besteht; Rechnungen bleiben erhalten.",
  "For a client who lost their authenticator app. Check who is asking first.": "Für Kunden, die ihre Authenticator-App verloren haben. Vorher prüfen, wer fragt.",

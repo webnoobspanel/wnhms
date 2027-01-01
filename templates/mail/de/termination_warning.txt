@@ -1,0 +1,9 @@
+{% if last %}Dienst {{ product }}: Löschung in 3 Tagen, am {{ delete_on|date }}{% else %}Dienst {{ product }}: Löschung am {{ delete_on|date }}, falls die Rechnung offen bleibt{% endif %}
+
+Guten Tag,
+
+Ihr Dienst "{{ product }}" mit der Nummer {{ service_id }} wurde gesperrt, weil eine Rechnung überfällig ist. {% if last %}Dies ist die letzte Erinnerung: Die Rechnung ist noch offen. {% endif %}Ist die Rechnung am {{ delete_on|date }} noch offen, wird der Dienst beendet und seine Daten werden gelöscht. Mit der Zahlung wird der Dienst wieder freigeschaltet:
+
+{{ base_url }}/dashboard
+
+{{ site }}

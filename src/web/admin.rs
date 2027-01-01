@@ -344,14 +344,6 @@ async fn promo_toggle(State(app): State<App>, Admin(_): Admin, Path(code): Path<
 
 /// Per month: what was invoiced (cancellation documents count negative, so cancelled invoices
 /// drop out) and what was received.
-/// What went to the event webhook and what is still waiting: the place to look when the
-/// receiving system says it never heard of something.
-async fn event_list(State(app): State<App>, Admin(user): Admin) -> Page {
-    let events: Vec<(i64, String, String, String, Option<String>, i64)> =
-        sqlx::query_as("SELECT id, event, data, created_at, sent_at, tries FROM events ORDER BY id DESC LIMIT 100").fetch_all(&app.db).await?;
-    render(&app, "admin/events.html", Some(&user), context! { events => Serde(events) }).await
-}
-
 async fn reports(State(app): State<App>, Admin(user): Admin) -> Page {
     let months: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
         "SELECT month, sum(documents), sum(invoiced), sum(tax), sum(received) FROM (
@@ -429,6 +421,14 @@ async fn token_page(app: &App, user: &crate::auth::User, new_token: &str) -> Pag
     .await?;
     let ctx = context! { tokens => Serde(tokens), new_token, base_url => &*app.base_url };
     render(app, "admin/api.html", Some(user), ctx).await
+}
+
+/// What went to the event webhook and what is still waiting: the place to look when the
+/// receiving system says it never heard of something.
+async fn event_list(State(app): State<App>, Admin(user): Admin) -> Page {
+    let events: Vec<(i64, String, String, String, Option<String>, i64)> =
+        sqlx::query_as("SELECT id, event, data, created_at, sent_at, tries FROM events ORDER BY id DESC LIMIT 100").fetch_all(&app.db).await?;
+    render(&app, "admin/events.html", Some(&user), context! { events => Serde(events) }).await
 }
 
 async fn token_list(State(app): State<App>, Admin(user): Admin) -> Page {

@@ -880,6 +880,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invoice_mails_also_go_to_the_address_for_invoices() {
+        let app = app_with_client().await;
+        let mails = async |to: &str| count(&app, &format!("SELECT count(*) FROM emails WHERE to_addr = '{to}' AND invoice_id IS NOT NULL")).await;
+        // The same address twice gets one mail.
+        sqlx::query("UPDATE users SET invoice_email = email").execute(&app.db).await.unwrap();
+        order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        assert_eq!((mails("a@b.c").await, count(&app, "SELECT count(*) FROM emails").await), (1, 1));
+        sqlx::query("UPDATE users SET invoice_email = 'books@b.c'").execute(&app.db).await.unwrap();
+        mark_paid(&app, 1, "bank", None).await.unwrap();
+        assert_eq!((mails("a@b.c").await, mails("books@b.c").await), (2, 1), "the receipt goes to both");
+        // Mails that are not about an invoice stay with the client.
+        mail::send(&app.db, &app, &settings::load(&app.db).await.unwrap(), To::User(1), "en", "welcome", context! { name => "A", token => "t" }).await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE to_addr = 'books@b.c'").await, 1);
+    }
+
+    #[tokio::test]
+    async fn closing_an_account_leaves_other_clients_mails_at_a_shared_address() {
+        let app = app_with_client().await;
+        // The bookkeeper is a client too and gets mails of their own.
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('books@b.c', 'Books', 'x')").execute(&app.db).await.unwrap();
+        mail::queue(&app.db, "books@b.c", "Their own", "mail").await.unwrap();
+        sqlx::query("UPDATE users SET invoice_email = 'books@b.c' WHERE id = 1").execute(&app.db).await.unwrap();
+        let id = manual_invoice(&app, 1, "Extra", 700, "2026-03-01").await.unwrap();
+        cancel_invoice(&app, id, None).await.unwrap();
+        assert!(count(&app, "SELECT count(*) FROM emails WHERE to_addr = 'books@b.c' AND invoice_id IS NOT NULL").await > 0);
+        assert!(crate::auth::close_account(&app, 1).await.unwrap());
+        assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE to_addr = 'books@b.c' AND invoice_id IS NOT NULL").await, 0);
+        assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE subject = 'Their own'").await, 1);
+    }
+
+    #[tokio::test]
     async fn quarterly_and_half_yearly_cycles() {
         let app = app_with_client().await;
         assert!(CYCLES.iter().all(|c| *c == "once" || cycle_step(c).is_some()));

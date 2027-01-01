@@ -9,6 +9,7 @@
   <tr><th scope="row">{{ _("Email") }}</th><td>{{ client.email }}</td></tr>
   <tr><th scope="row">{{ _("Company") }}</th><td>{{ client.company }}</td></tr>
   <tr><th scope="row">{{ _("Billing address") }}</th><td class="pre">{{ client.address }}</td></tr>
+  {% if client.invoice_email %}<tr><th scope="row">{{ _("Second address for invoices") }}</th><td>{{ client.invoice_email }}</td></tr>{% endif %}
   {% if client.notes %}<tr><th scope="row">{{ _("Notes") }}</th><td class="pre">{{ client.notes }}</td></tr>{% endif %}
 </table>
 {% else %}
@@ -20,6 +21,7 @@
   <label>{{ _("VAT ID") }} <input name="vat_id" value="{{ client.vat_id }}"></label>
   <label>{{ _("Reference on e-invoices (optional; public authorities: the Leitweg-ID)") }} <input name="buyer_reference" value="{{ client.buyer_reference }}" maxlength="100"></label>
   <label>{{ _("Country as a two-letter code such as AT (empty: the same country as ours)") }} <input name="country" value="{{ client.country }}" maxlength="2" pattern="[A-Za-z]{2}" autocomplete="country"></label>
+  <label>{{ _("Second address for invoices") }} <input type="email" name="invoice_email" value="{{ client.invoice_email }}" maxlength="200"></label>
   <label class="check"><input type="checkbox" name="reverse_charge" value="1"{% if client.reverse_charge %} checked{% endif %}> {{ _("Reverse charge: invoice net, the client owes the VAT") }}</label>
   <p class="muted">{{ _("Only for businesses in another EU country, after you have checked their VAT ID (VIES). If the client changes the VAT ID, this switches off again.") }}</p>
   <label>{{ _("Notes of the team (not shown to the client, but part of their data export)") }} <textarea name="notes" rows="3">{{ client.notes }}</textarea></label>

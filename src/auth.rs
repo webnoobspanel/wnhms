@@ -236,7 +236,9 @@ pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
     }
     let mut tx = app.tx().await?;
     for sql in [
-        "DELETE FROM emails WHERE to_addr = (SELECT email FROM users WHERE id = ?1)",
+        // At the second address only this client's invoice mails: a bookkeeper may get those of other clients too.
+        "DELETE FROM emails WHERE to_addr = (SELECT email FROM users WHERE id = ?1)
+            OR (to_addr = (SELECT invoice_email FROM users WHERE id = ?1) AND invoice_id IN (SELECT id FROM invoices WHERE user_id = ?1))",
         "DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id = ?1)",
         "DELETE FROM sessions WHERE user_id = ?1",
         "DELETE FROM password_resets WHERE user_id = ?1",
@@ -248,7 +250,7 @@ pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
         "UPDATE mandates SET revoked_at = coalesce(revoked_at, datetime('now')) WHERE user_id = ?1",
         // An empty password hash matches no password; the address frees the real one for a new account.
         "UPDATE users SET email = 'closed-' || id || '@invalid', name = '#' || id, password_hash = '', company = '', address = '',
-                vat_id = '', buyer_reference = '', country = '', reverse_charge = 0, notes = '', totp_secret = '', totp_pending = '', verify_hash = '', pending_email = '',
+                vat_id = '', buyer_reference = '', country = '', invoice_email = '', reverse_charge = 0, notes = '', totp_secret = '', totp_pending = '', verify_hash = '', pending_email = '',
                 pay_gateway = '', pay_customer = '' WHERE id = ?1",
     ] {
         sqlx::query(sql).bind(user_id).execute(&mut *tx).await?;

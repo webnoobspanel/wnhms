@@ -647,11 +647,13 @@ struct Profile {
     buyer_reference: String,
     #[serde(default)]
     country: String,
+    #[serde(default)]
+    invoice_email: String,
 }
 
 async fn profile_page(app: &App, user: &User, message: &str) -> Page {
-    let (company, address, secret, pending, vat_id, saved_method, buyer_reference, country): (String, String, String, String, String, bool, String, String) =
-        sqlx::query_as("SELECT company, address, totp_secret, totp_pending, vat_id, pay_customer != '', buyer_reference, country FROM users WHERE id = ?")
+    let (company, address, secret, pending, vat_id, saved_method, buyer_reference, country, invoice_email): (String, String, String, String, String, bool, String, String, String) =
+        sqlx::query_as("SELECT company, address, totp_secret, totp_pending, vat_id, pay_customer != '', buyer_reference, country, invoice_email FROM users WHERE id = ?")
             .bind(user.id)
             .fetch_one(&app.db)
             .await?;
@@ -663,7 +665,7 @@ async fn profile_page(app: &App, user: &User, message: &str) -> Page {
         totp::qr_svg(&totp::uri(site.as_deref().unwrap_or("webnoobs"), &user.email, &pending))?
     };
     let sepa = crate::sepa::profile_ctx(app, user).await?;
-    let ctx = context! { company, address, vat_id, buyer_reference, country, message, two_factor => !secret.is_empty(), pending, qr, sepa, saved_method };
+    let ctx = context! { company, address, vat_id, buyer_reference, country, invoice_email, message, two_factor => !secret.is_empty(), pending, qr, sepa, saved_method };
     render(app, "profile.html", Some(user), ctx).await
 }
 
@@ -676,10 +678,11 @@ async fn profile_save(State(app): State<App>, user: User, Form(form): Form<Profi
         return Err(bad(tr("The name must not be empty.")));
     }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;
+    let invoice_email = invoice_email(&form.invoice_email)?;
     // A new VAT ID has not been checked yet, so reverse charge is off until the admin looks at it.
     sqlx::query(
         "UPDATE users SET name = ?1, company = ?2, address = ?3, vat_id = ?4,
-                reverse_charge = reverse_charge AND vat_id = ?4, buyer_reference = ?6, country = ?7 WHERE id = ?5",
+                reverse_charge = reverse_charge AND vat_id = ?4, buyer_reference = ?6, country = ?7, invoice_email = ?8 WHERE id = ?5",
     )
         .bind(form.name.trim())
         .bind(form.company.trim())
@@ -688,9 +691,19 @@ async fn profile_save(State(app): State<App>, user: User, Form(form): Form<Profi
         .bind(user.id)
         .bind(form.buyer_reference.trim())
         .bind(country)
+        .bind(invoice_email)
         .execute(&app.db)
         .await?;
     redirect("/profile")
+}
+
+/// The second address for invoices as typed: empty, or something like an address.
+pub(super) fn invoice_email(typed: &str) -> Result<&str, Error> {
+    let typed = typed.trim();
+    if !typed.is_empty() && (!typed.contains('@') || typed.contains(char::is_whitespace) || typed.len() > 200) {
+        return Err(bad(tr("Please enter a valid email address.")));
+    }
+    Ok(typed)
 }
 
 /// Everything we store about the client, as a JSON file (GDPR Art. 15 and 20).
@@ -713,8 +726,8 @@ async fn export(State(app): State<App>, user: User) -> Page {
             break;
         }
     }
-    let profile: (String, String, String, String, String, String, String, String, String) =
-        sqlx::query_as("SELECT name, email, company, address, created_at, vat_id, notes, buyer_reference, country FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+    let profile: (String, String, String, String, String, String, String, String, String, String) =
+        sqlx::query_as("SELECT name, email, company, address, created_at, vat_id, notes, buyer_reference, country, invoice_email FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
     let items: Vec<(i64, String, String, i64)> = sqlx::query_as(
         "SELECT i.invoice_id, i.description, i.details, i.amount_cents FROM invoice_items i
          JOIN invoices v ON v.id = i.invoice_id WHERE v.user_id = ? ORDER BY i.id",
@@ -730,7 +743,7 @@ async fn export(State(app): State<App>, user: User) -> Page {
     .fetch_all(&app.db)
     .await?;
     let data = serde_json::json!({
-        "profile": { "name": profile.0, "email": profile.1, "company": profile.2, "address": profile.3, "registered": profile.4, "vat_id": profile.5, "invoice_reference": profile.7, "country": profile.8, "notes_about_you": profile.6 },
+        "profile": { "name": profile.0, "email": profile.1, "company": profile.2, "address": profile.3, "registered": profile.4, "vat_id": profile.5, "invoice_reference": profile.7, "country": profile.8, "invoice_email": profile.9, "notes_about_you": profile.6 },
         "sepa_mandates": sqlx::query_as::<_, (String, String, String, Option<String>)>("SELECT iban, holder, signed_at, revoked_at FROM mandates WHERE user_id = ? ORDER BY id")
             .bind(user.id).fetch_all(&app.db).await?.into_iter()
             .map(|(iban, holder, given, revoked)| serde_json::json!({ "iban": iban, "holder": holder, "given": given, "revoked": revoked })).collect::<Vec<_>>(),

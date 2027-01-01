@@ -26,6 +26,10 @@ const WIDTHS: [u16; 95] = [
     556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 ];
 
+/// Letters the fonts lack, each followed by the plain letter printed in its place: a name on an
+/// invoice reads "Lukasz Dvorak" then, not "?ukasz Dvo?ák".
+const PLAIN: &str = "ĄAąaĆCćcČCčcĎDďdĐDđdĘEęeĚEěeĞGğgİIıiŁLłlŃNńnŇNňnŐOőoŘRřrŚSśsŞSşsȘSșsŤTťtŢTţtȚTțtŮUůuŰUűuŹZźzŻZżzĂAăaĀAāaĒEēeĪIīiŌOōoŪUūu";
+
 /// The character's code in the fonts' encoding (WinAnsi: Latin-1 plus a few signs), '?' if it has none.
 fn encode(c: char) -> u8 {
     match c {
@@ -41,8 +45,31 @@ fn encode(c: char) -> u8 {
         '•' => 0x95,
         '–' => 0x96,
         '—' => 0x97,
-        _ => b'?',
+        'Š' => 0x8A,
+        'š' => 0x9A,
+        'Ž' => 0x8E,
+        'ž' => 0x9E,
+        'Œ' => 0x8C,
+        'œ' => 0x9C,
+        // The fonts have no arrows; the angle quotes point the same way.
+        '→' => 0xBB,
+        '←' => 0xAB,
+        _ => PLAIN.chars().step_by(2).zip(PLAIN.chars().skip(1).step_by(2)).find(|pair| pair.0 == c).map_or(b'?', |pair| pair.1 as u8),
     }
+}
+
+#[test]
+fn letters_the_fonts_lack_print_plain() {
+    let printed = |s: &str| s.chars().map(|c| encode(c) as char).collect::<String>();
+    assert_eq!(printed("Łukasz Dvořák, Şimşek, Őry"), "Lukasz Dvorák, Simsek, Ory");
+    assert_eq!((encode('Š'), encode('ž'), encode('œ')), (0x8A, 0x9E, 0x9C));
+    assert_eq!(PLAIN.chars().count() % 2, 0);
+    assert!(PLAIN.chars().skip(1).step_by(2).all(|c| c.is_ascii_alphabetic()));
+}
+
+#[test]
+fn arrows_have_a_stand_in() {
+    assert_eq!((encode('→'), encode('←'), encode('»'), encode('☃')), (0xBB, 0xAB, 0xBB, b'?'));
 }
 
 /// Width of a text in points. Exact for ASCII in the regular font and for amounts in both fonts;

@@ -122,6 +122,7 @@
  "Date: {}": "Datum: {}",
  "Declaration": "Erklärung",
  "Delete": "Löschen",
+ "Delete sent mails after this many days (0 = keep them)": "Gesendete Mails nach so vielen Tagen löschen (0 = behalten)",
  "Deletes your account and your personal data for good. Invoices are kept for as long as the law requires. This works once nothing is running, unpaid or left as credit.": "Löscht Ihr Konto und Ihre persönlichen Daten endgültig. Rechnungen bleiben so lange gespeichert, wie das Gesetz es verlangt. Das geht, sobald nichts mehr läuft, offen ist oder als Guthaben besteht.",
  "Description": "Beschreibung",
  "Direct debit failed": "Lastschrift fehlgeschlagen",

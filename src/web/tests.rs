@@ -381,7 +381,11 @@ async fn full_journey() {
     let deal: i64 = sqlx::query_scalar("SELECT max(id) FROM products").fetch_one(&app.db).await.unwrap();
     assert!(!tourist.page("/").await.contains("Sonderdeal") && client.page(&format!("/order/{deal}")).await.contains("Sonderdeal"));
     assert!(admin.page(&format!("/admin/products/{deal}")).await.contains(&format!("href=\"/order/{deal}\"")));
-    admin.post(&format!("/admin/products/{deal}"), "name=Sonderdeal&description=&price=3&cycle=monthly&module=manual&config=").await;
+    assert!(!client.page("/services/1").await.contains("Sonderdeal"), "not offered as a plan to change to either");
+    let shown = "name=Sonderdeal&description=&price=3&cycle=monthly&module=manual&config=";
+    admin.post(&format!("/admin/products/{deal}"), &format!("{shown}&active=1")).await;
+    assert!(client.page("/services/1").await.contains("Sonderdeal"), "listed again, it is");
+    admin.post(&format!("/admin/products/{deal}"), shown).await; // switched off for the rest of the journey
     let xs: i64 = sqlx::query_scalar("SELECT id FROM products WHERE name = 'Web XS'").fetch_one(&app.db).await.unwrap();
     let service = client.page("/services/1").await;
     assert!(service.contains("Web XS (5,00"), "{service}");

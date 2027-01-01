@@ -104,6 +104,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
 
 - An order creates a *pending* service and an invoice due in 7 days. Paying it activates the service
   through the product's provisioning module.
+- If the module cannot set up a paid order or apply a paid plan change (its server is down), the
+  hourly run tries again until it works; the client does not have to order or pay twice.
 - 14 days before a service is due, the renewal invoice is created; services of one client due on
   the same day share one invoice. Reminders go out 1 and 5 days after the due date, the service
   is suspended after 7 days and unsuspended on payment.

@@ -2,7 +2,7 @@
 
 Hello,
 
-invoice {{ number }} for {{ total_cents|money }} is still unpaid. Please pay it so that your services are not suspended.
+invoice {{ number }} for {{ total_cents|money }} is still unpaid. Please pay it. Services that belong to this invoice are suspended if it stays unpaid.
 
 {{ base_url }}/invoices/{{ id }}
 

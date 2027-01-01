@@ -109,6 +109,12 @@ async fn full_journey() {
         assert_eq!(admin.send("POST", "/admin/settings", broken, None).await.status, StatusCode::BAD_REQUEST, "{broken}");
     }
     assert_eq!(admin.send("POST", "/admin/settings", "mail_from=Acme+%3Cbilling%40example.com%3E&smtp_url=", None).await.status, StatusCode::SEE_OTHER);
+    // A stored secret can be taken away again, with its own tick; then it is stored anew for the rest.
+    assert!(admin.page("/admin/settings").await.contains("name=\"clear_smtp_url\" value=\"1\"> Gespeicherten Wert entfernen: SMTP"));
+    admin.post("/admin/settings", "smtp_url=&clear_smtp_url=1").await;
+    let (gone, page): (String, String) = (sqlx::query_scalar("SELECT value FROM settings WHERE key = 'smtp_url'").fetch_one(&app.db).await.unwrap(), admin.page("/admin/settings").await);
+    assert!(gone.is_empty() && !page.contains("clear_smtp_url"));
+    admin.post("/admin/settings", "smtp_url=smtps%3A%2F%2Fu%3Atopsecret%40h").await;
     admin.post("/admin/settings", "mail_from=").await; // off again: with mail delivery, new accounts confirm their address first
 
     // Products.

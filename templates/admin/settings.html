@@ -11,6 +11,7 @@
         <option value="0">{{ _("no") }}</option><option value="1" {% if f.value == "1" %}selected{% endif %}>{{ _("yes") }}</option></select>
     {% else %}<input name="{{ f.key }}" value="{{ f.value }}">{% endif %}
   </label>
+  {% if f.kind == "secret" and f.is_set %}<label class="check"><input type="checkbox" name="clear_{{ f.key }}" value="1"> {{ _("Remove the stored value: {}", _(f.label)) }}</label>{% endif %}
   {% endfor %}
   <button>{{ _("Save") }}</button>
 </form>

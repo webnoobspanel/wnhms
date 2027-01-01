@@ -480,6 +480,7 @@
  "Support": "Support",
  "Support staff: may answer all tickets and look clients up, nothing else": "Support-Mitarbeiter: darf alle Tickets beantworten und Kunden nachschlagen, sonst nichts",
  "Suspend": "Sperren",
+ "Suspended: if an invoice is overdue, paying it switches the service on again by itself; for anything else, please open a ticket.": "Gesperrt: Ist eine Rechnung überfällig, wird der Dienst mit der Zahlung von selbst wieder freigeschaltet; bei allem anderen hilft ein Ticket.",
  "Switch off": "Abschalten",
  "Switch off two-factor login": "Zwei-Faktor-Anmeldung ausschalten",
  "Switch on": "Einschalten",

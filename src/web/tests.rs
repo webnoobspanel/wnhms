@@ -804,6 +804,7 @@ async fn full_journey() {
     // "SEPA-Lastschrift": the PDF says it too, so nobody transfers what is collected anyway.
     assert!(client.page(&format!("{debit}/pdf")).await.contains("534550412D4C617374736368726966"));
     assert!(admin.page("/admin/sepa").await.contains("Wartet auf Einzug"));
+    assert!(admin.page("/admin").await.contains("</strong>Lastschriften einzuziehen</a>"));
     assert_eq!(admin.send("POST", "/admin/sepa", "collect_on=2020-01-01", None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(client.send("POST", "/admin/sepa", "collect_on=2999-01-01", None).await.status, StatusCode::FORBIDDEN);
     admin.post("/admin/sepa", "collect_on=2999-01-01").await;
@@ -811,6 +812,7 @@ async fn full_journey() {
     assert!(xml.contains("<ReqdColltnDt>2999-01-01</ReqdColltnDt>") && xml.contains("<Nm>Kim Mueller</Nm>") && xml.contains("<InstdAmt Ccy=\"EUR\">"), "{xml}");
     assert_eq!(client.send("GET", "/admin/sepa/1.xml", "", None).await.status, StatusCode::FORBIDDEN);
     assert_eq!(admin.send("POST", "/admin/sepa", "collect_on=2999-01-01", None).await.status, StatusCode::BAD_REQUEST, "nothing left to collect");
+    assert!(!admin.page("/admin").await.contains("Lastschriften einzuziehen"));
     admin.post("/admin/sepa/1/paid", "").await;
     assert!(client.page(&debit).await.contains("bezahlt"));
     client.post("/profile/sepa/revoke", "").await;

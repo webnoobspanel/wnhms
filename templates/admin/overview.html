@@ -12,6 +12,7 @@
   {% if untaken_tickets and untaken_tickets != open_tickets %}<a href="/admin/tickets?status=open"><strong>{{ untaken_tickets }}</strong>{{ _("open tickets nobody took") }}</a>{% endif %}
   {% if open_cancellations %}<a href="/admin/cancellations"><strong>{{ open_cancellations }}</strong>{{ _("cancellations to handle") }}</a>{% endif %}
   <a href="/admin/clients"><strong>{{ clients }}</strong>{{ _("clients") }}</a>
+  {% if debits_waiting %}<a href="/admin/sepa"><strong>{{ debits_waiting }}</strong>{{ _("direct debits to collect") }}</a>{% endif %}
   <a href="/admin/emails"><strong>{{ queued_mails }}</strong>{{ _("mails waiting to be sent") }}</a>
 </div>
 {% if setup %}

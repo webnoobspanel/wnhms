@@ -191,7 +191,7 @@ async fn mandate_revoke(State(app): State<App>, user: User) -> Page {
 }
 
 /// Open invoices of clients with a mandate that are in no file yet.
-const COLLECTABLE: &str = "v.status = 'unpaid' AND v.total_cents > 0 AND v.sepa_file_id IS NULL
+pub(crate) const COLLECTABLE: &str = "v.status = 'unpaid' AND v.total_cents > 0 AND v.sepa_file_id IS NULL
     AND EXISTS (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)";
 
 async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {

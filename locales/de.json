@@ -369,6 +369,7 @@
  "Promo code {} created": "Gutscheincode {} angelegt",
  "Promo codes": "Gutscheincodes",
  "Protect your account with a second step: a code from an authenticator app on your phone.": "Schützen Sie Ihr Konto mit einem zweiten Schritt: einem Code aus einer Authenticator-App auf Ihrem Handy.",
+ "Provisioning failed after payment: service #{}": "Provisioning nach Zahlung fehlgeschlagen: Dienst #{}",
  "Provisioning failed: {}": "Provisioning fehlgeschlagen: {}",
  "Provisioning module": "Provisioning-Modul",
  "Provisioning module of this service": "Provisioning-Modul dieses Dienstes",

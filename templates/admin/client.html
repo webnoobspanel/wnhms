@@ -2,6 +2,7 @@
 {% from "_macros.html" import st %}
 {% block admin %}
 <h1>{{ client.name }} <span class="muted">#{{ client.id }}</span></h1>
+{% if closed %}<p class="error">{{ _("This account is closed.") }}</p>{% endif %}
 <p class="muted">{{ _("Client since {}", client.created_at[:10]|date) }}{% if client.is_admin %}, {{ _("admin") }}{% endif %}{% if client.is_support %}, {{ _("support staff") }}{% endif %}</p>
 {% set admin = user.is_admin %}
 {% if not admin %}
@@ -11,7 +12,7 @@
   <tr><th scope="row">{{ _("Billing address") }}</th><td class="pre">{{ client.address }}</td></tr>
   {% if client.notes %}<tr><th scope="row">{{ _("Notes") }}</th><td class="pre">{{ client.notes }}</td></tr>{% endif %}
 </table>
-{% else %}
+{% elif not closed %}
 <form class="stack" method="post" action="/admin/clients/{{ client.id }}">
   <label>{{ _("Name") }} <input name="name" value="{{ client.name }}" required></label>
   <label>{{ _("Email") }} <input type="email" name="email" value="{{ client.email }}" required></label>
@@ -28,7 +29,7 @@
 </form>
 {% endif %}
 
-{% if admin and not client.is_admin %}
+{% if admin and not closed and not client.is_admin %}
 <form method="post" action="/admin/clients/{{ client.id }}/close"><p class="actions">
   <button class="danger">{{ _("Close account and remove personal data") }}</button>
   <span class="muted">{{ _("For a client who asks to be deleted. Works once nothing is running, unpaid or left as credit; invoices are kept.") }}</span></p></form>
@@ -46,7 +47,7 @@
   {% for amount, note, at in credits %}<tr><td>{{ at[:10]|date }}</td><td>{{ note }}</td><td class="num">{{ amount|money }}</td></tr>{% endfor %}
 </table>
 {% endif %}
-{% if admin %}
+{% if admin and not closed %}
 <form class="stack" method="post" action="/admin/clients/{{ client.id }}/credit">
   <label>{{ _("Amount") }} <input name="amount" required inputmode="decimal"></label>
   <label>{{ _("Note (e.g. bank transfer of 12 March)") }} <input name="note" required maxlength="200"></label>
@@ -62,7 +63,7 @@
   <tr><td>{% if admin %}<a href="/services/{{ s.id }}">#{{ s.id }} {{ s.product }}</a>{% else %}#{{ s.id }} {{ s.product }}{% endif %}{% if s.label %} <span class="muted">{{ s.label }}</span>{% endif %}</td><td>{{ st(s.status) }}</td><td>{{ (s.next_due or "–")|date }}</td><td class="num">{{ s.price_cents|money }}</td></tr>
   {% else %}<tr><td>{{ _("No services.") }}</td></tr>{% endfor %}
 </table>
-{% if admin %}
+{% if admin and not closed %}
 <h3>{{ _("Order for this client") }}</h3>
 <form class="stack" method="post" action="/admin/clients/{{ client.id }}/order">
   <label>{{ _("Product") }}
@@ -79,7 +80,7 @@
   <tr><td>{% if admin %}<a href="/invoices/{{ v.id }}">{{ v.number }}</a>{% else %}{{ v.number }}{% endif %}</td><td>{{ st(v.status) }}</td><td>{{ v.due_date|date }}</td><td class="num">{{ v.total_cents|money }}</td></tr>
   {% else %}<tr><td>{{ _("No invoices.") }}</td></tr>{% endfor %}
 </table>
-{% if admin %}
+{% if admin and not closed %}
 <h3>{{ _("Write an invoice") }}</h3>
 <form class="stack" method="post" action="/admin/clients/{{ client.id }}/invoice">
   <label>{{ _("Description") }} <input name="description" required></label>

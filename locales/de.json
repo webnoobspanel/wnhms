@@ -416,6 +416,7 @@
  "There is nothing to collect at the moment.": "Zurzeit gibt es nichts einzuziehen.",
  "This IBAN is not valid. Please check it.": "Diese IBAN ist nicht gültig. Bitte prüfen.",
  "This account cannot be closed yet: it still has running services, open invoices or credit, or it belongs to the team.": "Dieses Konto kann noch nicht geschlossen werden: Es gibt noch laufende Dienste, offene Rechnungen oder Guthaben, oder es gehört zum Team.",
+ "This account is closed.": "Dieses Konto ist geschlossen.",
  "This code exists already.": "Diesen Code gibt es schon.",
  "This document cancels invoice": "Diese Stornorechnung hebt folgende Rechnung auf:",
  "This email address belongs to another account.": "Diese E-Mail gehört schon zu einem anderen Konto.",

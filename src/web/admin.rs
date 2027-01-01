@@ -472,6 +472,7 @@ async fn client(State(app): State<App>, Staff(user): Staff, Path(id): Path<i64>)
     let ctx = context! {
         two_factor,
         credits => Serde(credits),
+        closed => open_account(&app, id).await.is_err(),
         credit_cents => billing::credit_balance(&app.db, id).await?,
         products => Serde(products),
         client => Serde(client),
@@ -518,6 +519,8 @@ struct ClientForm {
 }
 
 async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ClientForm>) -> Page {
+    // Closing removed the personal data; saving the form would write some back.
+    open_account(&app, id).await?;
     let (name, email) = (form.name.trim(), form.email.trim());
     if name.is_empty() || !email.contains('@') {
         return Err(bad(tr("Please enter your name and a valid email address.")));
@@ -567,8 +570,7 @@ pub async fn order_for(app: &App, admin: &crate::auth::User, client_id: i64, pro
         .fetch_optional(&app.db)
         .await?
         .ok_or(Error::NotFound)?;
-    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE id = ?").bind(client_id).fetch_optional(&app.db).await?;
-    exists.ok_or(Error::NotFound)?;
+    open_account(app, client_id).await?;
     let label = super::client::order_label(&product, label)?;
     let today = billing::today(&app.db).await?;
     let invoice_id = billing::order(app, client_id, product.id, &label, &today, "", options).await.map_err(|e| bad(format!("{e:#}")))?;
@@ -640,6 +642,12 @@ struct CreditForm {
     take: Option<String>,
 }
 
+/// Closed accounts take no bookings, orders or edits: nobody is left to use or pay for them.
+async fn open_account(app: &App, id: i64) -> Result<(), Error> {
+    let closed: bool = sqlx::query_scalar("SELECT password_hash = '' FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    if closed { Err(bad(tr("This account is closed."))) } else { Ok(()) }
+}
+
 /// Books money the client paid in advance (or takes some back out). Never below zero.
 async fn client_credit(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<CreditForm>) -> Page {
     let amount = parse_cents(&form.amount).filter(|a| *a > 0).ok_or_else(|| bad(tr("Please enter the amount like 9.99.")))?;
@@ -647,6 +655,7 @@ async fn client_credit(State(app): State<App>, Admin(user): Admin, Path(id): Pat
     if form.note.trim().is_empty() {
         return Err(bad(tr("The description must not be empty.")));
     }
+    open_account(&app, id).await?;
     let booked = sqlx::query(
         "INSERT INTO credits (user_id, amount_cents, note)
          SELECT id, ?1, ?2 FROM users WHERE id = ?3 AND (SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = ?3) + ?1 >= 0",
@@ -674,6 +683,7 @@ async fn client_invoice(State(app): State<App>, Admin(user): Admin, Path(id): Pa
     if form.description.trim().is_empty() {
         return Err(bad(tr("The description must not be empty.")));
     }
+    open_account(&app, id).await?;
     let today = billing::today(&app.db).await?;
     let invoice_id = billing::manual_invoice(&app, id, form.description.trim(), amount, &today).await?;
     crate::log(&app.db, Some(user.id), &logf("Invoice #{} written for client #{}", &[&invoice_id.to_string(), &id.to_string()])).await?;

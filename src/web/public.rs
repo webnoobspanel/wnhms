@@ -353,10 +353,15 @@ async fn webhook(State(app): State<App>, Path(key): Path<String>, headers: Heade
         // human has to. (A refunded invoice is cancelled too, but was paid: its events are old news.)
         #[rustfmt::skip] // the i18n test needs the key right behind the opening parenthesis
         let note = crate::logf("{} reported a payment for invoice #{}, which is cancelled. The money has arrived but nothing was booked: send it back or write a new invoice.", &[&key, &payment.invoice_id.to_string()]);
-        eprintln!("{note}");
-        crate::log(&app.db, None, &note).await?;
-        if !s["admin_email"].is_empty() {
-            mail::queue(&app.db, &s["admin_email"], &crate::logf("Payment does not match invoice", &[]), &note).await?;
+        // Gateways send an event again until they get an answer, so the team is told once.
+        // shortcut: a real second payment for the same cancelled invoice stays silent, key the note by the gateway's event id once payments carry one
+        let told: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM activity WHERE text = ?)").bind(&note).fetch_one(&app.db).await?;
+        if !told {
+            eprintln!("{note}");
+            crate::log(&app.db, None, &note).await?;
+            if !s["admin_email"].is_empty() {
+                mail::queue(&app.db, &s["admin_email"], &crate::logf("Payment does not match invoice", &[]), &note).await?;
+            }
         }
     } else if total == Some(payment.amount_cents) {
         billing::mark_paid(&app, payment.invoice_id, &key, None).await?;

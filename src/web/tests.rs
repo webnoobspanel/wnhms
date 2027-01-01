@@ -986,7 +986,10 @@ async fn stripe_webhook_pays_the_invoice() {
     let late = crate::billing::manual_invoice(&app, 1, "Late", 700, "2026-01-01").await.unwrap();
     crate::billing::cancel_invoice(&app, late, None).await.unwrap();
     let body = event(700).replace(&format!("\"{invoice}\""), &format!("\"{late}\""));
-    assert_eq!(hook(body.clone(), signed(&body, "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    for _ in 0..2 {
+        // The gateway repeats the event: the team still hears of it once.
+        assert_eq!(hook(body.clone(), signed(&body, "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    }
     let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%which is cancelled%'").fetch_one(&app.db).await.unwrap();
     assert_eq!(noted, 1);
 }

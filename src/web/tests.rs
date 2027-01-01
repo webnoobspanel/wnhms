@@ -1070,7 +1070,8 @@ async fn api_writes_a_one_off_invoice() {
     let id = serde_json::from_str::<serde_json::Value>(&written.body).unwrap()["invoice_id"].as_i64().expect(&written.body);
     assert!(client.page(&format!("/invoices/{id}")).await.contains("Two hours of migration"));
     for wrong in [r#"{"client_id": 2, "description": " ", "amount_cents": 100}"#, r#"{"client_id": 2, "description": "x", "amount_cents": 0}"#, r#"{"client_id": 2, "description": "x", "amount_cents": 9000000000000000000}"#, r#"{"client_id": 999, "description": "x", "amount_cents": 100}"#] {
-        assert!(script.send("POST", "/api/v1/invoices", wrong, None).await.status.is_client_error(), "{wrong}");
+        let refused = script.send("POST", "/api/v1/invoices", wrong, None).await;
+        assert!(refused.status.is_client_error() && !refused.body.contains("9.99"), "{wrong}: {}", refused.body);
     }
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM invoices").fetch_one(&app.db).await.unwrap(), 1);
 }

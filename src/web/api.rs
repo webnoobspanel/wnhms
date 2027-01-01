@@ -289,6 +289,10 @@ struct NewInvoice {
 }
 
 async fn invoice_new(State(app): State<App>, Token(user): Token, Json(form): Json<NewInvoice>) -> Api {
+    if !(1..=100_000_000_000).contains(&form.amount_cents) {
+        // The form's own message talks about typing "9.99", which means nothing here.
+        return Err(super::bad("amount_cents must be between 1 and 100000000000").into());
+    }
     let invoice_id = super::admin::invoice_for(&app, &user, form.client_id, &form.description, form.amount_cents).await?;
     ok(json!({ "invoice_id": invoice_id }))
 }

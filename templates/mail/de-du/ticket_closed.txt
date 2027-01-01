@@ -1,0 +1,9 @@
+[Ticket #{{ id }}] {{ subject }}: geschlossen
+
+Hallo,
+
+zu diesem Ticket haben wir seit {{ days }} Tagen nichts mehr von dir gehört, deshalb wurde es geschlossen. Ist die Sache noch nicht erledigt, antworte einfach dort, dann ist das Ticket wieder offen:
+
+{{ base_url }}/tickets/{{ id }}
+
+{{ site }}

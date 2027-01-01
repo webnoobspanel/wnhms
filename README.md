@@ -137,6 +137,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
   invoice, service and ticket lists (client, text or number).
 - Hosting agent answers clients in their language (error messages in English and German).
 - Billing cycles: monthly, quarterly, half-yearly, yearly or one-time.
+- Answered tickets close by themselves after a number of days without a reply from the client (a
+  setting, off by default); a later reply opens the ticket again.
 - Ticket reply templates for the team (a setting; inserted into the reply with one click).
 - Files on tickets (screenshots, logs; 5 MB each, served as downloads only).
 - The admin can set a running service's price and next due date by hand (a negotiated price, a

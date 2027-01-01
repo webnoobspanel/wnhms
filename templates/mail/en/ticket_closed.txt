@@ -1,0 +1,9 @@
+[Ticket #{{ id }}] {{ subject }}: closed
+
+Hello,
+
+we have not heard from you on this ticket for {{ days }} days, so it was closed. If the matter is not settled, simply reply there and the ticket is open again:
+
+{{ base_url }}/tickets/{{ id }}
+
+{{ site }}

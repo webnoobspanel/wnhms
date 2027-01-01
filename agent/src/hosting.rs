@@ -134,15 +134,23 @@ impl<'a> Account<'a> {
                 format!(
                     "    location ~ \\.php$ {{\n        try_files $uri =404;\n        include fastcgi_params;\n        \
                      fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n        \
+                     fastcgi_param PHP_VALUE \"upload_max_filesize={mb}M\npost_max_size={mb}M\";\n        \
                      fastcgi_pass unix:{};\n    }}\n",
-                    self.socket
+                    self.socket,
+                    mb = UPLOAD_MB
                 )
             } else {
                 // Without PHP, never hand out script sources as downloads.
                 "    location ~ \\.php$ { return 404; }\n".to_owned()
             };
+            // An address that is no file goes to the site's index.php, as WordPress, Laravel and
+            // the like expect for their own addresses; without one it is a 404 as before.
+            let fallback = if self.php() { "/index.php?$args" } else { "=404" };
             format!(
-                "    root {}/public;\n    index index.php index.html;\n    location / {{ try_files $uri $uri/ =404; }}\n{php}",
+                "    root {}/public;\n    index index.php index.html;\n    client_max_body_size {UPLOAD_MB}m;\n    \
+                 # Hidden files (.env, .git, .htpasswd) hold passwords and sources; only .well-known is public.\n    \
+                 location ~ /\\.(?!well-known/) {{ return 404; }}\n    \
+                 location / {{ try_files $uri $uri/ {fallback}; }}\n{php}",
                 self.home
             )
         };
@@ -201,6 +209,11 @@ impl<'a> Account<'a> {
         Ok(())
     }
 }
+
+/// The largest upload a site takes, in megabytes. nginx alone stops at 1, PHP at 2: too little
+/// for a photo or a plugin.
+// shortcut: one size for every account, make it a product setting when a plan needs more.
+const UPLOAD_MB: u32 = 64;
 
 /// Lowercases and checks a host name. Strict on purpose: the result is written into nginx config.
 pub fn valid_domain(input: &str) -> Result<String> {
@@ -358,6 +371,28 @@ pub fn retry_certificates(sys: &mut impl System, cfg: &Config) -> Result<()> {
         let aliases = acct.aliases(sys, domain);
         if acct.certificate(sys, domain, &aliases, false)? {
             acct.publish_site(sys, domain, false)?;
+        }
+    }
+    Ok(())
+}
+
+/// Rewrites every site whose configuration is not what this version writes (after an update of
+/// the agent), suspended ones as suspended. Run at start.
+pub fn refresh_sites(sys: &mut impl System, cfg: &Config) -> Result<()> {
+    // `publish` removes a vhost nginx rejects; with nginx broken beforehand that would be every site.
+    sys.run("nginx", &["-t"], "").context("nginx rejects its configuration as it is; no site was rewritten")?;
+    for name in sys.list(&cfg.nginx_dir) {
+        let id = name.strip_prefix("webnoobs-wn").and_then(|n| n.strip_suffix(".conf")).and_then(|n| n.parse().ok());
+        let (Some(id), Some(conf)) = (id, sys.read(&format!("{}/{name}", cfg.nginx_dir))) else { continue };
+        let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { continue };
+        let suspended = conf.contains("return 503");
+        if acct.site(sys, domain, suspended) == conf {
+            continue;
+        }
+        if let Err(e) = acct.publish_site(sys, domain, suspended) {
+            // The site keeps running on what it had.
+            sys.write(&acct.vhost, &conf)?;
+            eprintln!("site {domain} keeps its old configuration: {e:#}");
         }
     }
     Ok(())
@@ -805,6 +840,9 @@ pub mod tests {
         assert!(vhost.contains("server_name example.org www.example.org;"));
         assert!(vhost.contains("root /var/www/wn7/public;"));
         assert!(vhost.contains("fastcgi_pass unix:/run/php/webnoobs-wn7.sock;"));
+        assert!(vhost.contains("client_max_body_size 64m;") && vhost.contains("upload_max_filesize=64M\npost_max_size=64M\";"));
+        assert!(vhost.contains("location / { try_files $uri $uri/ /index.php?$args; }"));
+        assert!(vhost.contains("location ~ /\\.(?!well-known/) { return 404; }\n    location / {"));
         let pool = &sys.files[POOL];
         assert!(pool.contains("user = wn7") && pool.contains("open_basedir] = /var/www/wn7:/tmp"));
         assert!(sys.files.contains_key("/var/www/wn7/public/index.html"));
@@ -919,6 +957,33 @@ pub mod tests {
         order.config = json!({});
         assert!(apply(&mut sys, &cfg, Action::Change, &order).unwrap().unwrap().get("Disk space").is_none());
         assert_eq!(sys.log.last().unwrap(), "setquota -u wn7 0 0 0 0 /var/www");
+    }
+
+    #[test]
+    fn sites_of_an_older_agent_are_rewritten_at_start() {
+        let (mut sys, cfg) = (Fake::default(), config());
+        apply(&mut sys, &cfg, Action::Create, &svc(7, "example.org")).unwrap();
+        apply(&mut sys, &cfg, Action::Create, &svc(8, "other.org")).unwrap();
+        apply(&mut sys, &cfg, Action::Suspend, &svc(8, "other.org")).unwrap();
+        let (now7, now8) = (sys.files[VHOST].clone(), sys.files[&VHOST.replace("wn7", "wn8")].clone());
+        let before = sys.log.len();
+        refresh_sites(&mut sys, &cfg).unwrap();
+        assert_eq!(sys.log[before..], ["nginx -t"], "nothing to rewrite");
+
+        // What an older agent wrote: no upload size, another head line.
+        let (old7, old8) = (now7.replace("    client_max_body_size 64m;\n", ""), now8.replace("Changes are overwritten.", "Old."));
+        assert!(old7 != now7 && old8 != now8);
+        sys.files.insert(VHOST.into(), old7.clone());
+        sys.files.insert(VHOST.replace("wn7", "wn8"), old8);
+        refresh_sites(&mut sys, &cfg).unwrap();
+        assert_eq!(sys.files[VHOST], now7);
+        assert_eq!(sys.files[&VHOST.replace("wn7", "wn8")], now8, "a suspended site stays suspended");
+
+        // With nginx broken already, nothing is touched (a rejected vhost would be removed).
+        sys.files.insert(VHOST.into(), old7.clone());
+        sys.nginx_broken = true;
+        assert!(refresh_sites(&mut sys, &cfg).is_err());
+        assert_eq!(sys.files[VHOST], old7);
     }
 
     #[test]

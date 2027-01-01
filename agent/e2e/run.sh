@@ -55,6 +55,19 @@ created=$(call create 7 example.org)
 expect "create" "$created" '"User":"wn7"'
 expect "site is served over HTTPS" "$(site example.org /; cat /tmp/out)" "coming soon"
 expect "HTTP redirects to HTTPS" "$(plain example.org /)" "301"
+expect "an address that is no file is a 404 without an index.php" "$(site example.org /blog/hello)" "404"
+echo '<?php echo "front:" . $_SERVER["REQUEST_URI"] . ":" . ($_FILES["f"]["size"] ?? "-");' > /var/www/wn7/public/front.php
+mv /var/www/wn7/public/front.php /var/www/wn7/public/index.php && chown wn7:wn7 /var/www/wn7/public/index.php
+expect "with one, a CMS's own addresses reach it" "$(site example.org '/blog/hello?x=1'; cat /tmp/out)" "front:/blog/hello?x=1:-"
+head -c 3000000 /dev/zero > /tmp/big
+expect "a 3 MB upload arrives" "$(sleep 1; curl -sk --resolve example.org:443:127.0.0.1 -F f=@/tmp/big https://example.org/index.php)" "front:/index.php:3000000"
+rm /var/www/wn7/public/index.php /tmp/big
+mkdir -p /var/www/wn7/public/.git /var/www/wn7/public/.well-known
+echo "DB_PASSWORD=x" | tee /var/www/wn7/public/.env /var/www/wn7/public/.git/config /var/www/wn7/public/.well-known/security.txt > /var/www/wn7/public/.hidden.php
+chown -R wn7:wn7 /var/www/wn7/public
+for hidden in /.env /.git/config /.hidden.php; do expect "hidden file $hidden is not handed out" "$(site example.org $hidden)" "404"; done
+expect ".well-known stays public" "$(site example.org /.well-known/security.txt; cat /tmp/out)" "200DB_PASSWORD"
+rm -r /var/www/wn7/public/.env /var/www/wn7/public/.git /var/www/wn7/public/.hidden.php /var/www/wn7/public/.well-known
 expect "certificate is for the domain" "$(openssl x509 -noout -subject -in /etc/letsencrypt/live/example.org/fullchain.pem)" "example.org"
 DBPW=$(field "$created" "Database password")
 expect "database works" "$(db wn7 "$DBPW" wn7)" "db-ok"
@@ -225,6 +238,15 @@ postmap -q example.org hash:/etc/webnoobs-mail/domains >/dev/null && fail "Postf
 expect "the other account's mailbox still works" "$(imap post@other.org "$OPW")" "first mail"
 expect "terminate again is harmless" "$(call terminate 7 '')" "200"
 expect "other account still up" "$(site other.org /)" "200"
+
+# An agent started after an update brings the sites an older one wrote up to date.
+CONF=$(grep -rl "server_name other.org" /etc/nginx | head -1)
+sed -i '/client_max_body_size/d' "$CONF"
+pkill -x webnoobs-agent; sleep 1
+/src/target/release/webnoobs-agent &
+sleep 2
+grep -q "client_max_body_size" "$CONF" && echo "ok: a restarted agent rewrites an older site" || fail "the restarted agent left the old configuration in $CONF"
+expect "and the site is still served" "$(site other.org /)" "200"
 
 if [ -n "${QUOTA_FILESYSTEM:-}" ]; then
     # Disk quota: the plan's limit holds, and a plan change moves it.

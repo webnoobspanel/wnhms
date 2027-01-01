@@ -46,6 +46,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/products/{id}/options/{option}/toggle", post(option_toggle))
         .route("/admin/settings", get(settings_form).post(settings_save))
         .route("/admin/emails", get(email_list).post(email_clients))
+        .route("/admin/emails/retry", post(email_retry))
         .route("/admin/promos", get(promo_list).post(promo_new))
         .route("/admin/promos/{code}/toggle", post(promo_toggle))
         .route("/admin/reports", get(reports))
@@ -91,6 +92,7 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
         pending_services => stats.4, open_tickets => stats.5, clients => stats.6, queued_mails => stats.7,
         open_cancellations => stats.8, stuck_events => stats.9,
         two_factor => sqlx::query_scalar::<_, bool>("SELECT totp_secret != '' FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?,
+        failed_mails => sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails WHERE sent_at IS NULL AND attempts >= ?").bind(mail::MAX_ATTEMPTS).fetch_one(&app.db).await?,
     };
     render(&app, "admin/overview.html", Some(&user), ctx).await
 }
@@ -880,6 +882,13 @@ async fn email_clients(State(app): State<App>, Admin(user): Admin, Form(form): F
     .execute(&app.db)
     .await?;
     crate::log(&app.db, Some(user.id), &logf("Mail to {} clients queued: {}", &[&queued.rows_affected().to_string(), subject])).await?;
+    redirect("/admin/emails")
+}
+
+/// After the mail server was down or misconfigured: the mails that were given up on get their attempts back.
+async fn email_retry(State(app): State<App>, Admin(user): Admin) -> Page {
+    let again = sqlx::query("UPDATE emails SET attempts = 0 WHERE sent_at IS NULL AND attempts >= ?").bind(mail::MAX_ATTEMPTS).execute(&app.db).await?;
+    crate::log(&app.db, Some(user.id), &logf("Failed mails are tried again: {}", &[&again.rows_affected().to_string()])).await?;
     redirect("/admin/emails")
 }
 

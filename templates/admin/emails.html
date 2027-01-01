@@ -2,6 +2,7 @@
 {% block admin %}
 <h1>{{ _("Emails") }}</h1>
 <p class="muted">{{ _("The latest 100. After 5 failed attempts a mail is no longer sent.") }}</p>
+<form method="post" action="/admin/emails/retry"><p class="actions"><button class="quiet">{{ _("Try the failed mails again") }}</button></p></form>
 <table>
   <tr><th>{{ _("To") }}</th><th>{{ _("Subject") }}</th><th>{{ _("Created") }}</th><th>{{ _("Sent") }}</th><th>{{ _("Error") }}</th></tr>
   {% for to, subject, created_at, sent_at, attempts, last_error in emails %}

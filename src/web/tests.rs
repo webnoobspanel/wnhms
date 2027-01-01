@@ -214,9 +214,10 @@ async fn full_journey() {
     assert!(!client.page(&format!("/tickets/{ticket}")).await.contains("/assign"), "clients do not see who has it");
     admin.post(&format!("/admin/tickets/{ticket}/assign"), "").await;
     let (taken, listed) = (admin.page(&format!("/tickets/{ticket}")).await, admin.page("/admin/tickets").await);
-    assert!(taken.contains("Dieses Ticket liegt bei Boss.") && taken.contains("Ticket wieder abgeben") && listed.contains("<td>Boss</td>"), "{taken}");
+    assert!(taken.contains("Dieses Ticket liegt bei Boss.") && taken.contains("Ticket wieder abgeben") && listed.contains("<td>Boss</td>") && listed.contains("Tickets bei mir:"), "{taken}");
     admin.post(&format!("/admin/tickets/{ticket}/assign"), "").await;
     assert!(admin.page(&format!("/tickets/{ticket}")).await.contains("Ich übernehme dieses Ticket"));
+    assert!(!admin.page("/admin/tickets").await.contains("Tickets bei mir:"));
     assert_eq!(admin.status("POST", "/admin/tickets/999/assign").await, StatusCode::NOT_FOUND);
     // An internal note: the team sees it, the client does not, no mail, and the ticket stays answered.
     let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap();

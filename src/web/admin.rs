@@ -250,9 +250,14 @@ async fn service_module(State(app): State<App>, Admin(user): Admin, Path(id): Pa
 
 async fn ticket_list(State(app): State<App>, Staff(user): Staff, Query(q): Query<ListQuery>) -> Page {
     // shortcut: all tickets somebody handles, not only this page's; join it into TICKETS when that gets slow.
+    // What this person took and has not finished, whatever page or filter the list is on.
+    let mine: Vec<(i64, String)> = sqlx::query_as("SELECT id, subject FROM tickets WHERE assigned_to = ? AND status != 'closed' ORDER BY status = 'answered', id LIMIT 30")
+        .bind(user.id)
+        .fetch_all(&app.db)
+        .await?;
     let handlers: HashMap<String, String> =
         sqlx::query_as("SELECT CAST(t.id AS TEXT), u.name FROM tickets t JOIN users u ON u.id = t.assigned_to").fetch_all(&app.db).await?.into_iter().collect();
-    let ctx = context! { list => Serde(list::<Ticket>(&app.db, TICKETS, None, &q).await?), handlers => Serde(handlers) };
+    let ctx = context! { list => Serde(list::<Ticket>(&app.db, TICKETS, None, &q).await?), handlers => Serde(handlers), mine => Serde(mine) };
     render(&app, "admin/tickets.html", Some(&user), ctx).await
 }
 

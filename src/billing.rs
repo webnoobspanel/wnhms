@@ -889,22 +889,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_team_hears_of_manual_work_nobody_on_it_started() {
-        let app = app_with_client().await;
-        sqlx::query("INSERT INTO settings VALUES ('admin_email', 'team@x.de')").execute(&app.db).await.unwrap();
-        sqlx::query("INSERT INTO users (email, name, password_hash, is_admin) VALUES ('boss@b.c', 'Boss', 'x', 1)").execute(&app.db).await.unwrap();
-        let told = "SELECT count(*) FROM emails WHERE to_addr = 'team@x.de' AND body LIKE 'Service #1 (Web S) of a@b.c: %'";
-        let invoice = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
-        mark_paid(&app, invoice, "bank", None).await.unwrap();
-        assert_eq!(count(&app, told).await, 1, "a payment came in");
-        // An admin who clicks the action is there already; the client asking for a password is not.
-        service_action(&app, 1, Action::Suspend, Some(2)).await.unwrap();
-        assert_eq!(count(&app, told).await, 1);
-        service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
-        assert_eq!(count(&app, told).await, 2);
-    }
-
-    #[tokio::test]
     async fn quarterly_and_half_yearly_cycles() {
         let app = app_with_client().await;
         assert!(CYCLES.iter().all(|c| *c == "once" || cycle_step(c).is_some()));
@@ -998,6 +982,22 @@ mod tests {
     }
 
     /// A product pointed at another server later must not send its running services there.
+    #[tokio::test]
+    async fn the_team_hears_of_manual_work_nobody_on_it_started() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('admin_email', 'team@x.de')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO users (email, name, password_hash, is_admin) VALUES ('boss@b.c', 'Boss', 'x', 1)").execute(&app.db).await.unwrap();
+        let told = "SELECT count(*) FROM emails WHERE to_addr = 'team@x.de' AND body LIKE 'Service #1 (Web S) of a@b.c: %'";
+        let invoice = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, invoice, "bank", None).await.unwrap();
+        assert_eq!(count(&app, told).await, 1, "a payment came in");
+        // An admin who clicks the action is there already; the client asking for a password is not.
+        service_action(&app, 1, Action::Suspend, Some(2)).await.unwrap();
+        assert_eq!(count(&app, told).await, 1);
+        service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
+        assert_eq!(count(&app, told).await, 2);
+    }
+
     #[tokio::test]
     async fn a_service_stays_with_the_module_that_created_it() {
         let app = app_with_client().await;

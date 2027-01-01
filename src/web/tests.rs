@@ -266,6 +266,14 @@ async fn full_journey() {
     assert!(admin.page(&format!("/tickets/{ticket}")).await.contains("Ich übernehme dieses Ticket"));
     assert!(!admin.page("/admin/tickets").await.contains("Von mir übernommen:"));
     assert_eq!(admin.status("POST", "/admin/tickets/999/assign").await, StatusCode::NOT_FOUND);
+    // Whoever leaves the team gives their tickets back; a changed password does not.
+    admin.post(&format!("/admin/tickets/{ticket}/assign"), "").await;
+    let with = "SELECT count(*) FROM tickets WHERE assigned_to IS NOT NULL";
+    sqlx::query("UPDATE users SET password_hash = password_hash || '' WHERE id = 1").execute(&app.db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(with).fetch_one(&app.db).await.unwrap(), 1);
+    sqlx::query("UPDATE users SET is_admin = 0 WHERE id = 1").execute(&app.db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(with).fetch_one(&app.db).await.unwrap(), 0);
+    sqlx::query("UPDATE users SET is_admin = 1 WHERE id = 1").execute(&app.db).await.unwrap();
     // An internal note: the team sees it, the client does not, no mail, and the ticket stays answered.
     let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap();
     admin.post("/tickets/1", "body=Kunde+zahlt+nie&internal=1").await;

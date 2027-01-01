@@ -583,6 +583,13 @@ async fn full_journey() {
     assert!(news.contains("Wartung am Sonntag") && news.contains("&lt;b&gt;Kurz") && !news.contains("<b>Kurz"), "{news}");
     assert!(client.page("/dashboard").await.contains("Wartung am Sonntag"));
     assert_eq!(client.send("POST", "/admin/news", "title=x&body=y", None).await.status, StatusCode::FORBIDDEN);
+    // A post can be corrected: the form comes filled, the change shows, a client may not.
+    assert!(admin.page("/admin/news/1").await.contains("value=\"Wartung am Sonntag\""));
+    assert_eq!(client.send("POST", "/admin/news/1", "title=x&body=y", None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(admin.send("POST", "/admin/news/99", "title=x&body=y", Some("http://test")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(admin.post("/admin/news/1", "title=Wartung+am+Montag&body=Von+2+bis+4+Uhr.").await, "/admin/news");
+    assert!(visitor.page("/news").await.contains("Wartung am Montag") && !client.page("/dashboard").await.contains("Wartung am Sonntag"));
+    admin.post("/admin/news/1", "title=Wartung+am+Sonntag&body=Von+2+bis+4+Uhr.").await;
     admin.post("/admin/news/1/delete", "").await;
     assert!(!client.page("/dashboard").await.contains("Wartung am Sonntag"));
     admin.post("/admin/news", "title=Neu&body=Text").await;

@@ -36,6 +36,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/clients/{id}/close", post(client_close))
         .route("/admin/log", get(activity))
         .route("/admin/news", get(news_list).post(news_new))
+        .route("/admin/news/{id}", get(news_edit).post(news_save))
         .route("/admin/news/{id}/delete", post(news_delete))
         .route("/admin/cancellations", get(cancellations))
         .route("/admin/cancellations/{id}/done", post(cancellation_done))
@@ -579,6 +580,25 @@ pub async fn order_for(app: &App, admin: &crate::auth::User, client_id: i64, pro
 async fn news_list(State(app): State<App>, Admin(user): Admin) -> Page {
     let posts: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, title, created_at FROM news ORDER BY id DESC LIMIT 100").fetch_all(&app.db).await?;
     render(&app, "admin/news.html", Some(&user), context! { posts => Serde(posts) }).await
+}
+
+/// The news page with one post in the form, to correct it.
+async fn news_edit(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
+    let edit: (i64, String, String) = sqlx::query_as("SELECT id, title, body FROM news WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    let posts: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, title, created_at FROM news ORDER BY id DESC LIMIT 100").fetch_all(&app.db).await?;
+    render(&app, "admin/news.html", Some(&user), context! { posts => Serde(posts), edit => Serde(edit) }).await
+}
+
+/// Corrects a post. Its date stays, so clients are not pointed to it as new again.
+async fn news_save(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>, Form(form): Form<NewsForm>) -> Page {
+    if form.title.trim().is_empty() || form.body.trim().is_empty() {
+        return Err(bad(tr("Subject and message must not be empty.")));
+    }
+    let done = sqlx::query("UPDATE news SET title = ?, body = ? WHERE id = ?").bind(form.title.trim()).bind(form.body.trim()).bind(id).execute(&app.db).await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::NotFound);
+    }
+    redirect("/admin/news")
 }
 
 #[derive(Deserialize)]

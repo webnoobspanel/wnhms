@@ -102,8 +102,13 @@ async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
         // Reset links carry a token in the URL; never leak URLs to other sites.
         (header::REFERRER_POLICY, "same-origin"),
         (header::CONTENT_SECURITY_POLICY, "default-src 'self'; frame-ancestors 'none'"),
+        // An installation that is reached by HTTPS tells browsers to never try plain HTTP, where
+        // the session cookie (marked Secure) would not be sent anyway and a login could be read.
+        (header::STRICT_TRANSPORT_SECURITY, if app.base_url.starts_with("https://") { "max-age=31536000" } else { "" }),
     ] {
-        res.headers_mut().insert(name, HeaderValue::from_static(value));
+        if !value.is_empty() {
+            res.headers_mut().insert(name, HeaderValue::from_static(value));
+        }
     }
     res
 }
@@ -333,4 +338,15 @@ pub async fn invoices(db: &SqlitePool, s: &Settings, owner: Option<i64>, q: &Lis
         invoice.number = settings::invoice_number(s, invoice.id);
     }
     Ok(listing)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn https_installations_tell_browsers_to_stay_on_https() {
+    use tower::ServiceExt;
+    for (base_url, expected) in [("http://test", None), ("https://billing.example.com", Some("max-age=31536000"))] {
+        let app = App { base_url: base_url.into(), ..crate::test_app().await };
+        let res = router(app).oneshot(axum::http::Request::get("/health").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.headers().get(header::STRICT_TRANSPORT_SECURITY).map(|v| v.to_str().unwrap()), expected, "{base_url}");
+    }
 }

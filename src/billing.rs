@@ -448,7 +448,7 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
         }
     }
     for (service_id, product_id) in upgrades {
-        if let Err(e) = apply_plan(app, service_id, product_id, None).await {
+        if let Err(e) = apply_paid_plan(app, invoice_id, service_id, product_id).await {
             eprintln!("plan change failed: {e:#}");
             crate::log(&app.db, None, &logf("Provisioning failed: {}", &[&format!("{e:#}")])).await?;
         }
@@ -508,6 +508,17 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
     if open > 0 {
         bail!("{}", i18n::tr("Please pay this service's open invoice first, then change the plan."));
     }
+    // A paid change the module refused is still to come (the run retries it): another one now
+    // would be billed from the old plan and then be overwritten by that retry.
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id WHERE i.service_id = ? AND i.upgrade_failed AND v.status = 'paid'",
+    )
+    .bind(service_id)
+    .fetch_one(&app.db)
+    .await?;
+    if waiting > 0 {
+        bail!("{}", i18n::tr("The plan change you paid for is still being set up. Please wait for it, or open a ticket."));
+    }
     // Share of the paid period that is still ahead, in whole days.
     let (user_id, old_name, old_price, next_due, days_left, days_total): (i64, String, i64, String, i64, i64) = sqlx::query_as(
         "SELECT s.user_id, p.name,
@@ -545,6 +556,18 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
     sqlx::query("UPDATE invoice_items SET upgrade_to = ? WHERE invoice_id = ?").bind(product_id).bind(invoice_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Some(invoice_id))
+}
+
+/// A plan change the client has paid for. If the module refuses, the invoice line remembers it
+/// and the billing run tries again: the client must not have to order (and pay) a second time.
+async fn apply_paid_plan(app: &App, invoice_id: i64, service_id: i64, product_id: i64) -> Result<()> {
+    let result = apply_plan(app, service_id, product_id, None).await;
+    sqlx::query("UPDATE invoice_items SET upgrade_failed = ? WHERE invoice_id = ? AND upgrade_to IS NOT NULL")
+        .bind(result.is_err())
+        .bind(invoice_id)
+        .execute(&app.db)
+        .await?;
+    result
 }
 
 /// Keeps seller and buyer on a closed invoice as they are now; later profile or company changes
@@ -693,6 +716,34 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     .await?;
     for invoice_id in stale {
         cancel_invoice(app, invoice_id, None).await?;
+    }
+
+    // A paid plan change the module refused (it was down, say) is tried again. Not once the money
+    // went back or the service no longer runs.
+    let refused: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT i.invoice_id, i.service_id, i.upgrade_to FROM invoice_items i
+         JOIN invoices v ON v.id = i.invoice_id JOIN services s ON s.id = i.service_id
+         WHERE i.upgrade_failed AND v.status = 'paid' AND s.status = 'active'",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for (invoice_id, service_id, product_id) in refused {
+        if let Err(e) = apply_paid_plan(app, invoice_id, service_id, product_id).await {
+            eprintln!("paid plan change of service {service_id}: still failing: {e:#}");
+        }
+    }
+    // The same for a paid order the module could not set up: a service is pending after its
+    // payment only if that failed (modules must take a repeated create, see docs/plugins.md).
+    let unserved: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT s.id FROM services s JOIN invoice_items i ON i.service_id = s.id AND i.upgrade_to IS NULL
+         JOIN invoices v ON v.id = i.invoice_id WHERE s.status = 'pending' AND v.status = 'paid'",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for service_id in unserved {
+        if let Err(e) = service_action(app, service_id, Action::Create, None).await {
+            eprintln!("paid order, service {service_id}: still failing: {e:#}");
+        }
     }
 
     // 1. Invoice upcoming renewals. Not while an upgrade is waiting for payment: the renewal's

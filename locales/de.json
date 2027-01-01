@@ -240,6 +240,7 @@
  "No.": "Nr.",
  "Not changed: the service needs to be running, without an open invoice, and the date a valid one.": "Nicht geändert: Der Dienst muss laufen, ohne offene Rechnung, und das Datum muss gültig sein.",
  "Not found": "Nicht gefunden",
+ "Not started yet: the service starts once its invoice is paid. If it is paid already, we are setting it up and write to you when it is ready.": "Noch nicht gestartet: Der Dienst startet, sobald seine Rechnung bezahlt ist. Ist sie schon bezahlt, richten wir ihn gerade ein und melden uns, wenn er bereit ist.",
  "Note (e.g. bank transfer of 12 March)": "Vermerk (z. B. Überweisung vom 12. März)",
  "Notes": "Notizen",
  "Notes of the team (not shown to the client, but part of their data export)": "Notizen des Teams (dem Kunden nicht angezeigt, aber Teil seines Datenexports)",

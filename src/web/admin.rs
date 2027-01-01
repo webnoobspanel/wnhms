@@ -26,6 +26,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/invoices/{id}/refund", post(invoice_refund))
         .route("/admin/invoices/{id}/refund-part", post(invoice_refund_part))
         .route("/admin/services", get(service_list))
+        .route("/admin/services/{id}/access", post(service_access))
         .route("/admin/services/{id}/billing", post(service_billing))
         .route("/admin/services/{id}/grace", post(service_grace))
         .route("/admin/services/{id}/module", post(service_module))
@@ -252,6 +253,35 @@ async fn service_action(State(app): State<App>, Admin(user): Admin, Path((id, ac
     let action = Action::parse(&action).ok_or(Error::NotFound)?;
     // Module failures (wrong state, unreachable server) are the admin's to read, not a 500.
     billing::service_action(&app, id, action, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))?;
+    redirect(&format!("/services/{id}"))
+}
+
+#[derive(Deserialize)]
+struct ServiceAccess {
+    access: String,
+}
+
+/// What the client needs to use a service the team set up by hand (address, user, password):
+/// shown on the service page like the data a module hands out.
+async fn service_access(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ServiceAccess>) -> Page {
+    let lines: Option<serde_json::Map<String, serde_json::Value>> = form
+        .access
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.split_once(':').map(|(key, value)| (key.trim().to_owned(), value.trim().into())))
+        .collect();
+    // A key with "_" in front is the module's own, like the list of actions it offers.
+    let data = lines.filter(|d| form.access.len() <= 2000 && d.keys().all(|key| !key.is_empty() && !key.starts_with('_')));
+    let data = data.ok_or_else(|| bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")))?;
+    let changed = sqlx::query("UPDATE services SET data = ? WHERE id = ? AND module = 'manual'")
+        .bind(serde_json::Value::Object(data).to_string())
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    if changed.rows_affected() == 0 {
+        return Err(bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")));
+    }
+    crate::log(&app.db, Some(user.id), &logf("Access details of service #{} written by hand", &[&id.to_string()])).await?;
     redirect(&format!("/services/{id}"))
 }
 

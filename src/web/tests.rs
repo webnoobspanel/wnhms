@@ -420,6 +420,8 @@ async fn full_journey() {
     assert!(mail.contains("per SEPA-Lastschrift") && mail.contains("DE98ZZZ09999999999"), "{mail}");
     let page = client.page(&debit).await;
     assert!(page.contains("per SEPA-Lastschrift vom Konto DE89 … 3000") && !page.contains("Bezahlen per") && !page.contains("Mit Guthaben bezahlen"));
+    // "SEPA-Lastschrift": the PDF says it too, so nobody transfers what is collected anyway.
+    assert!(client.page(&format!("{debit}/pdf")).await.contains("534550412D4C617374736368726966"));
     assert!(admin.page("/admin/sepa").await.contains("Wartet auf Einzug"));
     assert_eq!(admin.send("POST", "/admin/sepa", "collect_on=2020-01-01", None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(client.send("POST", "/admin/sepa", "collect_on=2999-01-01", None).await.status, StatusCode::FORBIDDEN);
@@ -825,9 +827,20 @@ async fn saved_payment_method_pays_due_invoices() {
     assert!(mail.contains("gespeicherten Zahlungsmittel"), "{mail}");
     crate::billing::run(&app, "2026-01-14").await.unwrap();
     assert_eq!(status(second).await.0, "unpaid");
+    // Page and PDF ("Zahlungsmittel") say so too, while the charge is still to come.
+    assert!(kim.page(&format!("/invoices/{second}")).await.contains("buchen wir am F\u{e4}lligkeitstag"));
+    assert!(kim.page(&format!("/invoices/{second}/pdf")).await.contains("5A61686C756E67736D697474656C"));
+    // With a mandate on file the billing run leaves the card alone, so nothing is announced.
+    sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'Kim')").execute(&app.db).await.unwrap();
+    assert!(kim.page(&format!("/invoices/{second}")).await.contains("buchen wir am F\u{e4}lligkeitstag"), "a mandate counts only while direct debit is set up");
+    sqlx::query("INSERT INTO settings VALUES ('sepa_creditor_id', 'DE98ZZZ09999999999'), ('sepa_iban', 'DE02120300000000202051')").execute(&app.db).await.unwrap();
+    assert!(!kim.page(&format!("/invoices/{second}")).await.contains("buchen wir am F\u{e4}lligkeitstag"));
+    sqlx::query("DELETE FROM mandates").execute(&app.db).await.unwrap();
+    sqlx::query("DELETE FROM settings WHERE key LIKE 'sepa_%'").execute(&app.db).await.unwrap();
     crate::billing::run(&app, "2026-01-15").await.unwrap();
     assert_eq!(status(second).await, ("paid".into(), Some("stripe".into())));
     assert_eq!(last(), format!("intent webnoobs-invoice-{second} cus_1 pm_1 true {second}"));
+    assert!(!kim.page(&format!("/invoices/{second}")).await.contains("buchen wir am F\u{e4}lligkeitstag"));
     crate::billing::run(&app, "2026-01-16").await.unwrap();
     assert_eq!(calls.lock().unwrap().iter().filter(|c| c.starts_with("intent")).count(), 1);
 

@@ -260,6 +260,8 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
         // 1900 -> "19", 750 -> "7,5"
         tax_percent => format!("{}", invoice.tax_rate_bp as f64 / 100.0).replace('.', ","),
         invoice => Serde(invoice),
+        debit => collected(app, s, invoice).await?,
+        charged => charged(app, invoice).await?,
         items => Serde(items),
         buyer => Serde(buyer),
         refs,
@@ -273,16 +275,35 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
     })
 }
 
+/// The mandate (reference, masked IBAN, date) an open invoice is collected with, if it is.
+async fn collected(app: &App, s: &settings::Settings, invoice: &Invoice) -> Result<Option<(String, String, String)>, sqlx::Error> {
+    match (invoice.status.as_str(), invoice.sepa_file_id) {
+        ("unpaid", None | Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(app, s, invoice.user_id).await,
+        _ => Ok(None),
+    }
+}
+
+/// Whether the billing run will charge this open invoice to a saved payment method (its rule:
+/// once, on the due date, and not what a direct debit collects).
+async fn charged(app: &App, invoice: &Invoice) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND u.pay_customer != ''
+           AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))
+         FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?",
+    )
+    .bind(invoice.id)
+    .fetch_one(&app.db)
+    .await
+}
+
 async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
     let s = settings::load(&app.db).await?;
     let invoice = load_invoice(&app, &user, id).await?;
     let doc = invoice_doc(&app, &s, &invoice).await?;
     let ictx = billing::invoice_ctx(&app, &s, invoice.id, i18n::current()).await?;
     // An invoice that is collected by direct debit offers no other way to pay, or it gets paid twice.
-    let debit = match (invoice.status.as_str(), invoice.sepa_file_id) {
-        ("unpaid", None | Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(&app, &s, invoice.user_id).await?,
-        _ => None,
-    };
+    let debit = collected(&app, &s, &invoice).await?;
     let gateways: Vec<PayOption> = if invoice.status == "unpaid" && debit.is_none() {
         app.plugins
             .gateways

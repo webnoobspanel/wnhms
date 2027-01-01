@@ -6,6 +6,10 @@ domain and, optionally, a PHP-FPM pool running as that user, a MariaDB/MySQL dat
 Let's Encrypt certificate and mailboxes. It speaks the HTTP module protocol
 (`docs/plugins.md`) and keeps no state of its own.
 
+A site takes uploads up to 64 MB. With PHP, an address that is no file goes to the site's
+`public/index.php` (what WordPress, Laravel and the like need for their own addresses); without an
+`index.php` it is a 404.
+
 | Action | Effect |
 |---|---|
 | create | user, directory, vhost, PHP pool, database, certificate; returns the logins and the SFTP address |

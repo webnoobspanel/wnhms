@@ -160,7 +160,7 @@ async fn full_journey() {
     for path in ["/admin/invoices/1/paid", "/admin/services/1/create", "/admin/run", "/admin/settings"] {
         assert_eq!(client.status("POST", path).await, StatusCode::FORBIDDEN, "{path}");
     }
-    for path in ["/admin", "/admin/invoices", "/admin/clients/1", "/admin/settings", "/admin/emails"] {
+    for path in ["/admin", "/admin/invoices", "/admin/clients/1", "/admin/settings", "/admin/emails", "/admin/events"] {
         assert_eq!(client.status("GET", path).await, StatusCode::FORBIDDEN, "{path}");
     }
 
@@ -636,6 +636,10 @@ async fn full_journey() {
     assert!(!client.page("/profile").await.contains("DE89 … 3000"));
 
     // A service message goes to every client with a running service, not to the others.
+    sqlx::query("INSERT INTO events (event, data, tries) VALUES ('ticket.created', '{\"ticket_id\":1}', 3)").execute(&app.db).await.unwrap();
+    let events = admin.page("/admin/events").await;
+    assert!(events.contains("Webhook-Ereignisse") && events.contains("ticket.created") && events.contains("Versuche: 3"), "{events}");
+    sqlx::query("DELETE FROM events WHERE tries = 3").execute(&app.db).await.unwrap();
     admin.post("/admin/emails", "subject=Wartung+am+Sonntag&body=Kurz+offline.").await;
     let to: Vec<String> = sqlx::query_scalar("SELECT to_addr FROM emails WHERE subject = 'Wartung am Sonntag' ORDER BY to_addr").fetch_all(&app.db).await.unwrap();
     assert_eq!(to, ["kim@x.de"]);

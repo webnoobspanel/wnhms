@@ -771,7 +771,8 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     let abandoned = if terminate_days > 0 {
         ids(
             app,
-            "SELECT DISTINCT s.id FROM services s
+            // Not what the team holds: data in a dispute or an abuse case is not deleted by a timer.
+            "SELECT DISTINCT s.id FROM (SELECT * FROM services WHERE NOT held) s
              JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id
              WHERE s.status = 'suspended' AND v.status = 'unpaid' AND v.due_date < date(?1, ?2)",
             today,
@@ -1048,6 +1049,23 @@ mod tests {
         assert_eq!(service(&app).await.0, "suspended");
         mark_paid(&app, 3, "bank", None).await.unwrap();
         assert_eq!(service(&app).await.0, "active");
+    }
+
+    #[tokio::test]
+    async fn what_the_team_holds_is_not_terminated_by_the_run() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('terminate_days', '30')").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        run(&app, "2026-01-20").await.unwrap(); // renewal invoice, never paid
+        service_action(&app, 1, Action::Suspend, Some(1)).await.unwrap();
+        run(&app, "2026-06-01").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended", "held: the data stays");
+        // Released and suspended again for the money, the timer applies as for everyone.
+        service_action(&app, 1, Action::Unsuspend, Some(1)).await.unwrap();
+        run(&app, "2026-06-01").await.unwrap();
+        run(&app, "2026-06-01").await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
     }
 
     #[tokio::test]

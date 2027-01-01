@@ -719,6 +719,11 @@ async fn full_journey() {
     assert_eq!(laptop.send("POST", "/admin/clients/2/login-as", "", None).await.status, StatusCode::FORBIDDEN, "a client cannot");
     assert_eq!(admin.send("POST", "/admin/clients/1/login-as", "", None).await.status, StatusCode::BAD_REQUEST, "not as a team member");
     assert_eq!(admin.send("POST", "/admin/clients/999/login-as", "", None).await.status, StatusCode::NOT_FOUND);
+    // A closed account ('' = no password) is nobody's to act for.
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
+    sqlx::query("UPDATE users SET password_hash = '' WHERE id = 2").execute(&app.db).await.unwrap();
+    assert!(admin.send("POST", "/admin/clients/2/login-as", "", None).await.body.contains("Konto ist geschlossen"));
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = 2").bind(hash).execute(&app.db).await.unwrap();
     let old_cookie = admin.cookie.clone();
     assert!(admin.page("/admin/clients/2").await.contains("/admin/clients/2/login-as"));
     assert_eq!(admin.post("/admin/clients/2/login-as", "").await, "/dashboard");

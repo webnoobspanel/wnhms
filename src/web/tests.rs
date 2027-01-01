@@ -943,6 +943,25 @@ async fn full_journey() {
     assert_eq!(client.status("GET", &format!("{with_option}/xml")).await, StatusCode::BAD_REQUEST);
     assert!(admin.page(&with_option).await.contains("Für eine E-Rechnung fehlen Angaben") && !client.page(&with_option).await.contains("E-Rechnung"));
     assert_eq!(stranger.status("GET", "/invoices/1/xml").await, StatusCode::NOT_FOUND);
+    // The same for every address of a service, an invoice or a ticket, read from the source so
+    // that a new one is covered too: what belongs to Kim gives a stranger nothing, with GET or POST.
+    let source = std::fs::read_to_string("src/web/client.rs").unwrap();
+    let mut swept = 0;
+    for (table, prefix) in [("services", "/services/{id}"), ("invoices", "/invoices/{id}"), ("tickets", "/tickets/{id}")] {
+        let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT id FROM {table} WHERE user_id = 2"))).fetch_all(&app.db).await.unwrap();
+        assert!(!ids.is_empty(), "{table}");
+        for route in source.split(".route(\"").skip(1).map(|rest| rest.split('"').next().unwrap()).filter(|route| route.starts_with(prefix)) {
+            for id in &ids {
+                let path: String = route.replacen("{id}", &id.to_string(), 1).split('/').map(|part| if part.starts_with('{') { "1" } else { part }).collect::<Vec<_>>().join("/");
+                for method in ["GET", "POST"] {
+                    let reply = stranger.send(method, &path, "", Some("http://test")).await;
+                    assert!(reply.status != StatusCode::OK && reply.status != StatusCode::SEE_OTHER, "stranger: {method} {path} -> {}", reply.status);
+                    swept += 1;
+                }
+            }
+        }
+    }
+    assert!(swept > 20, "the addresses were not found");
     let attached: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE invoice_id IS NOT NULL AND subject LIKE 'Neue Rechnung%'").fetch_one(&app.db).await.unwrap();
     assert!(attached > 0);
 

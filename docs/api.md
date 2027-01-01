@@ -41,6 +41,10 @@ cents (`total_cents`), dates are ISO text (`2026-01-31`). Invoices carry the pri
 | `POST /api/v1/invoices/45/refund` | The same for a paid invoice. A Stripe payment is sent back by Stripe; other money you send back yourself |
 | `POST /api/v1/services/7/suspend` | Runs a service action through its module: `create`, `suspend`, `unsuspend`, `terminate`, `password` |
 
+A `suspend` sent here counts as set by the team, like the button on the admin page: a payment
+does not lift it and the billing run does not end the service; only `unsuspend` (or `terminate`)
+does. Do not use it to suspend for unpaid invoices: the billing run does that itself.
+
 Example:
 
     curl -H "Authorization: Bearer $TOKEN" https://billing.example.com/api/v1/invoices?status=unpaid

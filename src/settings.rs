@@ -60,6 +60,7 @@ pub const DEFS: &[Def] = &[
     def("http_modules", key("HTTP modules, one per line: name url secret (product module: http:name)"), "", Kind::Area),
     def("hook_url", key("Event webhook: URL that is told what happens (empty = off)"), "", Kind::Text),
     def("hook_secret", key("Event webhook: secret that signs the calls"), "", Kind::Secret),
+    def("mail_keep_days", key("Delete sent mails after this many days (0 = keep them)"), "0", Kind::Text),
     def("stripe_secret_key", key("Stripe secret key (empty = Stripe off)"), "", Kind::Secret),
     def("stripe_webhook_secret", key("Stripe webhook signing secret"), "", Kind::Secret),
 ];

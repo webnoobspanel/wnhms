@@ -13,4 +13,7 @@
   <tr><td colspan="4">{{ _("No events yet. They are only kept while an event webhook is set.") }}</td></tr>
   {% endfor %}
 </table>
+{% if events|selectattr(4, "none")|list %}
+<form method="post" action="/admin/events"><p class="actions"><button class="quiet">{{ _("Send the waiting events again now") }}</button></p></form>
+{% endif %}
 {% endblock %}

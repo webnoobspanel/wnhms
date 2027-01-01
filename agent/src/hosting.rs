@@ -134,15 +134,21 @@ impl<'a> Account<'a> {
                 format!(
                     "    location ~ \\.php$ {{\n        try_files $uri =404;\n        include fastcgi_params;\n        \
                      fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n        \
+                     fastcgi_param PHP_VALUE \"upload_max_filesize={mb}M\npost_max_size={mb}M\";\n        \
                      fastcgi_pass unix:{};\n    }}\n",
-                    self.socket
+                    self.socket,
+                    mb = UPLOAD_MB
                 )
             } else {
                 // Without PHP, never hand out script sources as downloads.
                 "    location ~ \\.php$ { return 404; }\n".to_owned()
             };
+            // An address that is no file goes to the site's index.php, as WordPress, Laravel and
+            // the like expect for their own addresses; without one it is a 404 as before.
+            let fallback = if self.php() { "/index.php?$args" } else { "=404" };
             format!(
-                "    root {}/public;\n    index index.php index.html;\n    location / {{ try_files $uri $uri/ =404; }}\n{php}",
+                "    root {}/public;\n    index index.php index.html;\n    client_max_body_size {UPLOAD_MB}m;\n    \
+                 location / {{ try_files $uri $uri/ {fallback}; }}\n{php}",
                 self.home
             )
         };
@@ -201,6 +207,11 @@ impl<'a> Account<'a> {
         Ok(())
     }
 }
+
+/// The largest upload a site takes, in megabytes. nginx alone stops at 1, PHP at 2: too little
+/// for a photo or a plugin.
+// shortcut: one size for every account, make it a product setting when a plan needs more.
+const UPLOAD_MB: u32 = 64;
 
 /// Lowercases and checks a host name. Strict on purpose: the result is written into nginx config.
 pub fn valid_domain(input: &str) -> Result<String> {
@@ -805,6 +816,8 @@ pub mod tests {
         assert!(vhost.contains("server_name example.org www.example.org;"));
         assert!(vhost.contains("root /var/www/wn7/public;"));
         assert!(vhost.contains("fastcgi_pass unix:/run/php/webnoobs-wn7.sock;"));
+        assert!(vhost.contains("client_max_body_size 64m;") && vhost.contains("upload_max_filesize=64M\npost_max_size=64M\";"));
+        assert!(vhost.contains("location / { try_files $uri $uri/ /index.php?$args; }"));
         let pool = &sys.files[POOL];
         assert!(pool.contains("user = wn7") && pool.contains("open_basedir] = /var/www/wn7:/tmp"));
         assert!(sys.files.contains_key("/var/www/wn7/public/index.html"));

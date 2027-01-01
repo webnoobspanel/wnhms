@@ -55,6 +55,13 @@ created=$(call create 7 example.org)
 expect "create" "$created" '"User":"wn7"'
 expect "site is served over HTTPS" "$(site example.org /; cat /tmp/out)" "coming soon"
 expect "HTTP redirects to HTTPS" "$(plain example.org /)" "301"
+expect "an address that is no file is a 404 without an index.php" "$(site example.org /blog/hello)" "404"
+echo '<?php echo "front:" . $_SERVER["REQUEST_URI"] . ":" . ($_FILES["f"]["size"] ?? "-");' > /var/www/wn7/public/front.php
+mv /var/www/wn7/public/front.php /var/www/wn7/public/index.php && chown wn7:wn7 /var/www/wn7/public/index.php
+expect "with one, a CMS's own addresses reach it" "$(site example.org '/blog/hello?x=1'; cat /tmp/out)" "front:/blog/hello?x=1:-"
+head -c 3000000 /dev/zero > /tmp/big
+expect "a 3 MB upload arrives" "$(sleep 1; curl -sk --resolve example.org:443:127.0.0.1 -F f=@/tmp/big https://example.org/index.php)" "front:/index.php:3000000"
+rm /var/www/wn7/public/index.php /tmp/big
 expect "certificate is for the domain" "$(openssl x509 -noout -subject -in /etc/letsencrypt/live/example.org/fullchain.pem)" "example.org"
 DBPW=$(field "$created" "Database password")
 expect "database works" "$(db wn7 "$DBPW" wn7)" "db-ok"

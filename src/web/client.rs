@@ -56,6 +56,11 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
         tickets => Serde(tickets),
         must_verify => auth::must_verify(&app, &user).await?,
         credit_cents => billing::credit_balance(&app.db, user.id).await?,
+        // All of them, not only the ones on this page of the list.
+        unpaid_cents => sqlx::query_scalar::<_, i64>("SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE user_id = ? AND status = 'unpaid'")
+            .bind(user.id)
+            .fetch_one(&app.db)
+            .await?,
         // What is new in the last two weeks is pointed out here.
         news => sqlx::query_scalar::<_, String>("SELECT title FROM news WHERE created_at > datetime('now', '-14 days') ORDER BY id DESC LIMIT 1")
             .fetch_optional(&app.db)

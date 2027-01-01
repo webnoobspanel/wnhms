@@ -26,6 +26,7 @@
 </table>
 
 <h2>{{ _("Invoices") }}</h2>
+{% if unpaid_cents %}<p>{{ _("Unpaid in total: {}", unpaid_cents|money) }}</p>{% endif %}
 <table>
   <tr><th>{{ _("No.") }}</th><th>{{ _("Status") }}</th><th>{{ _("Due") }}</th><th class="num">{{ _("Amount") }}</th></tr>
   {% for v in invoices.rows %}

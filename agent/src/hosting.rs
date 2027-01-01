@@ -376,6 +376,28 @@ pub fn retry_certificates(sys: &mut impl System, cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Rewrites every site whose configuration is not what this version writes (after an update of
+/// the agent), suspended ones as suspended. Run at start.
+pub fn refresh_sites(sys: &mut impl System, cfg: &Config) -> Result<()> {
+    // `publish` removes a vhost nginx rejects; with nginx broken beforehand that would be every site.
+    sys.run("nginx", &["-t"], "").context("nginx rejects its configuration as it is; no site was rewritten")?;
+    for name in sys.list(&cfg.nginx_dir) {
+        let id = name.strip_prefix("webnoobs-wn").and_then(|n| n.strip_suffix(".conf")).and_then(|n| n.parse().ok());
+        let (Some(id), Some(conf)) = (id, sys.read(&format!("{}/{name}", cfg.nginx_dir))) else { continue };
+        let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { continue };
+        let suspended = conf.contains("return 503");
+        if acct.site(sys, domain, suspended) == conf {
+            continue;
+        }
+        if let Err(e) = acct.publish_site(sys, domain, suspended) {
+            // The site keeps running on what it had.
+            sys.write(&acct.vhost, &conf)?;
+            eprintln!("site {domain} keeps its old configuration: {e:#}");
+        }
+    }
+    Ok(())
+}
+
 /// Another account's vhost that already serves this domain, if any.
 fn domain_owner(sys: &mut impl System, acct: &Account, domain: &str) -> Option<String> {
     // Taken means: someone serves the name itself or its www twin.
@@ -935,6 +957,33 @@ pub mod tests {
         order.config = json!({});
         assert!(apply(&mut sys, &cfg, Action::Change, &order).unwrap().unwrap().get("Disk space").is_none());
         assert_eq!(sys.log.last().unwrap(), "setquota -u wn7 0 0 0 0 /var/www");
+    }
+
+    #[test]
+    fn sites_of_an_older_agent_are_rewritten_at_start() {
+        let (mut sys, cfg) = (Fake::default(), config());
+        apply(&mut sys, &cfg, Action::Create, &svc(7, "example.org")).unwrap();
+        apply(&mut sys, &cfg, Action::Create, &svc(8, "other.org")).unwrap();
+        apply(&mut sys, &cfg, Action::Suspend, &svc(8, "other.org")).unwrap();
+        let (now7, now8) = (sys.files[VHOST].clone(), sys.files[&VHOST.replace("wn7", "wn8")].clone());
+        let before = sys.log.len();
+        refresh_sites(&mut sys, &cfg).unwrap();
+        assert_eq!(sys.log[before..], ["nginx -t"], "nothing to rewrite");
+
+        // What an older agent wrote: no upload size, another head line.
+        let (old7, old8) = (now7.replace("    client_max_body_size 64m;\n", ""), now8.replace("Changes are overwritten.", "Old."));
+        assert!(old7 != now7 && old8 != now8);
+        sys.files.insert(VHOST.into(), old7.clone());
+        sys.files.insert(VHOST.replace("wn7", "wn8"), old8);
+        refresh_sites(&mut sys, &cfg).unwrap();
+        assert_eq!(sys.files[VHOST], now7);
+        assert_eq!(sys.files[&VHOST.replace("wn7", "wn8")], now8, "a suspended site stays suspended");
+
+        // With nginx broken already, nothing is touched (a rejected vhost would be removed).
+        sys.files.insert(VHOST.into(), old7.clone());
+        sys.nginx_broken = true;
+        assert!(refresh_sites(&mut sys, &cfg).is_err());
+        assert_eq!(sys.files[VHOST], old7);
     }
 
     #[test]

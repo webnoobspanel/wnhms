@@ -102,8 +102,18 @@ async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
         // Reset links carry a token in the URL; never leak URLs to other sites.
         (header::REFERRER_POLICY, "same-origin"),
         (header::CONTENT_SECURITY_POLICY, "default-src 'self'; frame-ancestors 'none'"),
+        // An installation that is reached by HTTPS tells browsers to never try plain HTTP, where
+        // the session cookie (marked Secure) would not be sent anyway and a login could be read.
+        (header::STRICT_TRANSPORT_SECURITY, if app.base_url.starts_with("https://") { "max-age=31536000" } else { "" }),
     ] {
-        res.headers_mut().insert(name, HeaderValue::from_static(value));
+        if !value.is_empty() {
+            res.headers_mut().insert(name, HeaderValue::from_static(value));
+        }
+    }
+    // Pages show invoices, addresses and passwords: no browser or proxy keeps a copy, so the
+    // back button after a logout shows nothing. Static files say themselves how long they keep.
+    if !res.headers().contains_key(header::CACHE_CONTROL) {
+        res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     res
 }
@@ -333,4 +343,25 @@ pub async fn invoices(db: &SqlitePool, s: &Settings, owner: Option<i64>, q: &Lis
         invoice.number = settings::invoice_number(s, invoice.id);
     }
     Ok(listing)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn https_installations_tell_browsers_to_stay_on_https() {
+    use tower::ServiceExt;
+    for (base_url, expected) in [("http://test", None), ("https://billing.example.com", Some("max-age=31536000"))] {
+        let app = App { base_url: base_url.into(), ..crate::test_app().await };
+        let res = router(app).oneshot(axum::http::Request::get("/health").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.headers().get(header::STRICT_TRANSPORT_SECURITY).map(|v| v.to_str().unwrap()), expected, "{base_url}");
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn pages_are_not_kept_but_static_files_are() {
+    use tower::ServiceExt;
+    for (path, expected) in [("/login", "no-store"), ("/dashboard", "no-store"), ("/static/app.css", "public, max-age=3600")] {
+        let res = router(crate::test_app().await).oneshot(axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.headers()[header::CACHE_CONTROL], expected, "{path}");
+    }
 }

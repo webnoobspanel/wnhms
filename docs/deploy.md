@@ -30,11 +30,20 @@ WantedBy=multi-user.target
 
 `/opt/webnoobs` holds the binary and the three directories. `BASE_URL` must be exactly the
 address browsers use: form posts from anywhere else are refused, and with `https://` the session
-cookie is marked Secure.
+cookie is marked Secure and browsers are told to use HTTPS only for this host for a year
+(`Strict-Transport-Security`). Pages are sent with `Cache-Control: no-store`, so neither the
+browser nor a caching proxy in front keeps invoices or addresses; only `/static/` files are cached.
 
 ## nginx in front
 
 ```
+# Plain HTTP only sends people on to HTTPS; webnoobs then tells their browsers to stay there.
+server {
+    listen 80;
+    server_name billing.example.com;
+    return 301 https://$host$request_uri;
+}
+
 server {
     listen 443 ssl;
     server_name billing.example.com;

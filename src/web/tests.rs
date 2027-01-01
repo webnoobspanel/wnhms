@@ -1221,7 +1221,7 @@ async fn full_journey() {
     let mut mail = Browser::new(&app);
     assert_eq!(mail.send("POST", "/profile", "", Some("http://test")).await.location, "/login");
     assert_eq!(mail.cookie, "", "a form that was sent is not remembered");
-    for next in ["//evil.example", "https:evil.example", "/%5Cevil.example", "/invoices/1?x=1"] {
+    for next in ["//evil.example", "https:evil.example", "/%5Cevil.example", "/invoices/1?x=//evil.example", "/invoices?x=1;Path=/"] {
         mail.cookie = format!("next={next}");
         assert_eq!(mail.post("/login", "email=kim%40x.de&password=thirdsecret123").await, "/dashboard", "{next}");
     }
@@ -1230,6 +1230,10 @@ async fn full_journey() {
     assert_eq!(mail.cookie, "next=/invoices/1");
     assert!(mail.send("POST", "/login", "email=kim%40x.de&password=nope", Some("http://test")).await.body.contains("role=\"alert\""));
     assert_eq!(mail.post("/login", "email=kim%40x.de&password=thirdsecret123").await, "/invoices/1");
+    // A filtered list is remembered with its filter.
+    let mut list = Browser::new(&app);
+    assert_eq!(list.send("GET", "/admin/invoices?status=unpaid&q=RE-1", "", None).await.location, "/login");
+    assert_eq!(list.post("/login", "email=kim%40x.de&password=thirdsecret123").await, "/admin/invoices?status=unpaid&q=RE-1");
     // "Order" in the shop without an account: signing up leads to the order form.
     let mut new = Browser::new(&app);
     assert_eq!(new.send("GET", "/order/1", "", None).await.location, "/login");

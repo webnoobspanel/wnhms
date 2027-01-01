@@ -372,7 +372,7 @@ impl FromRequestParts<App> for User {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Error> {
         // A page that was only asked for is remembered, so the login leads back to it (a link in a mail).
-        let wanted = if parts.method == axum::http::Method::GET { parts.uri.path() } else { "" };
+        let wanted = if parts.method == axum::http::Method::GET { parts.uri.path_and_query().map_or("", |p| p.as_str()) } else { "" };
         current_user(app, &parts.headers).await?.ok_or_else(|| Error::Login(wanted.to_owned()))
     }
 }

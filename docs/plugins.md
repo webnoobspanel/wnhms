@@ -118,6 +118,7 @@ choose a secret. webnoobs then sends each event as a `POST` with a JSON body:
 | Event | `data` |
 |---|---|
 | `client.created` | `client_id` |
+| `client.updated` | `client_id`. Email, name, company, address, VAT id or country changed. The values are not sent; look the client up with `GET /api/v1/clients?q=` |
 | `client.closed` | `client_id`. The account was closed and its personal data removed: delete what you keep about this client |
 | `credit.booked` | `credit_id`, `client_id`, `amount_cents` (positive: the client now has this with you; negative: spent on an invoice or taken back), `invoice_id` (the invoice it paid, else null) |
 | `invoice.created`, `invoice.paid`, `invoice.cancelled` | `invoice_id`, `client_id`, `status`; on `invoice.created` also `cancels` (set on a cancellation document) |

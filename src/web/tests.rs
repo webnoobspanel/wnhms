@@ -298,6 +298,12 @@ async fn full_journey() {
     assert_eq!(unpaid["rows"][0]["total_cents"], 1190);
     let paid = script.send("POST", "/api/v1/invoices/5/paid", "", None).await;
     assert_eq!((paid.status, paid.body.as_str()), (StatusCode::OK, r#"{"id":5,"status":"paid"}"#));
+    // The same through the API, for monitoring: the client reads it, the team's own accounts get none.
+    let opened = script.send("POST", "/api/v1/tickets", r#"{"client_id": 2, "subject": "Platte fast voll", "message": "Noch 3 % frei."}"#, None).await;
+    let opened = serde_json::from_str::<serde_json::Value>(&opened.body).unwrap()["ticket_id"].as_i64().expect(&opened.body);
+    assert!(client.page(&format!("/tickets/{opened}")).await.contains("Noch 3 % frei."));
+    assert_eq!(script.send("POST", "/api/v1/tickets", r#"{"client_id": 1, "subject": "x", "message": "y"}"#, None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(script.send("POST", "/api/v1/tickets", r#"{"client_id": 2, "subject": " ", "message": "y"}"#, None).await.status, StatusCode::BAD_REQUEST);
     let wrong_state = script.send("POST", "/api/v1/services/1/create", "", None).await;
     assert!(wrong_state.status == StatusCode::BAD_REQUEST && wrong_state.body.starts_with(r#"{"error":"#), "{}", wrong_state.body);
     assert_eq!(script.status("POST", "/api/v1/invoices/999/paid").await, StatusCode::NOT_FOUND);
@@ -305,12 +311,6 @@ async fn full_journey() {
     for path in ["/api/v1/services?status=active", "/api/v1/tickets"] {
         script.page(path).await;
     }
-    // The same through the API, for monitoring: the client reads it, the team's own accounts get none.
-    let opened = script.send("POST", "/api/v1/tickets", r#"{"client_id": 2, "subject": "Platte fast voll", "message": "Noch 3 % frei."}"#, None).await;
-    let opened = serde_json::from_str::<serde_json::Value>(&opened.body).unwrap()["ticket_id"].as_i64().expect(&opened.body);
-    assert!(client.page(&format!("/tickets/{opened}")).await.contains("Noch 3 % frei."));
-    assert_eq!(script.send("POST", "/api/v1/tickets", r#"{"client_id": 1, "subject": "x", "message": "y"}"#, None).await.status, StatusCode::NOT_FOUND);
-    assert_eq!(script.send("POST", "/api/v1/tickets", r#"{"client_id": 2, "subject": " ", "message": "y"}"#, None).await.status, StatusCode::BAD_REQUEST);
     let token_id: i64 = sqlx::query_scalar("SELECT id FROM api_tokens").fetch_one(&app.db).await.unwrap();
     admin.post(&format!("/admin/api/{token_id}/delete"), "").await;
     assert_eq!(script.status("GET", "/api/v1/invoices").await, StatusCode::UNAUTHORIZED, "deleted tokens stop working");

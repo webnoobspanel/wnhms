@@ -97,6 +97,19 @@ async fn invoice_list(State(app): State<App>, _: Token, Query(q): Query<ListQuer
     ok(invoices(&app.db, &s, q.client, &q).await?)
 }
 
+#[derive(Deserialize)]
+struct NewTicket {
+    client_id: i64,
+    subject: String,
+    message: String,
+}
+
+/// Opens a ticket with a client, who gets it by mail: for monitoring, or a notice about their server.
+async fn new_ticket(State(app): State<App>, Token(user): Token, Json(form): Json<NewTicket>) -> Api {
+    let ticket = super::admin::ticket_for(&app, &user, form.client_id, &form.subject, &form.message).await?;
+    ok(json!({ "ticket_id": ticket }))
+}
+
 async fn tickets(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -> Api {
     ok(list::<Ticket>(&app.db, TICKETS, q.client, &q).await?)
 }
@@ -115,19 +128,6 @@ struct NewOrder {
 async fn order(State(app): State<App>, Token(user): Token, Json(form): Json<NewOrder>) -> Api {
     let invoice_id = super::admin::order_for(&app, &user, form.client_id, form.product_id, &form.label, &form.options).await?;
     ok(json!({ "invoice_id": invoice_id }))
-}
-
-#[derive(Deserialize)]
-struct NewTicket {
-    client_id: i64,
-    subject: String,
-    message: String,
-}
-
-/// Opens a ticket with a client, who gets it by mail: for monitoring, or a notice about their server.
-async fn new_ticket(State(app): State<App>, Token(user): Token, Json(form): Json<NewTicket>) -> Api {
-    let ticket = super::admin::ticket_for(&app, &user, form.client_id, &form.subject, &form.message).await?;
-    ok(json!({ "ticket_id": ticket }))
 }
 
 async fn invoice_status(app: &App, id: i64) -> Api {

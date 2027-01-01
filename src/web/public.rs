@@ -192,6 +192,10 @@ async fn register(State(app): State<App>, Form(form): Form<Credentials>) -> Page
     if !form.hp_note.is_empty() {
         return auth_error(&app, true, &form, &tr("Please leave the hidden field empty.")).await;
     }
+    // As where an address is changed later: nothing no mail server would take.
+    if email.len() > 254 || email.chars().any(char::is_whitespace) {
+        return auth_error(&app, true, &form, &tr("Please enter your name and a valid email address.")).await;
+    }
     let lang = i18n::current();
     let inserted = sqlx::query("INSERT INTO users (email, name, password_hash, lang) VALUES (?, ?, ?, ?)")
         .bind(email)

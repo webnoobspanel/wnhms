@@ -522,6 +522,9 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
     if name.is_empty() || !email.contains('@') {
         return Err(bad(tr("Please enter your name and a valid email address.")));
     }
+    if email.len() > 254 || email.chars().any(char::is_whitespace) {
+        return Err(bad(tr("Please enter your name and a valid email address.")));
+    }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;
     let saved = sqlx::query("UPDATE users SET name = ?, email = ?, company = ?, address = ?, vat_id = ?, reverse_charge = ?, notes = ?, is_support = ?, buyer_reference = ?, country = ? WHERE id = ?")
         .bind(name)

@@ -22,6 +22,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/tickets", get(tickets))
         .route("/api/v1/orders", post(order))
         .route("/api/v1/invoices/{id}/paid", post(invoice_paid))
+        .route("/api/v1/invoices/{id}", get(invoice))
         .route("/api/v1/invoices/{id}/cancel", post(invoice_cancel))
         .route("/api/v1/invoices/{id}/refund", post(invoice_refund))
         .route("/api/v1/services/{id}/{action}", post(service_action))
@@ -120,6 +121,25 @@ async fn order(State(app): State<App>, Token(user): Token, Json(form): Json<NewO
 async fn invoice_status(app: &App, id: i64) -> Api {
     let status: Option<String> = sqlx::query_scalar("SELECT status FROM invoices WHERE id = ?").bind(id).fetch_optional(&app.db).await?;
     ok(json!({ "id": id, "status": status.ok_or(Error::NotFound)? }))
+}
+
+/// One invoice with its lines, which the list leaves out.
+async fn invoice(State(app): State<App>, _: Token, Path(id): Path<i64>) -> Api {
+    let s = crate::settings::load(&app.db).await?;
+    let invoice = super::client::invoice_any(&app, &s, id).await?.ok_or(Error::NotFound)?;
+    let items: Vec<(String, String, i64, Option<i64>, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT description, details, amount_cents, service_id, period, period_end FROM invoice_items WHERE invoice_id = ? ORDER BY id")
+            .bind(id)
+            .fetch_all(&app.db)
+            .await?;
+    let mut out = serde_json::to_value(invoice).map_err(anyhow::Error::from)?;
+    out["items"] = items
+        .into_iter()
+        .map(|(description, details, amount_cents, service_id, period_start, period_end)| {
+            json!({ "description": description, "details": details, "amount_cents": amount_cents, "service_id": service_id, "period_start": period_start, "period_end": period_end })
+        })
+        .collect();
+    ok(out)
 }
 
 async fn invoice_paid(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {

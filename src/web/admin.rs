@@ -24,9 +24,9 @@ pub fn routes() -> Router<App> {
         .route("/admin/invoices/{id}/cancel", post(invoice_cancel))
         .route("/admin/invoices/{id}/refund", post(invoice_refund))
         .route("/admin/services", get(service_list))
+        .route("/admin/services/{id}/access", post(service_access))
         .route("/admin/services/{id}/billing", post(service_billing))
         .route("/admin/services/{id}/module", post(service_module))
-        .route("/admin/services/{id}/access", post(service_access))
         .route("/admin/services/{id}/{action}", post(service_action))
         .route("/admin/tickets", get(ticket_list))
         .route("/admin/clients", get(client_list))
@@ -199,6 +199,35 @@ async fn service_action(State(app): State<App>, Admin(user): Admin, Path((id, ac
 }
 
 #[derive(Deserialize)]
+struct ServiceAccess {
+    access: String,
+}
+
+/// What the client needs to use a service the team set up by hand (address, user, password):
+/// shown on the service page like the data a module hands out.
+async fn service_access(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ServiceAccess>) -> Page {
+    let lines: Option<serde_json::Map<String, serde_json::Value>> = form
+        .access
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.split_once(':').map(|(key, value)| (key.trim().to_owned(), value.trim().into())))
+        .collect();
+    // A key with "_" in front is the module's own, like the list of actions it offers.
+    let data = lines.filter(|d| form.access.len() <= 2000 && d.keys().all(|key| !key.is_empty() && !key.starts_with('_')));
+    let data = data.ok_or_else(|| bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")))?;
+    let changed = sqlx::query("UPDATE services SET data = ? WHERE id = ? AND module = 'manual'")
+        .bind(serde_json::Value::Object(data).to_string())
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    if changed.rows_affected() == 0 {
+        return Err(bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")));
+    }
+    crate::log(&app.db, Some(user.id), &logf("Access details of service #{} written by hand", &[&id.to_string()])).await?;
+    redirect(&format!("/services/{id}"))
+}
+
+#[derive(Deserialize)]
 struct ServiceBilling {
     price: String,
     #[serde(default)]
@@ -225,35 +254,6 @@ async fn service_billing(State(app): State<App>, Admin(user): Admin, Path(id): P
     }
     let line = logf("Service #{}: price {} and next due date {} set by hand", &[&id.to_string(), &i18n::money(&i18n::default(), price), form.next_due.trim()]);
     crate::log(&app.db, Some(user.id), &line).await?;
-    redirect(&format!("/services/{id}"))
-}
-
-#[derive(Deserialize)]
-struct ServiceAccess {
-    access: String,
-}
-
-/// What the client needs to use a service the team set up by hand (address, user, password):
-/// shown on the service page like the data a module hands out.
-async fn service_access(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ServiceAccess>) -> Page {
-    let lines: Option<serde_json::Map<String, serde_json::Value>> = form
-        .access
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| line.split_once(':').map(|(key, value)| (key.trim().to_owned(), value.trim().into())))
-        .collect();
-    // A key with "_" in front is the module's own, like the list of actions it offers.
-    let data = lines.filter(|d| form.access.len() <= 2000 && d.keys().all(|key| !key.is_empty() && !key.starts_with('_')));
-    let data = data.ok_or_else(|| bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")))?;
-    let changed = sqlx::query("UPDATE services SET data = ? WHERE id = ? AND module = 'manual'")
-        .bind(serde_json::Value::Object(data).to_string())
-        .bind(id)
-        .execute(&app.db)
-        .await?;
-    if changed.rows_affected() == 0 {
-        return Err(bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")));
-    }
-    crate::log(&app.db, Some(user.id), &logf("Access details of service #{} written by hand", &[&id.to_string()])).await?;
     redirect(&format!("/services/{id}"))
 }
 

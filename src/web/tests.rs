@@ -438,7 +438,10 @@ async fn full_journey() {
     let events = admin.page("/admin/events").await;
     assert!(events.contains("Kein Event-Webhook eingetragen") && !events.contains("/admin/events/test"), "no webhook, so no test button");
     assert!(events.contains("Webhook-Ereignisse") && events.contains("ticket.created") && events.contains("Versuche: 3"), "{events}");
+    let note = "<p class=\"note\"><a href=\"/admin/events\">";
+    assert!(admin.page("/admin").await.contains(note), "the overview points to an event that failed");
     sqlx::query("UPDATE events SET tries = 12 WHERE tries = 3").execute(&app.db).await.unwrap();
+    assert!(admin.page("/admin").await.contains(note), "also to one that was given up");
     assert!(admin.page("/admin/events").await.contains("aufgegeben nach 12 Versuchen"));
     sqlx::query("UPDATE events SET tries = 3 WHERE tries = 12").execute(&app.db).await.unwrap();
     assert_eq!(client.status("POST", "/admin/events").await, StatusCode::FORBIDDEN);

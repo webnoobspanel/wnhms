@@ -298,14 +298,14 @@ async fn full_journey() {
     assert_eq!(unpaid["rows"][0]["total_cents"], 1190);
     let paid = script.send("POST", "/api/v1/invoices/5/paid", "", None).await;
     assert_eq!((paid.status, paid.body.as_str()), (StatusCode::OK, r#"{"id":5,"status":"paid"}"#));
+    let wrong_state = script.send("POST", "/api/v1/services/1/create", "", None).await;
+    assert!(wrong_state.status == StatusCode::BAD_REQUEST && wrong_state.body.starts_with(r#"{"error":"#), "{}", wrong_state.body);
     // The same through the API, for monitoring: the client reads it, the team's own accounts get none.
     let opened = script.send("POST", "/api/v1/tickets", r#"{"client_id": 2, "subject": "Platte fast voll", "message": "Noch 3 % frei."}"#, None).await;
     let opened = serde_json::from_str::<serde_json::Value>(&opened.body).unwrap()["ticket_id"].as_i64().expect(&opened.body);
     assert!(client.page(&format!("/tickets/{opened}")).await.contains("Noch 3 % frei."));
     assert_eq!(script.send("POST", "/api/v1/tickets", r#"{"client_id": 1, "subject": "x", "message": "y"}"#, None).await.status, StatusCode::NOT_FOUND);
     assert_eq!(script.send("POST", "/api/v1/tickets", r#"{"client_id": 2, "subject": " ", "message": "y"}"#, None).await.status, StatusCode::BAD_REQUEST);
-    let wrong_state = script.send("POST", "/api/v1/services/1/create", "", None).await;
-    assert!(wrong_state.status == StatusCode::BAD_REQUEST && wrong_state.body.starts_with(r#"{"error":"#), "{}", wrong_state.body);
     assert_eq!(script.status("POST", "/api/v1/invoices/999/paid").await, StatusCode::NOT_FOUND);
     assert!(script.page("/api/v1/clients").await.contains("kim@x.de") && script.page("/api/v1/products").await.contains("Web S"));
     for path in ["/api/v1/services?status=active", "/api/v1/tickets"] {

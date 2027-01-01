@@ -92,6 +92,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_paid_plan_change_the_module_refused_is_tried_again() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, axum::Router::new().route("/hook", axum::routing::post(fake_module))).await.unwrap()
+        });
+        let app = crate::test_app().await;
+        let set = |secret: &'static str| {
+            let (db, value) = (app.db.clone(), format!("panel {url} {secret}"));
+            async move {
+                sqlx::query("INSERT OR REPLACE INTO settings VALUES ('http_modules', ?)").bind(value).execute(&db).await.unwrap();
+            }
+        };
+        let product = || async { sqlx::query_scalar::<_, i64>("SELECT product_id FROM services WHERE id = 1").fetch_one(&app.db).await.unwrap() };
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO products (name, price_cents, cycle, module, ask, config) VALUES
+             ('Web', 500, 'monthly', 'http:panel', 'Domain', '{\"plan\":\"s\"}'), ('Web L', 1500, 'monthly', 'http:panel', 'Domain', '{\"plan\":\"l\"}')",
+        )
+        .execute(&app.db).await.unwrap();
+        set("s3cret").await;
+        let invoice = billing::order(&app, 1, 1, "example.org", "2026-01-01", "", &[]).await.unwrap();
+        billing::mark_paid(&app, invoice, "bank", None).await.unwrap();
+
+        // The module is unreachable for the core when the upgrade is paid: the service stays as it is.
+        let upgrade = billing::change_plan(&app, 1, 2, "2026-01-10", None).await.unwrap().unwrap();
+        set("wrong").await;
+        billing::mark_paid(&app, upgrade, "bank", None).await.unwrap();
+        assert_eq!(product().await, 1);
+        billing::run(&app, "2026-01-10").await.unwrap();
+        assert_eq!(product().await, 1, "still refused");
+
+        // Once it answers again, the next run applies what was paid for, once.
+        set("s3cret").await;
+        billing::run(&app, "2026-01-10").await.unwrap();
+        assert_eq!(product().await, 2);
+        let data: String = sqlx::query_scalar("SELECT data FROM services WHERE id = 1").fetch_one(&app.db).await.unwrap();
+        assert!(data.contains(r#""Plan":"l""#), "{data}");
+        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM invoice_items WHERE upgrade_failed").fetch_one(&app.db).await.unwrap();
+        assert_eq!(waiting, 0);
+        // A later change back is not undone by the run.
+        billing::change_plan(&app, 1, 1, "2026-01-11", None).await.unwrap();
+        billing::run(&app, "2026-01-11").await.unwrap();
+        assert_eq!(product().await, 1);
+    }
+
+    #[tokio::test]
     async fn signed_call_reaches_the_module_and_its_data_is_stored() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/hook", listener.local_addr().unwrap());

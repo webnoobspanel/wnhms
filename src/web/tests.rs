@@ -237,6 +237,17 @@ async fn full_journey() {
     assert_eq!(taken.status, StatusCode::BAD_REQUEST);
     let log = admin.page("/admin/log").await;
     assert!(log.contains("Invoice RE-00001 paid (manual)") && log.contains("Boss"), "the log is in the install's language");
+    // The log can be searched: by what happened (any case) or by who did it.
+    let found = admin.page("/admin/log?q=re-00001+PAID").await;
+    assert!(found.contains("Invoice RE-00001 paid (manual)") && !found.contains("Client #2 edited") && found.contains("value=\"re-00001 PAID\""));
+    assert!(admin.page("/admin/log?q=boss").await.contains("Client #2 edited"));
+    assert!(!admin.page("/admin/log?q=no-such-thing").await.contains("RE-00001"));
+    // Umlauts too, whatever their case.
+    crate::log(&app.db, None, "Ärger mit der Überweisung").await.unwrap();
+    for q in ["%C3%A4rger", "%C3%9CBERWEISUNG"] {
+        assert!(admin.page(&format!("/admin/log?q={q}")).await.contains("Ärger mit der Überweisung"), "{q}");
+    }
+    sqlx::query("DELETE FROM activity WHERE text LIKE '%rger mit der%'").execute(&app.db).await.unwrap();
 
     // Small business (§ 19 UStG): new invoices carry no VAT and say why; old ones keep theirs.
     admin.post("/admin/settings", "small_business=1").await;

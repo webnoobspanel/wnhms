@@ -121,7 +121,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
 - SEPA direct debit: clients give a mandate in their profile (IBAN is checked), invoices
   announce the debit, and *Direct debits* makes the collection file (pain.008.001.08) for your
   bank's online banking. Invoices in a file wait, without reminders, until you confirm the
-  money arrived; a returned debit puts its invoice back to the other payment methods. The file
+  money arrived; a returned debit puts its invoice back to the other payment methods, tells the
+  client by mail and gives them a week to pay before reminders start again. The file
   validates against the ISO 20022 schema; send your bank a first small one before relying on it.
 - Stripe keeps the payment method of a client's first checkout (the client agrees to that on
   Stripe's page); later invoices are charged to it on their due date, and the client can remove

@@ -190,7 +190,11 @@ async fn client_credit(State(app): State<App>, Token(user): Token, Path(id): Pat
     if form.cents == 0 || form.cents.unsigned_abs() > 100_000_000 || form.note.trim().is_empty() {
         return Err(super::bad("cents must not be 0 nor beyond 100000000 (a million), and note must not be empty").into());
     }
-    sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    let closed: bool = sqlx::query_scalar("SELECT password_hash = '' FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    if closed {
+        // Nobody can log in to a closed account, so the credit could never be used.
+        return Err(super::bad("this account is closed").into());
+    }
     // One statement checks and books, so two requests at once cannot take the balance below zero.
     let booked = sqlx::query(
         "INSERT INTO credits (user_id, amount_cents, note)

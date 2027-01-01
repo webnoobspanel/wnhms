@@ -650,9 +650,13 @@ async fn client_close(State(app): State<App>, Admin(_): Admin, Path(id): Path<i6
 
 /// To see what the client sees. Not for members of the team: that would hand out their rights.
 async fn client_login_as(State(app): State<App>, Admin(user): Admin, headers: axum::http::HeaderMap, Path(id): Path<i64>) -> Page {
-    let team: bool = sqlx::query_scalar("SELECT is_admin OR is_support FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    let (team, closed): (bool, bool) =
+        sqlx::query_as("SELECT is_admin OR is_support, password_hash = '' FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
     if team {
         return Err(bad(tr("Members of the team log in themselves.")));
+    }
+    if closed {
+        return Err(bad(tr("This account is closed.")));
     }
     crate::log(&app.db, Some(user.id), &logf("Logged in as client #{}", &[&id.to_string()])).await?;
     let cookie = crate::auth::login_as(&app, &headers, id).await?;

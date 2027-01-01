@@ -31,7 +31,7 @@ pub async fn deliver(app: &App) -> Result<()> {
         if !due {
             break;
         }
-        let data: serde_json::Value = serde_json::from_str(&data)?;
+        let data = payload(&data);
         let body = serde_json::json!({ "id": id, "event": event, "created_at": created_at, "data": data }).to_string();
         let sent = http
             .post(&s["hook_url"])
@@ -51,6 +51,18 @@ pub async fn deliver(app: &App) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// An event's stored data as JSON. Data that is no JSON goes out as plain text: failing here
+/// would stop this event and every one behind it for good, without even counting as a try.
+fn payload(data: &str) -> serde_json::Value {
+    serde_json::from_str(data).unwrap_or_else(|_| data.into())
+}
+
+#[test]
+fn broken_event_data_is_sent_as_text_instead_of_blocking_the_queue() {
+    assert_eq!(payload(r#"{"invoice_id":7}"#), serde_json::json!({ "invoice_id": 7 }));
+    assert_eq!(payload("not json"), serde_json::json!("not json"));
 }
 
 #[cfg(test)]

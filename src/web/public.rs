@@ -145,7 +145,7 @@ async fn cancel(State(app): State<App>, headers: HeaderMap, Form(form): Form<Can
 
 async fn store(State(app): State<App>, headers: HeaderMap) -> Page {
     let user = auth::current_user(&app, &headers).await?;
-    let products: Vec<Product> = sqlx::query_as("SELECT * FROM products WHERE active ORDER BY category, price_cents")
+    let products: Vec<Product> = sqlx::query_as("SELECT * FROM products WHERE active AND NOT hidden ORDER BY category, price_cents")
         .fetch_all(&app.db)
         .await?;
     let small_business = settings::small_business(&settings::load(&app.db).await?);

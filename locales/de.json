@@ -43,6 +43,8 @@
  "Authenticator code (only if you use two-factor login)": "Authenticator-Code (nur bei Zwei-Faktor-Anmeldung)",
  "Automatic payment of invoice {} failed: {}": "Automatische Zahlung der Rechnung {} fehlgeschlagen: {}",
  "Back to the shop": "Zurück zum Shop",
+ "Background job {} failed: {}": "Hintergrundaufgabe {} fehlgeschlagen: {}",
+ "Background job {} works again": "Hintergrundaufgabe {} läuft wieder",
  "Backup file": "Sicherungsdatei",
  "Backups": "Sicherungen",
  "Bank details for transfers (empty = payment method off)": "Bankverbindung für Überweisungen (leer = Zahlart aus)",

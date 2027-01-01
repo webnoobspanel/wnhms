@@ -146,6 +146,20 @@ pub async fn test_app() -> App {
     }
 }
 
+/// Puts a job's failure into the activity log, where an admin sees it; the console alone is read
+/// by nobody. Once per distinct error, not on every tick, and once when the job works again.
+async fn note_job(db: &sqlx::SqlitePool, name: &str, result: Result<()>, last: &mut String) {
+    let now = result.err().map(|e| format!("{e:#}").chars().take(300).collect::<String>()).unwrap_or_default();
+    if now != *last {
+        #[rustfmt::skip] // the i18n test needs each key right behind the opening parenthesis
+        let line = if now.is_empty() { logf("Background job {} works again", &[name]) } else { logf("Background job {} failed: {}", &[name, &now]) };
+        if let Err(e) = log(db, None, &line).await {
+            eprintln!("{name}: {line} (not logged: {e:#})");
+        }
+        *last = now;
+    }
+}
+
 /// Runs `job` forever, every `secs` seconds, logging failures.
 fn every<F, Fut>(secs: u64, name: &'static str, app: App, job: F)
 where
@@ -154,11 +168,14 @@ where
 {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(secs));
+        let mut last = String::new();
         loop {
             tick.tick().await;
-            if let Err(e) = job(app.clone()).await {
+            let result = job(app.clone()).await;
+            if let Err(e) = &result {
                 eprintln!("{name} failed: {e:#}");
             }
+            note_job(&app.db, name, result, &mut last).await;
         }
     });
 }
@@ -243,4 +260,16 @@ fn parses_prices() {
     for bad in ["", "-1", "9,999", "9.", "1e3", "1.000,00", "abc"] {
         assert_eq!(parse_cents(bad), None, "{bad}");
     }
+}
+
+#[tokio::test]
+async fn a_failing_job_is_in_the_activity_log_once() {
+    let app = test_app().await;
+    let mut last = String::new();
+    for result in [Ok(()), Err(anyhow::anyhow!("disk full")), Err(anyhow::anyhow!("disk full")), Ok(()), Ok(()), Err(anyhow::anyhow!("no route"))] {
+        note_job(&app.db, "mail queue", result, &mut last).await;
+    }
+    let lines: Vec<String> = sqlx::query_scalar("SELECT text FROM activity ORDER BY id").fetch_all(&app.db).await.unwrap();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[0].contains("mail queue") && lines[0].contains("disk full") && !lines[1].contains("disk full") && lines[2].contains("no route"), "{lines:?}");
 }

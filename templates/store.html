@@ -2,7 +2,7 @@
 {% from "_macros.html" import per_cycle %}
 {% block main %}
 <h1>{{ _("Products") }}</h1>
-{% if no_admin %}<p class="note">{{ _("Setting up: register, then make your account the admin on the server:") }} <code>webnoobs admin {{ user.email if user else "you@example.com" }}</code></p>{% endif %}
+{% if no_admin %}<p class="note">{{ _("Setting up: register, then make your account the admin on the server:") }}<br><code>webnoobs admin {{ user.email if user else "you@example.com" }}</code></p>{% endif %}
 {% if not products %}<p>{{ _("There are no products yet.") }}</p>{% else %}
 {% for group in products|groupby("category") %}
 {% if group.grouper %}<h2>{{ group.grouper }}</h2>{% endif %}

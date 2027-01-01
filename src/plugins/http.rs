@@ -129,12 +129,16 @@ mod tests {
 
         // With the wrong secret the module refuses, the payment stands and the service waits for a retry.
         set(format!("panel {url} wrong")).await;
+        sqlx::query("INSERT INTO settings VALUES ('admin_email', 'team@x.de')").execute(&app.db).await.unwrap();
         let invoice = billing::order(&app, 1, 1, "example.net", "2026-01-01", "", &[]).await.unwrap();
         billing::mark_paid(&app, invoice, "bank", None).await.unwrap();
         assert_eq!(service(2).await.0, "pending");
         let failure: String = sqlx::query_scalar("SELECT text FROM activity WHERE text LIKE 'Provisioning failed%'")
             .fetch_one(&app.db).await.unwrap();
         assert!(failure.contains("401") && failure.contains("bad signature"), "{failure}");
+        let told: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE to_addr = 'team@x.de' AND subject LIKE '%service #2' AND body LIKE '%bad signature%/services/2'")
+            .fetch_one(&app.db).await.unwrap();
+        assert_eq!(told, 1, "the team is mailed: a client has paid and waits");
 
         set(format!("panel {url} s3cret")).await;
         billing::service_action(&app, 2, Action::Create, None).await.unwrap();

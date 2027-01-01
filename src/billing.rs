@@ -445,13 +445,25 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
         if let Err(e) = service_action(app, service_id, action, None).await {
             eprintln!("provisioning failed: {e:#}");
             crate::log(&app.db, None, &logf("Provisioning failed: {}", &[&format!("{e:#}")])).await?;
+            paid_but_failed(app, &s, service_id, &e).await?;
         }
     }
     for (service_id, product_id) in upgrades {
         if let Err(e) = apply_plan(app, service_id, product_id, None).await {
             eprintln!("plan change failed: {e:#}");
             crate::log(&app.db, None, &logf("Provisioning failed: {}", &[&format!("{e:#}")])).await?;
+            paid_but_failed(app, &s, service_id, &e).await?;
         }
+    }
+    Ok(())
+}
+
+/// The client has paid and got nothing for it: the team hears of it by mail, not only in the log.
+async fn paid_but_failed(app: &App, s: &settings::Settings, service_id: i64, e: &anyhow::Error) -> Result<()> {
+    if !s["admin_email"].is_empty() {
+        let id = service_id.to_string();
+        let body = format!("{e:#}\n\n{}/services/{id}", app.base_url);
+        mail::queue(&app.db, &s["admin_email"], &logf("Provisioning failed after payment: service #{}", &[&id]), &body).await?;
     }
     Ok(())
 }

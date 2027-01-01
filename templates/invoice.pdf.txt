@@ -58,3 +58,8 @@ _
 _
 {% for line in seller.footer|lines %}~ {{ line }}
 {% endfor %}
+{% if giro_line %}_
+. {{ _("Code for your banking app (fills in the transfer):") }}
+_
+@ {{ giro_line }}
+{% endif %}

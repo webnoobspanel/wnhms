@@ -272,6 +272,11 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
         net_cents => invoice.total_cents - invoice.tax_cents,
         // 1900 -> "19", 750 -> "7,5"
         tax_percent => format!("{}", invoice.tax_rate_bp as f64 / 100.0).replace('.', ","),
+        // For the PDF of an open invoice: the banking app code as one line, tabs for its line breaks.
+        giro_line => (invoice.status == "unpaid" && invoice.cancels.is_none() && invoice.total_cents > 0)
+            .then(|| crate::einvoice::find_iban(&s["bank_details"]))
+            .flatten()
+            .map(|iban| giro_code(&s["company_name"], &iban, invoice.total_cents, &invoice.number).replace('\n', "\t")),
         invoice => Serde(invoice),
         items => Serde(items),
         buyer => Serde(buyer),

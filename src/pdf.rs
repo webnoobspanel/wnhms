@@ -101,6 +101,25 @@ pub fn render(markup: &str) -> Vec<u8> {
             y -= 8.0;
             continue;
         }
+        // A line marked "@ " is drawn as a QR code, tabs in it standing for line breaks.
+        if let Some(Ok(code)) = line.strip_prefix("@ ").map(|text| qrcode::QrCode::new(text.replace('\t', "\n"))) {
+            // 90 pt (32 mm) wide: banking apps read that from paper without trouble.
+            let (n, side) = (code.width(), 90.0);
+            if y - side < MARGIN {
+                pages.push(String::new());
+                y = top;
+            }
+            y -= side;
+            let unit = side / n as f32;
+            let page = pages.last_mut().expect("has a page");
+            *page += "0 g\n";
+            for (i, _) in code.to_colors().iter().enumerate().filter(|(_, c)| **c == qrcode::Color::Dark) {
+                // A hair larger than its place, so no light seams show between the squares.
+                *page += &format!("{:.3} {:.3} {:.3} {:.3} re\n", MARGIN + (i % n) as f32 * unit, y + side - (i / n + 1) as f32 * unit, unit + 0.05, unit + 0.05);
+            }
+            *page += "f\n";
+            continue;
+        }
         let (size, bold, grey, indent, content) = match (line.get(..2), line.get(2..)) {
             (Some("# "), Some(text)) => (17.0, true, false, 0.0, text),
             (Some("* "), Some(text)) => (10.0, true, false, 0.0, text),

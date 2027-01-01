@@ -565,6 +565,17 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
     if open > 0 {
         bail!("{}", i18n::tr("Please pay this service's open invoice first, then change the plan."));
     }
+    // A paid change the module refused is still to come (the run retries it): another one now
+    // would be billed from the old plan and then be overwritten by that retry.
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id WHERE i.service_id = ? AND i.upgrade_failed AND v.status = 'paid'",
+    )
+    .bind(service_id)
+    .fetch_one(&app.db)
+    .await?;
+    if waiting > 0 {
+        bail!("{}", i18n::tr("The plan change you paid for is still being set up. Please wait for it, or open a ticket."));
+    }
     // Share of the paid period that is still ahead, in whole days.
     let (user_id, old_name, old_price, next_due, days_left, days_total): (i64, String, i64, String, i64, i64) = sqlx::query_as(
         "SELECT s.user_id, p.name,

@@ -123,6 +123,8 @@ mod tests {
         assert_eq!(product().await, 1);
         billing::run(&app, "2026-01-10").await.unwrap();
         assert_eq!(product().await, 1, "still refused");
+        let err = billing::change_plan(&app, 1, 2, "2026-01-10", None).await.unwrap_err();
+        assert!(err.to_string().contains("still being set up"), "no second change (and invoice) while one waits: {err}");
 
         // Once it answers again, the next run applies what was paid for, once.
         set("s3cret").await;

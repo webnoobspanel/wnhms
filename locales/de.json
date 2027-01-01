@@ -520,6 +520,7 @@
  "The module configuration must be a JSON object.": "Die Modul-Konfiguration muss ein JSON-Objekt sein.",
  "The name must not be empty.": "Der Name darf nicht leer sein.",
  "The password needs at least 10 characters.": "Das Passwort braucht mindestens 10 Zeichen.",
+ "The plan change you paid for is still being set up. Please wait for it, or open a ticket.": "Der bezahlte Tarifwechsel wird noch eingerichtet; bis dahin ist kein weiterer möglich. Bei Fragen hilft ein Ticket.",
  "The request's origin does not match BASE_URL ({}).": "Die Herkunft der Anfrage passt nicht zu BASE_URL ({}).",
  "The sender is not a valid address. Write it like Webnoobs <billing@example.com>.": "Der Absender ist keine gültige Adresse. Schreibweise: Webnoobs <billing@example.com>.",
  "Theme (a folder in the themes directory)": "Theme (ein Ordner im Themes-Verzeichnis)",

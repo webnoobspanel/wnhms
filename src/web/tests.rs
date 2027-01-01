@@ -293,6 +293,9 @@ async fn full_journey() {
     let made = admin.send("POST", "/admin/api", "name=Monitoring", Some("http://test")).await;
     script.bearer = made.body.split("id=\"new-token\">").nth(1).unwrap().split('<').next().unwrap().to_owned();
     assert_eq!(script.bearer.len(), 64);
+    // What the framework refuses by itself is answered in JSON too, as docs/api.md promises.
+    let refused = script.send("GET", "/api/v1/invoices?page=abc", "", None).await;
+    assert!(refused.status == StatusCode::BAD_REQUEST && serde_json::from_str::<serde_json::Value>(&refused.body).is_ok_and(|v| v["error"].is_string()), "{}", refused.body);
     let unpaid: serde_json::Value = serde_json::from_str(&script.page("/api/v1/invoices?status=unpaid&client=2").await).unwrap();
     assert_eq!(unpaid["rows"][0]["number"], "RE-00005");
     assert_eq!(unpaid["rows"][0]["total_cents"], 1190);

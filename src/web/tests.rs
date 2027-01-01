@@ -166,6 +166,8 @@ async fn full_journey() {
     assert!(service.contains("aktiv") && service.contains("kündigen"));
     client.post("/services/1/cancel", "").await;
     assert!(client.page("/services/1").await.contains("Gekündigt zum"));
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE event = 'service.cancel_requested'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(asked, 1);
     client.post("/services/1/cancel", "").await;
     assert!(!client.page("/services/1").await.contains("Gekündigt zum"));
 
@@ -557,6 +559,8 @@ async fn full_journey() {
     )
     .bind(lea).fetch_one(&app.db).await.unwrap();
     assert_eq!(left, (format!("closed-{lea}@invalid"), format!("#{lea}"), 0, 0));
+    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE event = 'client.closed' AND json_extract(data, '$.client_id') = ?").bind(lea).fetch_one(&app.db).await.unwrap();
+    assert_eq!(told, 1, "a connected system learns that it has to delete this client");
     assert!(admin.page(&format!("/invoices/{bill}")).await.contains("Lea Weg"), "the invoice keeps who it was written to");
     let mut again = Browser::new(&app);
     assert!(!again.send("POST", "/login", "email=lea%40x.de&password=supersecret1", None).await.body.contains("Kundenbereich"));

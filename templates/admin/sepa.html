@@ -6,8 +6,8 @@
 {% else %}
 <h2>{{ _("Waiting for collection") }}</h2>
 <table>
-  {% for id, number, name, total in waiting %}
-  <tr><td><a href="/invoices/{{ id }}">{{ number }}</a></td><td>{{ name }}</td><td class="num">{{ total|money }}</td></tr>
+  {% for id, number, name, total, due in waiting %}
+  <tr><td><a href="/invoices/{{ id }}">{{ number }}</a></td><td>{{ name }}</td><td>{{ _("Due on {}", due|date) }}</td><td class="num">{{ total|money }}</td></tr>
   {% else %}<tr><td>{{ _("There is nothing to collect at the moment.") }}</td></tr>{% endfor %}
 </table>
 {% if waiting %}
@@ -15,7 +15,7 @@
   <label>{{ _("Collection date") }} <input type="date" name="collect_on" value="{{ soonest }}" required></label>
   <button>{{ _("Make collection file") }}</button>
 </form>
-<p class="muted">{{ _("The file takes all invoices above. Upload it in your bank's online banking; banks want it a few working days before the collection date. The invoices stay open until you confirm here that the money arrived.") }}</p>
+<p class="muted">{{ _("Of the invoices above, the file takes those due by the collection date: clients were told the debit comes on the due date at the earliest. Upload it in your bank's online banking; banks want it a few working days before the collection date. The invoices stay open until you confirm here that the money arrived.") }}</p>
 {% endif %}
 {% endif %}
 

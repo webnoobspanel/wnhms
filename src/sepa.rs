@@ -196,13 +196,13 @@ const COLLECTABLE: &str = "v.status = 'unpaid' AND v.total_cents > 0 AND v.sepa_
 
 async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     let s = settings::load(&app.db).await?;
-    let waiting: Vec<(i64, String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT v.id, u.name, v.total_cents FROM invoices v JOIN users u ON u.id = v.user_id WHERE {COLLECTABLE} ORDER BY v.id"
+    let waiting: Vec<(i64, String, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT v.id, u.name, v.total_cents, v.due_date FROM invoices v JOIN users u ON u.id = v.user_id WHERE {COLLECTABLE} ORDER BY v.id"
     )))
     .fetch_all(&app.db)
     .await?;
-    let waiting: Vec<(i64, String, String, i64)> =
-        waiting.into_iter().map(|(id, name, total)| (id, settings::invoice_number(&s, id), name, total)).collect();
+    let waiting: Vec<(i64, String, String, i64, String)> =
+        waiting.into_iter().map(|(id, name, total, due)| (id, settings::invoice_number(&s, id), name, total, due)).collect();
     // Per file: how much it collects and how many of its invoices are still unpaid.
     let files: Vec<(i64, String, String, i64, i64, i64)> = sqlx::query_as(
         "SELECT f.id, f.collect_on, date(f.created_at), count(v.id), coalesce(sum(v.total_cents), 0), coalesce(sum(v.status = 'unpaid'), 0)
@@ -218,7 +218,12 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     .await?;
     let collecting: Vec<(i64, String, i64, String, i64)> =
         collecting.into_iter().map(|(id, file, name, total)| (id, settings::invoice_number(&s, id), file, name, total)).collect();
-    let soonest: String = sqlx::query_scalar("SELECT date('now', 'localtime', '+3 days')").fetch_one(&app.db).await?;
+    // Three days for the bank, and late enough that the file takes at least the first waiting invoice.
+    let soonest: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT max(date('now', 'localtime', '+3 days'), coalesce((SELECT min(v.due_date) FROM invoices v WHERE {COLLECTABLE}), ''))"
+    )))
+    .fetch_one(&app.db)
+    .await?;
     let ctx = context! { enabled => enabled(&s), waiting => Serde(waiting), collecting => Serde(collecting), files => Serde(files), soonest };
     render(&app, "admin/sepa.html", Some(&user), ctx).await
 }
@@ -242,7 +247,12 @@ async fn file_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<F
         return Err(bad(tr("The collection date must be a day after today.")));
     }
     let file = sqlx::query("INSERT INTO sepa_files (collect_on, xml) VALUES (?, '')").bind(&form.collect_on).execute(&mut *tx).await?.last_insert_rowid();
-    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE invoices AS v SET sepa_file_id = ?1 WHERE {COLLECTABLE}"))).bind(file).execute(&mut *tx).await?;
+    // Not before its due date: that is what the invoice mail announced to the client.
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE invoices AS v SET sepa_file_id = ?1 WHERE {COLLECTABLE} AND v.due_date <= ?2")))
+        .bind(file)
+        .bind(&form.collect_on)
+        .execute(&mut *tx)
+        .await?;
     let rows: Vec<(i64, i64, i64, String, String, String)> = sqlx::query_as(
         "SELECT v.id, v.total_cents, m.id, m.iban, m.holder, date(m.signed_at) FROM invoices v
          JOIN mandates m ON m.user_id = v.user_id AND m.revoked_at IS NULL WHERE v.sepa_file_id = ? ORDER BY v.id",
@@ -251,7 +261,7 @@ async fn file_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<F
     .fetch_all(&mut *tx)
     .await?;
     if rows.is_empty() {
-        return Err(bad(tr("There is nothing to collect at the moment.")));
+        return Err(bad(tr("No waiting invoice is due by that day.")));
     }
     let debits: Vec<Debit> = rows
         .into_iter()

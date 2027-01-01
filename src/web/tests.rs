@@ -422,7 +422,13 @@ async fn full_journey() {
     assert!(page.contains("per SEPA-Lastschrift vom Konto DE89 … 3000") && !page.contains("Bezahlen per") && !page.contains("Mit Guthaben bezahlen"));
     assert!(admin.page("/admin/sepa").await.contains("Wartet auf Einzug"));
     assert_eq!(admin.send("POST", "/admin/sepa", "collect_on=2020-01-01", None).await.status, StatusCode::BAD_REQUEST);
+    let first_due: String = sqlx::query_scalar("SELECT min(due_date) FROM invoices WHERE user_id = 2 AND status = 'unpaid' AND total_cents > 0 AND sepa_file_id IS NULL").fetch_one(&app.db).await.unwrap();
+    assert!(admin.page("/admin/sepa").await.contains(&format!("name=\"collect_on\" value=\"{first_due}\"")), "the form suggests a day that takes something: {first_due}");
     assert_eq!(client.send("POST", "/admin/sepa", "collect_on=2999-01-01", None).await.status, StatusCode::FORBIDDEN);
+    // Clients were told "on the due date at the earliest": a file for tomorrow takes nothing yet.
+    let tomorrow: String = sqlx::query_scalar("SELECT date('now', 'localtime', '+1 day')").fetch_one(&app.db).await.unwrap();
+    let early = admin.send("POST", "/admin/sepa", &format!("collect_on={tomorrow}"), None).await;
+    assert!(early.status == StatusCode::BAD_REQUEST && early.body.contains("bis zu diesem Tag f\u{e4}llig"), "{}", early.body);
     admin.post("/admin/sepa", "collect_on=2999-01-01").await;
     let xml = admin.page("/admin/sepa/1.xml").await;
     assert!(xml.contains("<ReqdColltnDt>2999-01-01</ReqdColltnDt>") && xml.contains("<Nm>Kim Mueller</Nm>") && xml.contains("<InstdAmt Ccy=\"EUR\">"), "{xml}");

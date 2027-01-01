@@ -53,6 +53,8 @@
  "Automatic payment of invoice {} failed: {}": "Automatische Zahlung der Rechnung {} fehlgeschlagen: {}",
  "Back in the browser leads to where this came from; or start over:": "Zurück im Browser führt dorthin, woher das kam; oder von vorn beginnen:",
  "Back to the shop": "Zurück zum Shop",
+ "Background job {} failed: {}": "Hintergrundaufgabe {} fehlgeschlagen: {}",
+ "Background job {} works again": "Hintergrundaufgabe {} läuft wieder",
  "Backup file": "Sicherungsdatei",
  "Backups": "Sicherungen",
  "Bank details for transfers (empty = payment method off)": "Bankverbindung für Überweisungen (leer = Zahlart aus)",

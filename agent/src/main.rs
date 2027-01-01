@@ -84,10 +84,14 @@ async fn main() -> anyhow::Result<()> {
         cron_dir: var("CRON_DIR", "/etc/cron.d"),
         mysqldump: var("MYSQLDUMP", "mysqldump --single-transaction"),
         certbot_email: var("CERTBOT_EMAIL", ""),
+        http2: var("HTTP2", ""),
         cert_dir: var("CERT_DIR", "/etc/letsencrypt/live"),
         mail_dir: var("MAIL_DIR", ""),
         mail_update: var("MAIL_UPDATE", ""),
     };
+    if !["", "on", "listen"].contains(&config.http2.as_str()) {
+        anyhow::bail!("HTTP2 must be empty, `on` (nginx from 1.25.1) or `listen` (older nginx), not `{}`", config.http2);
+    }
     // Plain HTTP: bind to localhost or a private network and put TLS (reverse proxy) or a VPN in front.
     let bind = var("AGENT_BIND", "127.0.0.1:8090");
     let agent = Arc::new(Agent { secret, config, system: Mutex::new(Real) });

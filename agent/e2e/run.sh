@@ -35,6 +35,7 @@ export NGINX_RELOAD="nginx -s reload"
 export PHP_RELOAD="kill -USR2 \$(cat /run/php/php$PHPV-fpm.pid)"
 export MYSQL="mariadb"
 export CERTBOT_EMAIL="admin@example.net"
+export HTTP2=listen
 /src/target/release/webnoobs-agent &
 sleep 1
 
@@ -60,6 +61,7 @@ created=$(call create 7 example.org)
 expect "create" "$created" '"User":"wn7"'
 expect "site is served over HTTPS" "$(site example.org /; cat /tmp/out)" "coming soon"
 expect "HTTP redirects to HTTPS" "$(plain example.org /)" "301"
+expect "the site speaks HTTP/2" "$(sleep 1; curl -sk -o /dev/null -w '%{http_version}' --resolve example.org:443:127.0.0.1 https://example.org/)" "2"
 expect "an address that is no file is a 404 without an index.php" "$(site example.org /blog/hello)" "404"
 echo '<?php echo "front:" . $_SERVER["REQUEST_URI"] . ":" . ($_FILES["f"]["size"] ?? "-");' > /var/www/wn7/public/front.php
 mv /var/www/wn7/public/front.php /var/www/wn7/public/index.php && chown wn7:wn7 /var/www/wn7/public/index.php

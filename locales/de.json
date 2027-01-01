@@ -307,6 +307,7 @@
  "Reason (needed for a cancellation for cause)": "Grund (bei außerordentlicher Kündigung erforderlich)",
  "Received": "Eingang",
  "Received on {} at {} (UTC)": "Eingegangen am {} um {} Uhr (UTC)",
+ "Recipient or subject": "Empfänger oder Betreff",
  "Recurring products renew at the end of their period. You can cancel each of them at any time to the end of the paid period.": "Wiederkehrende Produkte verlängern sich zum Ende ihrer Laufzeit. Jedes ist jederzeit zum Ende der bezahlten Laufzeit kündbar.",
  "Reference on e-invoices (optional; public authorities: the Leitweg-ID)": "Referenz auf E-Rechnungen (optional; Behörden: die Leitweg-ID)",
  "Refund of invoice {}": "Erstattung der Rechnung {}",

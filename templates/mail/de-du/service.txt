@@ -2,7 +2,9 @@
 
 Hallo,
 
-dein Dienst "{{ product }}"{% if label %} ({{ label }}){% endif %} mit der Nummer {{ service_id }} {{ what }}.
+dein Dienst "{{ product }}"{% if label %} ({{ label }}){% endif %} mit der Nummer {{ service_id }} {{ what }}.{% if action == "suspend" %}
+
+Falls eine Rechnung überfällig ist: Sobald sie bezahlt ist, wird der Dienst von selbst wieder freigeschaltet. Deine Rechnungen: {{ base_url }}/dashboard{% endif %}
 
 Details: {{ base_url }}/services/{{ service_id }}
 

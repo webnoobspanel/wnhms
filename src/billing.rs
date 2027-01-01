@@ -502,11 +502,11 @@ async fn apply_plan(app: &App, service_id: i64, product_id: i64, actor: Option<i
     Ok(())
 }
 
-/// Products a service can move to: active ones of the service's module and billing cycle.
+/// Products a service can move to: active ones from the shop's list, of the service's module and billing cycle.
 pub async fn plan_options(db: &SqlitePool, service_id: i64) -> Result<Vec<(i64, String, i64)>> {
     Ok(sqlx::query_as(
         "SELECT n.id, n.name, n.price_cents FROM services s JOIN products p ON p.id = s.product_id
-         JOIN products n ON n.module = s.module AND n.cycle = p.cycle AND n.active AND n.id != p.id
+         JOIN products n ON n.module = s.module AND n.cycle = p.cycle AND n.active AND NOT n.hidden AND n.id != p.id
          WHERE s.id = ? AND s.status = 'active' AND s.next_due IS NOT NULL ORDER BY n.price_cents",
     )
     .bind(service_id)

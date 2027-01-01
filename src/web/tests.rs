@@ -756,7 +756,8 @@ async fn full_journey() {
     .bind(lea).fetch_one(&app.db).await.unwrap();
     assert_eq!(left, (format!("closed-{lea}@invalid"), format!("#{lea}"), 0, 0));
     assert!(admin.page(&format!("/invoices/{bill}")).await.contains("Lea Weg"), "the invoice keeps who it was written to");
-    assert!(admin.page(&format!("/admin/clients/{lea}")).await.contains("Konto ist geschlossen"));
+    let closed_page = admin.page(&format!("/admin/clients/{lea}")).await;
+    assert!(closed_page.contains("Konto ist geschlossen") && !closed_page.contains(&format!("action=\"/admin/clients/{lea}")), "no forms that only lead to an error");
     for booking in ["/credit", "/invoice", "/order", ""] {
         let refused = admin.send("POST", &format!("/admin/clients/{lea}{booking}"), "amount=5&note=x&description=x&product_id=1&name=Lea&email=lea%40x.de&company=&address=", None).await;
         assert!(refused.status == StatusCode::BAD_REQUEST && refused.body.contains("Konto ist geschlossen"), "{booking}");

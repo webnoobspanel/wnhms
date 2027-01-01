@@ -857,3 +857,35 @@ async fn saved_payment_method_pays_due_invoices() {
     crate::billing::run(&app, "2026-02-01").await.unwrap();
     assert_eq!(status(third).await.0, "unpaid", "nothing saved, nothing charged");
 }
+
+/// A screen reader names a form field by its label; a field without one is just "edit text".
+// shortcut: a field counts as labelled inside any open <label> or with aria-label / a matching for=;
+// title= and aria-labelledby are not known, add them when a template needs one.
+#[test]
+fn every_form_field_has_a_label() {
+    let (mut dirs, mut fields) = (vec![std::path::PathBuf::from("templates")], 0);
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "html") {
+                continue;
+            }
+            let page = std::fs::read_to_string(&path).unwrap();
+            for (at, _) in page.match_indices('<') {
+                let tag = &page[at..at + page[at..].find('>').unwrap_or(0)];
+                if !["<input", "<select", "<textarea"].iter().any(|name| tag.starts_with(name)) || tag.contains("type=\"hidden\"") || tag.contains("type=\"submit\"") {
+                    continue;
+                }
+                fields += 1;
+                let inside_label = page[..at].rfind("<label") > page[..at].rfind("</label>");
+                let named_by_for = tag.split("id=\"").nth(1).and_then(|rest| rest.split('"').next()).is_some_and(|id| page.contains(&format!("for=\"{id}\"")));
+                assert!(inside_label || named_by_for || tag.contains("aria-label"), "{}: no label for {tag}>", path.display());
+            }
+        }
+    }
+    assert!(fields > 50, "the templates were not found");
+}

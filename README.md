@@ -146,6 +146,9 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
 - The PDF of an open invoice prints the bank details from the settings and the payment reference.
 - Cart: clients put several products aside and order them together, with one invoice and one
   payment for all of them.
+- With an IBAN in the bank details, an open invoice carries a QR code that banking apps read the
+  whole transfer from (EPC "GiroCode": payee, IBAN, amount, invoice number), on its page and in
+  the PDF.
 - Products can sit in shop categories. Promo codes take a percentage off an order's first invoice.
 - *Reports* shows invoiced and received amounts per month and exports each month's documents as
   CSV for bookkeeping.

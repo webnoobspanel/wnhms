@@ -589,7 +589,13 @@ struct TicketForClient {
 /// The team writes first: a ticket in the client's name with the team's message in it. The
 /// client is told by mail like for any answer and replies in their client area.
 async fn client_ticket(State(app): State<App>, Staff(user): Staff, Path(id): Path<i64>, Form(form): Form<TicketForClient>) -> Page {
-    let (subject, body) = (form.subject.trim(), form.body.trim());
+    let ticket = ticket_for(&app, &user, id, &form.subject, &form.body).await?;
+    redirect(&format!("/tickets/{ticket}"))
+}
+
+/// The team opens a ticket with a client, who gets it by mail. Shared with the API.
+pub async fn ticket_for(app: &App, user: &crate::auth::User, id: i64, subject: &str, body: &str) -> Result<i64, Error> {
+    let (subject, body) = (subject.trim(), body.trim());
     if subject.is_empty() || body.is_empty() {
         return Err(bad(tr("Subject and message must not be empty.")));
     }
@@ -604,9 +610,9 @@ async fn client_ticket(State(app): State<App>, Staff(user): Staff, Path(id): Pat
     let ticket = sqlx::query("INSERT INTO tickets (user_id, subject, status) VALUES (?, ?, 'answered')").bind(id).bind(subject).execute(&mut *tx).await?.last_insert_rowid();
     sqlx::query("INSERT INTO ticket_messages (ticket_id, user_id, body) VALUES (?, ?, ?)").bind(ticket).bind(user.id).bind(body).execute(&mut *tx).await?;
     let lang = mail::user_lang(&mut *tx, id).await?;
-    mail::send(&mut *tx, &app, &s, mail::To::User(id), &lang, "ticket", context! { id => ticket, subject, body }).await?;
+    mail::send(&mut *tx, app, &s, mail::To::User(id), &lang, "ticket", context! { id => ticket, subject, body }).await?;
     tx.commit().await?;
-    redirect(&format!("/tickets/{ticket}"))
+    Ok(ticket)
 }
 
 /// Support staff see this page too, without its forms (the template leaves them out).

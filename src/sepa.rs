@@ -218,7 +218,12 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     .await?;
     let collecting: Vec<(i64, String, i64, String, i64)> =
         collecting.into_iter().map(|(id, file, name, total)| (id, settings::invoice_number(&s, id), file, name, total)).collect();
-    let soonest: String = sqlx::query_scalar("SELECT date('now', 'localtime', '+3 days')").fetch_one(&app.db).await?;
+    // Three days for the bank, and late enough that the file takes at least the first waiting invoice.
+    let soonest: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT max(date('now', 'localtime', '+3 days'), coalesce((SELECT min(v.due_date) FROM invoices v WHERE {COLLECTABLE}), ''))"
+    )))
+    .fetch_one(&app.db)
+    .await?;
     let ctx = context! { enabled => enabled(&s), waiting => Serde(waiting), collecting => Serde(collecting), files => Serde(files), soonest };
     render(&app, "admin/sepa.html", Some(&user), ctx).await
 }

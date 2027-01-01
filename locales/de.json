@@ -220,6 +220,7 @@
  "Invoices marked as paid: {}": "Als bezahlt gebuchte Rechnungen: {}",
  "It also runs by itself every hour.": "Läuft sonst stündlich von selbst.",
  "Item": "Position",
+ "Keep out of the shop's list (still orderable through its link)": "Nicht in der Shop-Liste zeigen (über den Link weiter bestellbar)",
  "Kind of cancellation": "Art der Kündigung",
  "Language": "Sprache",
  "Last changed on {}": "Zuletzt geändert am {}",

@@ -197,6 +197,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
   prices stay gross for everyone.)
 - A product can have a stock (say, the ten servers you have): each order takes one, the shop shows
   "Sold out" at zero, and an order cancelled unpaid gives its piece back.
+- A product can be kept out of the shop's list and still be ordered through its link, for an
+  offer made to single clients.
 - Clients change a running service's plan themselves: an upgrade is billed pro rata and starts
   when paid, a downgrade starts at once. They can also change their email address (the new one
   confirms itself through a mailed link).

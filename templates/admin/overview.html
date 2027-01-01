@@ -24,7 +24,7 @@
   <a href="/profile">{{ _("Set up two-factor login") }}</a></p>
 {% endif %}
 {% if stuck_events %}
-<p class="note">{{ _("The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.", stuck_events) }}</p>
+<p class="note"><a href="/admin/events">{{ _("The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.", stuck_events) }}</a></p>
 {% endif %}
 <form method="post" action="/admin/run">
   <p class="actions"><button class="quiet">{{ _("Run billing now") }}</button> <span class="muted">{{ _("It also runs by itself every hour.") }}</span></p>

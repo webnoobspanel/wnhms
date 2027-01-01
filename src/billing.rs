@@ -935,6 +935,15 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         .chain(abandoned.into_iter().map(|id| (id, Action::Terminate)));
     for (service_id, action) in actions {
         if let Err(e) = service_action(app, service_id, action, None).await {
+            // The run comes every hour and fails the same way until someone acts: one line and
+            // one mail to the team a day say it, not twenty-four.
+            let line = logf("Billing run: {}", &[&format!("{e:#}")]);
+            if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM activity WHERE text = ? AND at >= date('now'))").bind(&line).fetch_one(&app.db).await? {
+                continue;
+            }
+            if !s["admin_email"].is_empty() {
+                mail::queue(&app.db, &s["admin_email"], &line, &format!("{line}\n\n{}/services/{service_id}", app.base_url)).await?;
+            }
             eprintln!("billing run: {e:#}");
             crate::log(&app.db, None, &logf("Billing run: {}", &[&format!("{e:#}")])).await?;
         } else if action == Action::Suspend && terminate_days > 0 {
@@ -1299,6 +1308,23 @@ mod tests {
         mark_paid(&app, invoice, "bank", None).await.unwrap();
         let due: Vec<String> = sqlx::query_scalar("SELECT next_due FROM services WHERE status = 'active' ORDER BY id").fetch_all(&app.db).await.unwrap();
         assert_eq!(due, ["2026-02-28", "2027-01-31", "2027-01-31"]);
+    }
+
+    #[tokio::test]
+    async fn a_run_that_keeps_failing_says_so_once_a_day() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('admin_email', 'team@x.de')").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        run(&app, "2026-01-20").await.unwrap(); // renewal invoice, never paid
+        // The module is gone: suspending fails on every run.
+        sqlx::query("UPDATE services SET module = 'gone'").execute(&app.db).await.unwrap();
+        for _ in 0..3 {
+            run(&app, "2026-02-09").await.unwrap();
+        }
+        assert_eq!(service(&app).await.0, "active");
+        let told = count(&app, "SELECT (SELECT count(*) FROM activity WHERE text LIKE 'Billing run:%gone%') * 10 + (SELECT count(*) FROM emails WHERE to_addr = 'team@x.de' AND body LIKE '%/services/1')").await;
+        assert_eq!(told, 11, "one log line and one mail for three runs");
     }
 
     #[test]

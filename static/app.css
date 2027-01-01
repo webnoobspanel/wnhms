@@ -71,6 +71,8 @@ a:hover { color: var(--ink); }
 .pre, pre { white-space: pre-wrap; font: inherit; margin: 0; }
 /* A word without a place to break (a web address) is cut inside its cell instead of widening the table. */
 td { max-width: 30rem; }
+/* An invoice number stays in one piece: a narrow table would break it at its dash. */
+td a[href^="/invoices/"] { white-space: nowrap; }
 
 /* ---- tables: a ledger on a white panel ---- */
 table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

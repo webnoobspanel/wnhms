@@ -205,6 +205,7 @@
  "Mail delivery (until then mails wait in the queue)": "Mailversand (bis dahin warten Mails in der Warteschlange)",
  "Mail server (user name: the address)": "Mailserver (Benutzername: die Adresse)",
  "Mail to {} clients queued: {}": "Mail an {} Kunden eingereiht: {}",
+ "Mails that could not be sent and are no longer tried: {}. The reason is in the mail list.": "Mails, die nicht gesendet werden konnten und nicht mehr versucht werden: {}. Der Grund steht in der Mail-Liste.",
  "Main navigation": "Hauptnavigation",
  "Make collection file": "Sammeldatei erstellen",
  "Mark as paid": "Als bezahlt markieren",

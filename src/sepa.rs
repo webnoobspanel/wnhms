@@ -298,16 +298,53 @@ async fn file_paid(State(app): State<App>, Admin(user): Admin, Path(file): Path<
 /// A debit came back: the invoice leaves direct debit for good and the client pays another way.
 async fn debit_failed(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
     let s = settings::load(&app.db).await?;
-    let done = sqlx::query("UPDATE invoices SET sepa_file_id = 0 WHERE id = ? AND status = 'unpaid' AND sepa_file_id > 0").bind(id).execute(&app.db).await?;
-    if done.rows_affected() > 0 {
+    if debit_returned(&app, &s, id).await? {
         crate::log(&app.db, Some(user.id), &logf("Direct debit failed for invoice {}", &[&settings::invoice_number(&s, id)])).await?;
     }
     redirect(&format!("/invoices/{id}"))
 }
 
+/// Takes the invoice out of direct debit and tells the client. Until now they were told to do
+/// nothing, and a returned debit comes back long after the due date: so the invoice gets a new
+/// due date a week from now and its reminders start over, instead of a suspension the same hour.
+async fn debit_returned(app: &App, s: &Settings, id: i64) -> anyhow::Result<bool> {
+    let mut tx = app.tx().await?;
+    let row: Option<(i64, i64, String)> = sqlx::query_as(
+        "UPDATE invoices SET sepa_file_id = 0, reminders = 0, due_date = max(due_date, date('now', 'localtime', '+7 days'))
+         WHERE id = ? AND status = 'unpaid' AND sepa_file_id > 0 RETURNING user_id, total_cents, due_date",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((user_id, total_cents, due_date)) = row else { return Ok(false) };
+    let lang = crate::mail::user_lang(&mut *tx, user_id).await?;
+    let ctx = context! { id, number => settings::invoice_number(s, id), total_cents, due_date };
+    crate::mail::send(&mut *tx, app, s, crate::mail::To::User(user_id), &lang, "debit_failed", ctx).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_returned_debit_gives_the_client_a_week_and_a_mail() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        let s = settings::load(&app.db).await.unwrap();
+        let id = billing::manual_invoice(&app, 1, "Setup", 1500, "2020-01-01").await.unwrap();
+        assert!(!debit_returned(&app, &s, id).await.unwrap(), "not in a collection file: nothing to take back");
+        sqlx::query("UPDATE invoices SET sepa_file_id = 3, reminders = 2").execute(&app.db).await.unwrap();
+        assert!(debit_returned(&app, &s, id).await.unwrap());
+        let (file, reminders, week): (i64, i64, bool) =
+            sqlx::query_as("SELECT sepa_file_id, reminders, due_date = date('now', 'localtime', '+7 days') FROM invoices").fetch_one(&app.db).await.unwrap();
+        assert_eq!((file, reminders, week), (0, 0, true));
+        let mail: String = sqlx::query_scalar("SELECT subject || body FROM emails ORDER BY id DESC").fetch_one(&app.db).await.unwrap();
+        assert!(mail.contains("Direct debit failed") && mail.contains("15.00"), "{mail}");
+        // Suspension counts from the new due date, so tomorrow's run leaves the client alone.
+        assert!(!debit_returned(&app, &s, id).await.unwrap(), "once");
+    }
 
     #[test]
     fn iban_check() {

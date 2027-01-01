@@ -1,0 +1,9 @@
+Lastschrift fehlgeschlagen: Rechnung {{ number }}
+
+Guten Tag,
+
+wir konnten die Rechnung {{ number }} über {{ total_cents|money }} nicht von Ihrem Konto einziehen: Die Bank hat die Lastschrift zurückgegeben. Bitte begleichen Sie die Rechnung bis zum {{ due_date|date }} auf einem anderen Weg.
+
+{{ base_url }}/invoices/{{ id }}
+
+{{ site }}

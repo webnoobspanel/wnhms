@@ -807,6 +807,10 @@ async fn full_journey() {
     assert!(admin.page("/admin").await.contains("</strong>Lastschriften einzuziehen</a>"));
     assert_eq!(admin.send("POST", "/admin/sepa", "collect_on=2020-01-01", None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(client.send("POST", "/admin/sepa", "collect_on=2999-01-01", None).await.status, StatusCode::FORBIDDEN);
+    // Clients were told "on the due date at the earliest": a file for tomorrow takes nothing yet.
+    let tomorrow: String = sqlx::query_scalar("SELECT date('now', 'localtime', '+1 day')").fetch_one(&app.db).await.unwrap();
+    let early = admin.send("POST", "/admin/sepa", &format!("collect_on={tomorrow}"), None).await;
+    assert!(early.status == StatusCode::BAD_REQUEST && early.body.contains("bis zu diesem Tag f\u{e4}llig"), "{}", early.body);
     admin.post("/admin/sepa", "collect_on=2999-01-01").await;
     let xml = admin.page("/admin/sepa/1.xml").await;
     assert!(xml.contains("<ReqdColltnDt>2999-01-01</ReqdColltnDt>") && xml.contains("<Nm>Kim Mueller</Nm>") && xml.contains("<InstdAmt Ccy=\"EUR\">"), "{xml}");

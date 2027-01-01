@@ -2,7 +2,7 @@
 
 Hello,
 
-invoice {{ number }} for {{ total_cents|money }} is still unpaid. Please pay it so that your services are not suspended.
+invoice {{ number }} for {{ total_cents|money }} is still unpaid. {% if charge_failed %}We could not charge your saved payment method. {% endif %}Please pay it so that your services are not suspended.
 
 {{ base_url }}/invoices/{{ id }}
 

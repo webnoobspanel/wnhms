@@ -92,7 +92,7 @@ pub fn router(app: App) -> Router {
         .merge(public::routes())
         .merge(client::routes())
         .merge(admin::routes())
-        .merge(api::routes().route("/api/{*rest}", axum::routing::any(api::unknown)).layer(middleware::from_fn(api::json_errors)))
+        .merge(api::routes_json())
         .merge(crate::sepa::routes())
         .route("/static/{file}", axum::routing::get(static_file))
         .route("/lang/{code}", axum::routing::post(set_language))

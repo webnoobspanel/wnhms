@@ -148,6 +148,8 @@ impl<'a> Account<'a> {
             let fallback = if self.php() { "/index.php?$args" } else { "=404" };
             format!(
                 "    root {}/public;\n    index index.php index.html;\n    client_max_body_size {UPLOAD_MB}m;\n    \
+                 # Hidden files (.env, .git, .htpasswd) hold passwords and sources; only .well-known is public.\n    \
+                 location ~ /\\.(?!well-known/) {{ return 404; }}\n    \
                  location / {{ try_files $uri $uri/ {fallback}; }}\n{php}",
                 self.home
             )
@@ -919,6 +921,7 @@ pub mod tests {
         assert!(vhost.contains("fastcgi_pass unix:/run/php/webnoobs-wn7.sock;"));
         assert!(vhost.contains("client_max_body_size 64m;") && vhost.contains("upload_max_filesize=64M\npost_max_size=64M\";"));
         assert!(vhost.contains("location / { try_files $uri $uri/ /index.php?$args; }"));
+        assert!(vhost.contains("location ~ /\\.(?!well-known/) { return 404; }\n    location / {"));
         let pool = &sys.files[POOL];
         assert!(pool.contains("user = wn7") && pool.contains("open_basedir] = /var/www/wn7:/tmp"));
         assert!(pool.contains("php_admin_value[error_log] = /var/www/wn7/php-error.log\n"));

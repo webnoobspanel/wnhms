@@ -2,6 +2,7 @@
 {% from "_macros.html" import st %}
 {% block admin %}
 <h1>{{ client.name }} <span class="muted">#{{ client.id }}</span></h1>
+{% if closed %}<p class="error">{{ _("This account is closed.") }}</p>{% endif %}
 <p class="muted">{{ _("Client since {}", client.created_at[:10]|date) }}{% if client.is_admin %}, {{ _("admin") }}{% endif %}{% if client.is_support %}, {{ _("support staff") }}{% endif %}</p>
 {% set admin = user.is_admin %}
 {% if not admin %}

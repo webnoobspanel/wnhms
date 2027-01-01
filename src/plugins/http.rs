@@ -158,5 +158,14 @@ mod tests {
         let err = billing::service_custom(&app, 1, "restart", "boom", None).await.unwrap_err();
         assert!(format!("{err:#}").contains("the module says no"));
         assert_eq!(mails().await, before);
+
+        // A paid plan change the module refuses: the service stays on its plan and the team is mailed.
+        sqlx::query("INSERT INTO products (name, price_cents, cycle, module, config) VALUES ('Web L', 900, 'monthly', 'http:panel', '{}')").execute(&app.db).await.unwrap();
+        let upgrade = billing::change_plan(&app, 1, 2, "2026-01-10", None).await.unwrap().expect("a dearer plan is invoiced first");
+        set(format!("panel {url} wrong")).await;
+        billing::mark_paid(&app, upgrade, "bank", None).await.unwrap();
+        let told: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM emails WHERE to_addr = 'team@x.de' AND subject LIKE '%service #1'), (SELECT product_id FROM services WHERE id = 1)")
+            .fetch_one(&app.db).await.unwrap();
+        assert_eq!(told, (1, 1));
     }
 }

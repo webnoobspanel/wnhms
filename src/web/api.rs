@@ -52,6 +52,31 @@ impl IntoResponse for ApiError {
 
 type Api = Result<Json<Value>, ApiError>;
 
+/// What the framework refuses before a handler sees it (a body that is no JSON, a page that is
+/// no number) comes as plain text, a method an address does not take as nothing at all;
+/// docs/api.md promises JSON for every error.
+async fn json_errors(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let res = next.run(req).await;
+    let plain = res.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_none_or(|t| t.starts_with("text/plain"));
+    if !plain || !(res.status().is_client_error() || res.status().is_server_error()) {
+        return res;
+    }
+    let status = res.status();
+    let text = axum::body::to_bytes(res.into_body(), 64 * 1024).await.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let text = if text.is_empty() { status.canonical_reason().unwrap_or("error").to_lowercase() } else { text };
+    ApiError(status, text).into_response()
+}
+
+/// An address the API does not have. Like every other one it answers only with a token.
+async fn unknown(_: Token) -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "not found".into())
+}
+
+/// The API's routes with its promise about errors kept for all of them.
+pub fn routes_json() -> Router<App> {
+    routes().route("/api/{*rest}", axum::routing::any(unknown)).layer(axum::middleware::from_fn(json_errors))
+}
+
 fn ok(value: impl serde::Serialize) -> Api {
     Ok(Json(serde_json::to_value(value).map_err(anyhow::Error::from)?))
 }

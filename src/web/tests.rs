@@ -590,6 +590,10 @@ async fn full_journey() {
     // The admin's lists can be searched: by client, by what the row says, by number.
     let found = admin.page("/admin/invoices?q=kim").await;
     assert!(found.contains("/invoices/1\"") && found.contains("value=\"kim\""), "{found}");
+    // How an invoice was paid is said in words, not with the value stored for it.
+    let stored: Vec<String> = sqlx::query_scalar("SELECT DISTINCT gateway FROM invoices WHERE gateway IS NOT NULL").fetch_all(&app.db).await.unwrap();
+    assert!(stored.contains(&"manual".to_owned()) && stored.contains(&"credit".to_owned()), "{stored:?}");
+    assert!(found.contains("<td>von Hand als bezahlt markiert</td>") && found.contains("<td>mit Guthaben</td>") && !found.contains("<td>manual</td>") && !found.contains("<td>credit</td>"), "{found}");
     assert!(!admin.page("/admin/invoices?q=niemand").await.contains("/invoices/1\""));
     let numbered = admin.page("/admin/invoices?q=RE-00002").await;
     assert!(numbered.contains("/invoices/2\"") && !numbered.contains("/invoices/1\""), "{numbered}");

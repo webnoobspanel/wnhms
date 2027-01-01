@@ -105,7 +105,22 @@ async fn run_now(State(app): State<App>, _: Admin) -> Page {
 
 async fn invoice_list(State(app): State<App>, Admin(user): Admin, Query(q): Query<ListQuery>) -> Page {
     let s = settings::load(&app.db).await?;
-    let ctx = context! { list => Serde(invoices(&app.db, &s, None, &q).await?) };
+    let mut list = invoices(&app.db, &s, None, &q).await?;
+    // The column says how an invoice was paid in words, not with the value stored for it.
+    for invoice in &mut list.rows {
+        invoice.gateway = invoice.gateway.take().map(|stored| match stored.as_str() {
+            "manual" => tr("marked as paid by hand"),
+            "bank" => tr("Bank transfer"),
+            "sepa" => tr("SEPA direct debit"),
+            "credit" => tr("with credit"),
+            "promo" => tr("Promo code"),
+            "free" => tr("no amount due"),
+            "stripe" => "Stripe".into(),
+            "api" => "API".into(),
+            _ => stored,
+        });
+    }
+    let ctx = context! { list => Serde(list) };
     render(&app, "admin/invoices.html", Some(&user), ctx).await
 }
 

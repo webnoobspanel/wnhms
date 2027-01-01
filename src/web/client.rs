@@ -583,6 +583,19 @@ async fn post_message(app: &App, user: &User, ticket: &Ticket, body: &str, file:
     Ok(())
 }
 
+/// An answer written by a program through the API, which may close the ticket with it.
+pub async fn reply_for(app: &App, user: &User, id: i64, body: &str, close: bool) -> Result<(), Error> {
+    let ticket = load_ticket(app, user, id).await?;
+    if body.trim().is_empty() {
+        return Err(bad(tr("The message must not be empty.")));
+    }
+    post_message(app, user, &ticket, body.trim(), None).await?;
+    if close {
+        sqlx::query("UPDATE tickets SET status = 'closed' WHERE id = ?").bind(id).execute(&app.db).await?;
+    }
+    Ok(())
+}
+
 const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 /// Per account and day, so that nobody fills the database with uploads.
 const FILES_PER_DAY: i64 = 10;

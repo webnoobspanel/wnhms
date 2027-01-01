@@ -1049,6 +1049,25 @@ async fn stripe_webhook_pays_the_invoice() {
 /// Stripe keeps the payment method of the first checkout; later invoices are charged to it on
 /// their due date, once. Runs against a stand-in for Stripe's API that records what it is sent.
 #[tokio::test]
+async fn api_writes_a_one_off_invoice() {
+    let app = crate::test_app().await;
+    let (mut admin, mut client, mut script) = (Browser::new(&app), Browser::new(&app), Browser::new(&app));
+    admin.post("/register", "name=Admin&email=a%40x.de&password=supersecret1").await;
+    client.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    sqlx::query("UPDATE users SET is_admin = 1 WHERE id = 1").execute(&app.db).await.unwrap();
+    let made = admin.send("POST", "/admin/api", "name=Books", Some("http://test")).await;
+    script.bearer = made.body.split("id=\"new-token\">").nth(1).unwrap().split('<').next().unwrap().to_owned();
+    // For work billed from another system.
+    let written = script.send("POST", "/api/v1/invoices", r#"{"client_id": 2, "description": "Two hours of migration", "amount_cents": 15000}"#, None).await;
+    let id = serde_json::from_str::<serde_json::Value>(&written.body).unwrap()["invoice_id"].as_i64().expect(&written.body);
+    assert!(client.page(&format!("/invoices/{id}")).await.contains("Two hours of migration"));
+    for wrong in [r#"{"client_id": 2, "description": " ", "amount_cents": 100}"#, r#"{"client_id": 2, "description": "x", "amount_cents": 0}"#, r#"{"client_id": 999, "description": "x", "amount_cents": 100}"#] {
+        assert!(script.send("POST", "/api/v1/invoices", wrong, None).await.status.is_client_error(), "{wrong}");
+    }
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM invoices").fetch_one(&app.db).await.unwrap(), 1);
+}
+
+#[tokio::test]
 async fn saved_payment_method_pays_due_invoices() {
     use axum::extract::Path;
     use axum::routing::{delete, get, post};

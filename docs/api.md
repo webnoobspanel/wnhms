@@ -46,6 +46,7 @@ they read `unpaid` like the others.
 | `POST /api/v1/orders` with `{"client_id": 12, "product_id": 3, "label": "example.org"}` | Orders a product for a client; returns `{"invoice_id": 45}`. `label` answers the product's question, if it has one; `"options": [1, 4]` (optional) books product options by id (the ids are on the admin's product page) |
 | `POST /api/v1/tickets` with `{"client_id": 12, "subject": "Maintenance on Saturday", "message": "Your server moves."}` | Opens a ticket with a client, who gets it by mail and can answer; returns `{"ticket_id": 8}`. Not for team members or closed accounts (`404`) |
 | `POST /api/v1/invoices/45/paid` | Marks an unpaid invoice paid and activates what it pays for. Doing it twice is harmless |
+| `POST /api/v1/invoices` with `{"client_id": 12, "description": "Two hours of migration", "amount_cents": 15000}` | Writes a one-off invoice for a client and mails it; returns `{"invoice_id": 46}`. The amount is gross, like in the admin's form |
 | `POST /api/v1/invoices/45/cancel` | Cancels an unpaid invoice and writes the cancellation document |
 | `POST /api/v1/invoices/45/refund` | The same for a paid invoice. A Stripe payment is sent back by Stripe; other money you send back yourself |
 | `POST /api/v1/invoices/45/refund-part` with `{"cents": 300, "reason": "Outage on 3 January"}` | Gives back part of a paid invoice (gross amount) with a correction document; the invoice stays paid. Returns `{"id": 45, "document_id": 46, "money_sent": true}`; `money_sent` false means you send the money back yourself |

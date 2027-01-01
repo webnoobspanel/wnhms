@@ -24,6 +24,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/clients/{id}/credit", get(client_credit_get).post(client_credit))
         .route("/api/v1/invoices/{id}/paid", post(invoice_paid))
         .route("/api/v1/invoices/{id}/cancel", post(invoice_cancel))
+        .route("/api/v1/invoices", post(invoice_new))
         .route("/api/v1/invoices/{id}/refund", post(invoice_refund))
         .route("/api/v1/invoices/{id}/refund-part", post(invoice_refund_part))
         .route("/api/v1/services/{id}/{action}", post(service_action))
@@ -243,6 +244,18 @@ async fn invoice_status(app: &App, id: i64) -> Api {
 async fn invoice_paid(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {
     billing::mark_paid(&app, id, "api", Some(user.id)).await?;
     invoice_status(&app, id).await
+}
+
+#[derive(Deserialize)]
+struct NewInvoice {
+    client_id: i64,
+    description: String,
+    amount_cents: i64,
+}
+
+async fn invoice_new(State(app): State<App>, Token(user): Token, Json(form): Json<NewInvoice>) -> Api {
+    let invoice_id = super::admin::invoice_for(&app, &user, form.client_id, &form.description, form.amount_cents).await?;
+    ok(json!({ "invoice_id": invoice_id }))
 }
 
 async fn invoice_cancel(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {

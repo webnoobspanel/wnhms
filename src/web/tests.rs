@@ -563,6 +563,21 @@ async fn full_journey() {
     assert_eq!(again.post("/register", "name=Lea&email=lea%40x.de&password=supersecret1").await, "/dashboard", "the address is free again");
     assert_eq!((kim_email, kim_password), sqlx::query_as("SELECT email, password_hash FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap());
 
+    // An open invoice offers a code for banking apps once the bank details hold an IBAN; a paid one has none.
+    let bank: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'bank_details'").fetch_one(&app.db).await.unwrap();
+    for (status, details, shown) in [("unpaid", "IBAN DE00", false), ("unpaid", "Acme\nIBAN DE02 1203 0000 0000 2020 51", true), ("paid", "IBAN DE02 1203 0000 0000 2020 51", false)] {
+        sqlx::query("UPDATE settings SET value = ? WHERE key = 'bank_details'").bind(details).execute(&app.db).await.unwrap();
+        let id: i64 = sqlx::query_scalar("SELECT id FROM invoices WHERE status = ? AND cancels IS NULL AND total_cents > 0 LIMIT 1").bind(status).fetch_one(&app.db).await.unwrap();
+        let page = admin.page(&format!("/invoices/{id}")).await;
+        assert_eq!(page.contains("class=\"qr\"") && page.contains("<svg"), shown, "{status} {details}");
+        // The PDF draws the same code: as many dark squares as the code for exactly this transfer has.
+        let (cents, prefix): (i64, String) = sqlx::query_as("SELECT total_cents, (SELECT value FROM settings WHERE key = 'invoice_prefix') FROM invoices WHERE id = ?").bind(id).fetch_one(&app.db).await.unwrap();
+        let transfer = format!("BCD\n002\n1\nSCT\n\nAcme Hosting\nDE02120300000000202051\nEUR{}.{:02}\n\n\n{prefix}{id:05}", cents / 100, cents % 100);
+        let dark = qrcode::QrCode::new(transfer).unwrap().to_colors().iter().filter(|c| **c == qrcode::Color::Dark).count();
+        assert_eq!(admin.send("GET", &format!("/invoices/{id}/pdf"), "", None).await.body.matches(" re\n").count(), if shown { dark } else { 0 }, "PDF {status} {details}");
+    }
+    sqlx::query("UPDATE settings SET value = ? WHERE key = 'bank_details'").bind(bank).execute(&app.db).await.unwrap();
+
     // The invoice as a PDF: for its client and the admin, nobody else; mails about invoices carry it.
     let pdf = client.send("GET", &format!("{with_option}/pdf"), "", None).await;
     assert!(pdf.status == StatusCode::OK && pdf.body.starts_with("%PDF-1.4") && pdf.body.contains("/Type /Page "), "{}", &pdf.body[..pdf.body.len().min(300)]);

@@ -2,7 +2,8 @@
 //!
 //! `templates/invoice.pdf.txt` writes the document as marked-up lines, with the same data and
 //! translations as the invoice page; `render` lays those lines out. Each line starts with a marker:
-//! `# ` title, `* ` bold, `. ` normal, `~ ` small and grey, `- ` list item; `---` is a rule and
+//! `# ` title, `* ` bold, `. ` normal, `~ ` small and grey, `- ` list item, `@ ` a QR code of the
+//! line's text (each `|` in it stands for a line break); `---` is a rule and
 //! `_` a gap. Text behind a tab goes right-aligned to the right margin (amounts).
 
 use crate::settings::Settings;
@@ -99,6 +100,25 @@ pub fn render(markup: &str) -> Vec<u8> {
         }
         if line == "_" {
             y -= 8.0;
+            continue;
+        }
+        // A line marked "@ " is drawn as a QR code, each "|" in it standing for a line break.
+        if let Some(Ok(code)) = line.strip_prefix("@ ").map(|text| qrcode::QrCode::new(text.replace('|', "\n"))) {
+            // 90 pt (32 mm) wide: banking apps read that from paper without trouble.
+            let (n, side) = (code.width(), 90.0);
+            if y - side < MARGIN {
+                pages.push(String::new());
+                y = top;
+            }
+            y -= side;
+            let unit = side / n as f32;
+            let page = pages.last_mut().expect("has a page");
+            *page += "0 g\n";
+            for (i, _) in code.to_colors().iter().enumerate().filter(|(_, c)| **c == qrcode::Color::Dark) {
+                // A hair larger than its place, so no light seams show between the squares.
+                *page += &format!("{:.3} {:.3} {:.3} {:.3} re\n", MARGIN + (i % n) as f32 * unit, y + side - (i / n + 1) as f32 * unit, unit + 0.05, unit + 0.05);
+            }
+            *page += "f\n";
             continue;
         }
         let (size, bold, grey, indent, content) = match (line.get(..2), line.get(2..)) {

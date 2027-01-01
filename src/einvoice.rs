@@ -18,7 +18,7 @@ fn postal(address: &str) -> Option<(String, String, String)> {
 }
 
 /// The IBAN in free text like "IBAN: DE89 3704 0044 0532 0130 00, BIC COBADEFFXXX".
-fn find_iban(text: &str) -> Option<String> {
+pub(crate) fn find_iban(text: &str) -> Option<String> {
     let words: Vec<&str> = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric())).collect();
     (0..words.len()).find_map(|start| {
         let mut joined = String::new();

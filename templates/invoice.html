@@ -67,6 +67,8 @@
 {% for g in gateways %}
 <h2>{{ _("Pay by {}", _(g.name)) }}</h2>
 {% if g.instructions %}<pre>{{ g.instructions }}</pre>{% endif %}
+{% if g.key == "bank" and giro %}<p class="muted">{{ _("Scan this code with your banking app instead:") }}</p>
+<div class="qr" role="img" aria-label="{{ _("QR code for your banking app") }}">{{ giro|safe }}</div>{% endif %}
 {% if g.online %}<form method="post" action="/invoices/{{ invoice.id }}/pay/{{ g.key }}"><p class="actions"><button>{{ _("Pay now") }}</button></p></form>{% endif %}
 {% endfor %}
 {% if invoice.status == "unpaid" and not gateways and not debit %}<p class="note">{{ _("No payment method is set up at the moment. Please contact us.") }}</p>{% endif %}

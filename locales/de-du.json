@@ -1,4 +1,5 @@
 {
+ "Code for your banking app (fills in the transfer):": "Code für deine Banking-App (füllt die Überweisung aus):",
  "Deletes your account and your personal data for good. Invoices are kept for as long as the law requires. This works once nothing is running, unpaid or left as credit.": "Löscht dein Konto und deine persönlichen Daten endgültig. Rechnungen bleiben so lange gespeichert, wie das Gesetz es verlangt. Das geht, sobald nichts mehr läuft, offen ist oder als Guthaben besteht.",
  "Everything we store about you, as a file:": "Alles, was wir über dich speichern, als Datei:",
  "If a debit comes back, open that invoice and report the debit as failed before you mark the rest as paid.": "Kommt eine Lastschrift zurück, öffne diese Rechnung und melde die Lastschrift dort als fehlgeschlagen, bevor du den Rest als bezahlt markierst.",
@@ -10,9 +11,11 @@
  "Please enter the current 6-digit code from your authenticator app.": "Bitte gib den aktuellen 6-stelligen Code aus deiner Authenticator-App ein.",
  "Programs use a token to work with the JSON API in your name. The API is described in docs/api.md.": "Mit einem Token arbeiten Programme in deinem Namen mit der JSON-API. Die API ist in docs/api.md beschrieben.",
  "Protect your account with a second step: a code from an authenticator app on your phone.": "Schütze dein Konto mit einem zweiten Schritt: einem Code aus einer Authenticator-App auf deinem Handy.",
+ "QR code for your banking app": "QR-Code für deine Banking-App",
  "SEPA direct debit is off. Enter your creditor identifier and the collecting account's IBAN in the settings; clients can then give a mandate in their profile.": "SEPA-Lastschrift ist aus. Trag in den Einstellungen deine Gläubiger-Identifikationsnummer und die IBAN des einziehenden Kontos ein; Kunden können dann im Profil ein Mandat erteilen.",
  "SEPA direct debit: your creditor identifier (empty = off)": "SEPA-Lastschrift: deine Gläubiger-Identifikationsnummer (leer = aus)",
  "Scan this code with your authenticator app, or type in the key. Then enter the 6-digit code the app shows.": "Scanne diesen Code mit deiner Authenticator-App oder tippe den Schlüssel ein. Gib dann den 6-stelligen Code ein, den die App anzeigt.",
+ "Scan this code with your banking app instead:": "Stattdessen diesen Code mit deiner Banking-App scannen:",
  "Sends the money back through the payment provider, writes the cancellation document and tells the client. End the services yourself if they should stop.": "Erstattet das Geld über den Zahlungsanbieter, schreibt die Stornorechnung und informiert den Kunden. Beende die Dienste selbst, falls sie enden sollen.",
  "Sent through the public cancellation form, without login. Check that the sender is the client, then end the contract on the service's page and mark the cancellation as handled.": "Über das öffentliche Kündigungsformular eingegangen, ohne Anmeldung. Prüfe, ob der Absender der Kunde ist, beende dann den Vertrag auf der Seite des Dienstes und markiere die Kündigung als erledigt.",
  "Shown to everyone at /news; clients are pointed to a new post in their client area for two weeks. To reach clients by mail, use the service message under Emails.": "Für alle unter /news sichtbar; Kunden werden im Kundenbereich zwei Wochen lang auf einen neuen Beitrag hingewiesen. Um Kunden per Mail zu erreichen, nutze die Servicemitteilung unter E-Mails.",

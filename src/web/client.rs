@@ -229,6 +229,19 @@ struct PayOption<'a> {
     online: bool,
 }
 
+/// What banking apps read from a QR code to fill in a transfer (EPC069-12, in Germany "GiroCode"):
+/// version 002 needs no BIC, "1" says UTF-8, then payee, IBAN, amount and the reference as free text.
+fn giro_code(payee: &str, iban: &str, cents: i64, reference: &str) -> String {
+    let payee: String = payee.chars().filter(|c| !c.is_control()).take(70).collect();
+    format!("BCD\n002\n1\nSCT\n\n{payee}\n{iban}\nEUR{}.{:02}\n\n\n{reference}", cents / 100, cents % 100)
+}
+
+#[test]
+fn giro_code_has_the_fields_in_their_places() {
+    assert_eq!(giro_code("Acme\nGmbH", "DE02120300000000202051", 1645, "RE-9"), "BCD\n002\n1\nSCT\n\nAcmeGmbH\nDE02120300000000202051\nEUR16.45\n\n\nRE-9");
+    assert!(giro_code(&"x".repeat(99), "DE02", 5, "r").contains(&format!("\n{}\nDE02\nEUR0.05\n", "x".repeat(70))));
+}
+
 /// What an invoice document shows; the page and the PDF are both made from this.
 pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -> anyhow::Result<minijinja::Value> {
     let id = invoice.id;
@@ -259,6 +272,12 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
         net_cents => invoice.total_cents - invoice.tax_cents,
         // 1900 -> "19", 750 -> "7,5"
         tax_percent => format!("{}", invoice.tax_rate_bp as f64 / 100.0).replace('.', ","),
+        // For the PDF of an open invoice: the banking app code as one line, "|" for its line breaks
+        // (a visible sign, since control characters do not survive in the PDF's markup).
+        giro_line => (invoice.status == "unpaid" && invoice.cancels.is_none() && invoice.total_cents > 0)
+            .then(|| crate::einvoice::find_iban(&s["bank_details"]))
+            .flatten()
+            .map(|iban| giro_code(&s["company_name"].replace('|', "/"), &iban, invoice.total_cents, &invoice.number.replace('|', "/")).replace('\n', "|")),
         invoice => Serde(invoice),
         items => Serde(items),
         buyer => Serde(buyer),
@@ -293,7 +312,14 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
     } else {
         vec![]
     };
+    // Only with a bank transfer on offer and an IBAN we can read out of the bank details.
+    let giro = gateways
+        .iter()
+        .find(|g| g.key == "bank" && invoice.total_cents > 0)
+        .and_then(|_| crate::einvoice::find_iban(&s["bank_details"]))
+        .and_then(|iban| totp::qr_svg(&giro_code(&s["company_name"], &iban, invoice.total_cents, &ictx.number)).ok());
     let ctx = context! {
+        giro,
         credit_cents => if debit.is_some() { 0 } else { billing::credit_balance(&app.db, invoice.user_id).await? },
         // Whether cancelling this paid invoice sends the money back by itself.
         payment_ref => sqlx::query_scalar::<_, bool>("SELECT payment_ref != '' FROM invoices WHERE id = ?").bind(id).fetch_one(&app.db).await?,

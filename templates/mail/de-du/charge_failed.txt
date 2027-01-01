@@ -1,0 +1,9 @@
+Zahlung fehlgeschlagen: Rechnung {{ number }}
+
+Hallo,
+
+die Rechnung {{ number }} über {{ total_cents|money }} konnten wir nicht von deinem gespeicherten Zahlungsmittel abbuchen. Bitte begleiche sie auf einem anderen Weg:
+
+{{ base_url }}/invoices/{{ id }}
+
+{{ site }}

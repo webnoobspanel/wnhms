@@ -1,0 +1,9 @@
+Payment failed: invoice {{ number }}
+
+Hello,
+
+we could not charge invoice {{ number }} for {{ total_cents|money }} to your saved payment method. Please pay it another way:
+
+{{ base_url }}/invoices/{{ id }}
+
+{{ site }}

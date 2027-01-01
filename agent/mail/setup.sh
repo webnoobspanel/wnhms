@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prepares Postfix and Dovecot (Debian 12 packages postfix, dovecot-imapd, dovecot-lmtpd) for the
+# Prepares Postfix and Dovecot (Debian 12 or 13 packages postfix, dovecot-imapd, dovecot-lmtpd) for the
 # mailboxes webnoobs-agent manages. Run once as root, then restart both and start the agent with
 #   MAIL_DIR=/etc/webnoobs-mail
 #   MAIL_UPDATE="postmap /etc/webnoobs-mail/mailboxes /etc/webnoobs-mail/domains /etc/webnoobs-mail/forwards"

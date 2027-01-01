@@ -78,7 +78,7 @@ Match Group webnoobs
 
 ### Mailboxes
 
-With Postfix and Dovecot on the server (Debian 12: `apt install postfix dovecot-imapd
+With Postfix and Dovecot on the server (Debian 12 or 13: `apt install postfix dovecot-imapd
 dovecot-lmtpd`), clients create mailboxes at their domains themselves. Run `sh mail/setup.sh`
 once as root, restart both, and start the agent with `MAIL_DIR` and `MAIL_UPDATE` as in the table
 above. The script and `mail/dovecot.conf` are short; read them before running them on a server
@@ -101,7 +101,8 @@ that already handles mail.
 - The domain's MX record has to point at the server; that is the client's DNS. For mail that
   arrives elsewhere, set up SPF and DKIM (OpenDKIM or rspamd) yourself, and give Postfix and
   Dovecot a real certificate for the server's name: the agent does none of that.
-- Dovecot 2.4 (Debian 13) has a new configuration syntax; `mail/dovecot.conf` is written for 2.3.
+- Dovecot 2.4 (Debian 13) writes its settings differently from 2.3 (Debian 12): the script installs
+  `mail/dovecot-2.4.conf` or `mail/dovecot.conf` to match. Both keep the mail in the same place.
 
 ## Limits
 

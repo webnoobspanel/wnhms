@@ -273,13 +273,23 @@ async fn service_access(State(app): State<App>, Admin(user): Admin, Path(id): Pa
     // A key with "_" in front is the module's own, like the list of actions it offers.
     let data = lines.filter(|d| form.access.len() <= 2000 && d.keys().all(|key| !key.is_empty() && !key.starts_with('_')));
     let data = data.ok_or_else(|| bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")))?;
-    let changed = sqlx::query("UPDATE services SET data = ? WHERE id = ? AND module = 'manual'")
-        .bind(serde_json::Value::Object(data).to_string())
-        .bind(id)
-        .execute(&app.db)
-        .await?;
-    if changed.rows_affected() == 0 {
+    let written = !data.is_empty();
+    let changed: Option<(i64, String, String)> = sqlx::query_as(
+        "UPDATE services SET data = ?1 WHERE id = ?2 AND module = 'manual'
+         RETURNING user_id, label, (SELECT name FROM products WHERE id = product_id)",
+    )
+    .bind(serde_json::Value::Object(data).to_string())
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?;
+    let Some((client, label, product)) = changed else {
         return Err(bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")));
+    };
+    if written {
+        // The mail says "has new login details" and links to the page; the details stay out of it.
+        let lang = mail::user_lang(&app.db, client).await?;
+        let ctx = context! { product, label, service_id => id, action => "password" };
+        mail::send(&app.db, &app, &settings::load(&app.db).await?, mail::To::User(client), &lang, "service", ctx).await?;
     }
     crate::log(&app.db, Some(user.id), &logf("Access details of service #{} written by hand", &[&id.to_string()])).await?;
     redirect(&format!("/services/{id}"))

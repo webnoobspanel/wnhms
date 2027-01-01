@@ -75,6 +75,15 @@ expect "PHP reaches its database" "$(site other.org /db.php; cat /tmp/out)" "php
 echo '<?php echo @file_get_contents("/var/www/wn7/public/secret.php") === false ? "denied" : "LEAK";' > /var/www/wn8/public/spy.php
 chown wn8:wn8 /var/www/wn8/public/spy.php
 expect "accounts can't read each other" "$(site other.org /spy.php; cat /tmp/out)" "denied"
+# Nor through the web server, which may read every account's files: a link to another account's file is not served.
+echo secret8 > /var/www/wn8/public/secret.txt; chown wn8: /var/www/wn8/public/secret.txt
+runuser -u wn7 -- ln -s /var/www/wn8/public/secret.txt /var/www/wn7/public/leak.txt
+# (403 by itself; 404 where the site's "no such file" fallback answers first.)
+leak=$(site example.org /leak.txt; cat /tmp/out)
+case "$leak" in *secret8*) fail "a link handed out another account's file: $leak" ;; 40[34]*) echo "ok: a link to another account's file is not served" ;; *) fail "link to another account's file: got '$leak'" ;; esac
+runuser -u wn7 -- sh -c 'echo mine > /var/www/wn7/public/own.txt; ln -s own.txt /var/www/wn7/public/link.txt'
+expect "a link to the account's own file is" "$(site example.org /link.txt; cat /tmp/out)" "200mine"
+rm /var/www/wn7/public/leak.txt /var/www/wn7/public/link.txt /var/www/wn7/public/own.txt /var/www/wn8/public/secret.txt
 expect "domain is unique" "$(call create 9 example.org)" "already in use"
 expect "bad domain is refused" "$(call create 9 'x;y')" "422"
 

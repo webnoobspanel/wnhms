@@ -918,6 +918,7 @@ async fn email_change(State(app): State<App>, user: User, Form(form): Form<Email
         auth::EmailChange::Done => redirect("/profile"),
         auth::EmailChange::Mailed => profile_page(&app, &user, &trf("We sent a link to {}. The new address counts once you open it.", &[new])).await,
         auth::EmailChange::Taken => profile_page(&app, &user, &tr("This email address is already registered.")).await,
+        auth::EmailChange::TooSoon => profile_page(&app, &user, &tr("We sent a link a moment ago. A new one can be requested five minutes later.")).await,
     }
 }
 

@@ -595,6 +595,10 @@ async fn full_journey() {
     assert!(buddy.send("POST", "/profile/email", "email=kim%40x.de&current=supersecret1", None).await.body.contains("schon registriert"));
     let asked = buddy.send("POST", "/profile/email", "email=jo2%40x.de&current=supersecret1", None).await;
     assert!(asked.body.contains("Link an jo2@x.de geschickt"));
+    // Right away again, for somebody else's address: refused, and no mail goes there.
+    assert!(buddy.send("POST", "/profile/email", "email=victim%40x.de&current=supersecret1", None).await.body.contains("gerade erst einen Link"));
+    let to_victim: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE to_addr = 'victim@x.de'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(to_victim, 0);
     let mail: String = sqlx::query_scalar("SELECT body FROM emails WHERE to_addr = 'jo2@x.de'").fetch_one(&app.db).await.unwrap();
     let link = mail.split("http://test").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
     assert!(buddy.page("/profile").await.contains("placeholder=\"jo@x.de\""), "unchanged until confirmed");

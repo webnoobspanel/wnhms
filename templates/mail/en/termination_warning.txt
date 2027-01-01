@@ -1,0 +1,9 @@
+Service {{ product }}: its data is deleted on {{ delete_on|date }} if the invoice stays unpaid
+
+Hello,
+
+your service "{{ product }}", number {{ service_id }}, was suspended because an invoice is overdue. If the invoice is still unpaid on {{ delete_on|date }}, the service ends and its data is deleted. Paying the invoice switches the service on again:
+
+{{ base_url }}/dashboard
+
+{{ site }}

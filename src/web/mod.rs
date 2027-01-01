@@ -22,7 +22,6 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{FromRow, SqlitePool};
 
 pub enum Error {
-    Redirect(&'static str),
     /// Nobody is logged in; holds the page that was asked for.
     Login(String),
     Forbidden,
@@ -69,7 +68,6 @@ impl<E: Into<anyhow::Error>> From<E> for Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         match self {
-            Self::Redirect(to) => Redirect::to(to).into_response(),
             Self::Login(wanted) if next_ok(&wanted) => {
                 // Kept for ten minutes, in a cookie: the address of the login page stays the same.
                 let keep = format!("next={wanted}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600");

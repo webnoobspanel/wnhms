@@ -2,7 +2,8 @@
 //!
 //! `templates/invoice.pdf.txt` writes the document as marked-up lines, with the same data and
 //! translations as the invoice page; `render` lays those lines out. Each line starts with a marker:
-//! `# ` title, `* ` bold, `. ` normal, `~ ` small and grey, `- ` list item; `---` is a rule and
+//! `# ` title, `* ` bold, `. ` normal, `~ ` small and grey, `- ` list item, `@ ` a QR code of the
+//! line's text (each `|` in it stands for a line break); `---` is a rule and
 //! `_` a gap. Text behind a tab goes right-aligned to the right margin (amounts).
 
 use crate::settings::Settings;

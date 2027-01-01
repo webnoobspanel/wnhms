@@ -55,7 +55,7 @@
 <h3>{{ _("New ticket") }}</h3>
 {% if has_help %}<p class="muted">{{ _("Many questions are answered in the") }} <a href="/help">{{ _("help articles") }}</a>.</p>{% endif %}
 <form class="stack" method="post" action="/tickets">
-  <label>{{ _("Subject") }} <input name="subject" required></label>
+  <label>{{ _("Subject") }} <input name="subject" required maxlength="150"></label>
   <label>{{ _("Message") }} <textarea name="body" rows="5" required></textarea></label>
   <button>{{ _("Open ticket") }}</button>
 </form>

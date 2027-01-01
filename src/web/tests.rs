@@ -768,6 +768,15 @@ async fn full_journey() {
     let lea: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = 'lea@x.de'").fetch_one(&app.db).await.unwrap();
     let bill = crate::billing::manual_invoice(&app, lea, "Beratung", 1000, "2026-01-01").await.unwrap();
     leaver.post("/tickets", "subject=Frage&body=Geheim").await;
+    // A subject is one short line, and new tickets per day have an end.
+    let long = format!("subject={}&body=x", "a".repeat(151));
+    for wrong in ["subject=Hilfe%0D%0A%0D%0AIhr+Passwort+lautet&body=x", long.as_str()] {
+        assert_eq!(leaver.send("POST", "/tickets", wrong, None).await.status, StatusCode::BAD_REQUEST);
+    }
+    for _ in 0..19 {
+        leaver.post("/tickets", "subject=Nochmal&body=x").await;
+    }
+    assert!(leaver.send("POST", "/tickets", "subject=Nochmal&body=x", None).await.body.contains("viele Tickets"));
     assert!(leaver.send("POST", "/profile/close", "current=supersecret1", None).await.body.contains("noch nicht geschlossen"), "an invoice is open");
     admin.post(&format!("/admin/invoices/{bill}/paid"), "").await;
     assert_eq!(leaver.post("/profile/close", "current=supersecret1").await, "/");

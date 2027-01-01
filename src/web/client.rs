@@ -484,10 +484,22 @@ async fn notify_team(app: &App, ticket_id: i64, subject: &str, body: &str) -> an
     Ok(())
 }
 
+const TICKETS_PER_DAY: i64 = 20;
+
 async fn ticket_new(State(app): State<App>, user: User, Form(form): Form<NewTicket>) -> Page {
     let (subject, body) = (form.subject.trim(), form.body.trim());
     if subject.is_empty() || body.is_empty() {
         return Err(bad(tr("Subject and message must not be empty.")));
+    }
+    // The subject is the first line of the mail to the team: a line break in it would let the
+    // client write the start of that mail's text.
+    if subject.chars().count() > 150 || subject.chars().any(char::is_control) {
+        return Err(bad(tr("Please keep the subject to one line of at most 150 characters.")));
+    }
+    // Every new ticket mails the team, so one account cannot open them without end.
+    let today: i64 = sqlx::query_scalar("SELECT count(*) FROM tickets WHERE user_id = ? AND created_at > datetime('now', '-1 day')").bind(user.id).fetch_one(&app.db).await?;
+    if today >= TICKETS_PER_DAY {
+        return Err(bad(tr("You opened many tickets today. Please write into one of your open tickets.")));
     }
     let mut tx = app.tx().await?;
     let id = sqlx::query("INSERT INTO tickets (user_id, subject) VALUES (?, ?)")

@@ -139,6 +139,10 @@ async fn new_client(State(app): State<App>, Token(user): Token, Json(form): Json
     if !email.contains('@') || email.len() > 254 || email.chars().any(char::is_whitespace) || name.is_empty() {
         return Err(super::bad("a client needs a name and an email address").into());
     }
+    // The name is printed on invoices and in mail headers: the same limits as in the sign-up form.
+    if name.chars().count() > 100 || name.chars().any(char::is_control) {
+        return Err(super::bad("the name must be one line of at most 100 characters").into());
+    }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| super::bad("the country must be a two-letter code such as AT"))?;
     if !form.lang.is_empty() && !crate::i18n::supported(&form.lang) {
         return Err(super::bad("unknown language").into());

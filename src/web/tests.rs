@@ -184,7 +184,9 @@ async fn full_journey() {
     for wrong in ["access=no+colon", "access=_actions%3A+x", "access=%3A+x"] {
         assert_eq!(admin.send("POST", "/admin/services/1/access", wrong, None).await.status, StatusCode::BAD_REQUEST, "{wrong}");
     }
-    admin.post("/admin/services/1/access", "access=Server%3A+web7.x.de%3A8443%0D%0A%0D%0ABenutzer%3A+kim").await;
+    for _same_twice in 0..2 {
+        admin.post("/admin/services/1/access", "access=Server%3A+web7.x.de%3A8443%0D%0A%0D%0ABenutzer%3A+kim").await;
+    }
     let told: (i64, i64) = sqlx::query_as("SELECT count(*), coalesce(sum(body LIKE '%web7%'), 0) FROM emails WHERE to_addr = 'kim@x.de' AND subject LIKE '%neue Zugangsdaten%'").fetch_one(&app.db).await.unwrap();
     assert_eq!(told, (1, 0), "the client is told to look, and the details stay out of the mail");
     let details = client.page("/services/1").await;

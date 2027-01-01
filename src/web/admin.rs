@@ -215,12 +215,15 @@ async fn service_access(State(app): State<App>, Admin(user): Admin, Path(id): Pa
     // A key with "_" in front is the module's own, like the list of actions it offers.
     let data = lines.filter(|d| form.access.len() <= 2000 && d.keys().all(|key| !key.is_empty() && !key.starts_with('_')));
     let data = data.ok_or_else(|| bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")))?;
-    let written = !data.is_empty();
+    let data = serde_json::Value::Object(data).to_string();
+    // Saving the same again is no news for the client, and neither is taking the details away.
+    let before: Option<String> = sqlx::query_scalar("SELECT data FROM services WHERE id = ?").bind(id).fetch_optional(&app.db).await?;
+    let written = data != "{}" && before.as_deref() != Some(&data);
     let changed: Option<(i64, String, String)> = sqlx::query_as(
         "UPDATE services SET data = ?1 WHERE id = ?2 AND module = 'manual'
          RETURNING user_id, label, (SELECT name FROM products WHERE id = product_id)",
     )
-    .bind(serde_json::Value::Object(data).to_string())
+    .bind(data)
     .bind(id)
     .fetch_optional(&app.db)
     .await?;

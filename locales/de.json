@@ -8,6 +8,7 @@
  "A code is letters and digits, the discount 1 to 100 percent, the limit a number.": "Ein Code besteht aus Buchstaben und Ziffern, der Rabatt liegt zwischen 1 und 100 Prozent, das Limit ist eine Zahl.",
  "A code takes a percentage off the first invoice of an order (price and setup fee). Renewals cost the normal price.": "Ein Code zieht einen Prozentsatz von der ersten Rechnung einer Bestellung ab (Preis und Einrichtungsgebühr). Verlängerungen kosten den normalen Preis.",
  "A dearer plan is billed pro rata for the rest of the paid period and starts once that invoice is paid. A cheaper plan starts at once; its price applies from the next renewal, with no money back for the current period.": "Ein teurerer Tarif wird anteilig für den Rest der bezahlten Laufzeit berechnet und beginnt, sobald diese Rechnung bezahlt ist. Ein günstigerer Tarif gilt sofort; sein Preis gilt ab der nächsten Verlängerung, ohne Erstattung für die laufende Periode.",
+ "A message has at most 20000 characters; longer text goes in a file.": "Eine Nachricht hat höchstens 20000 Zeichen; längerer Text gehört in eine Datei.",
  "A product to sell": "Ein Produkt zum Verkaufen",
  "A way to get paid: bank details, Stripe or SEPA direct debit": "Ein Zahlungsweg: Bankverbindung, Stripe oder SEPA-Lastschrift",
  "A withdrawal within 14 days of the order ends the contract from the start: end the service and refund the invoice.": "Ein Widerruf innerhalb von 14 Tagen nach der Bestellung löst den Vertrag von Anfang an auf: Dienst beenden und Rechnung erstatten.",

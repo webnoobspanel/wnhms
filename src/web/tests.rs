@@ -216,7 +216,15 @@ async fn full_journey() {
     // Manual invoice and cancelling it.
     assert_eq!(admin.post("/admin/clients/2/invoice", "description=Einrichtung&amount=49").await, "/invoices/2");
     assert!(admin.page("/invoices/2").await.contains("Als bezahlt markieren"));
+    // A reminder by hand: one more mail with the invoice, only while it is unpaid.
+    let mails = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails WHERE subject LIKE '%RE-00002%'").fetch_one(&app.db).await.unwrap() };
+    let before = mails().await;
+    assert!(admin.page("/invoices/2").await.contains("/admin/invoices/2/remind"));
+    assert_eq!(admin.post("/admin/invoices/2/remind", "").await, "/invoices/2");
+    assert_eq!(mails().await, before + 1);
+    assert_eq!(client.send("POST", "/admin/invoices/2/remind", "", None).await.status, StatusCode::FORBIDDEN);
     admin.post("/admin/invoices/2/cancel", "").await;
+    assert_eq!(admin.send("POST", "/admin/invoices/2/remind", "", None).await.status, StatusCode::NOT_FOUND, "cancelled");
     let cancelled = client.page("/invoices/2").await;
     assert!(cancelled.contains("storniert") && cancelled.contains("Storniert durch") && cancelled.contains("RE-00003"));
     let document = client.page("/invoices/3").await;

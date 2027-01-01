@@ -129,6 +129,7 @@ fn templates() -> minijinja::Environment<'static> {
     tpl.add_filter("money", |cents: i64| i18n::money(&i18n::current(), cents));
     tpl.add_filter("date", |value: String| i18n::date(&i18n::current(), &value));
     tpl.add_filter("label", |value: String| i18n::tr(&value));
+    tpl.add_function("failing_jobs", || minijinja::Value::from_pairs(FAILING.lock().unwrap().clone()));
     tpl.add_function("_", |key: String, args: minijinja::value::Rest<minijinja::Value>| {
         let args: Vec<String> = args.0.iter().map(|a| a.to_string()).collect();
         i18n::trf(&key, &args.iter().map(String::as_str).collect::<Vec<_>>())
@@ -146,6 +147,38 @@ pub async fn test_app() -> App {
     }
 }
 
+/// The background jobs whose last run failed, with the error; the admin overview shows them.
+// shortcut: kept in memory, so empty after a restart until the job has run again (within its interval); store it when that matters.
+type Failing = std::sync::Mutex<std::collections::BTreeMap<&'static str, String>>;
+static FAILING: Failing = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// What `GET /health` answers: "ok", or the jobs that fail, so that an uptime monitor looking
+/// for "ok" raises the alarm. Only their names: the page is public.
+pub fn health() -> String {
+    health_line(&FAILING)
+}
+
+fn health_line(failing: &Failing) -> String {
+    let failing = failing.lock().unwrap();
+    if failing.is_empty() { "ok".into() } else { format!("failing: {}", failing.keys().copied().collect::<Vec<_>>().join(", ")) }
+}
+
+/// Puts a job's failure into the activity log, where an admin sees it; the console alone is read
+/// by nobody. Once per distinct error, not on every tick, and once when the job works again.
+async fn note_job(db: &sqlx::SqlitePool, failing: &Failing, name: &'static str, result: Result<()>, last: &mut String) {
+    let now = result.err().map(|e| format!("{e:#}").chars().take(300).collect::<String>()).unwrap_or_default();
+    if now != *last {
+        #[rustfmt::skip] // the i18n test needs each key right behind the opening parenthesis
+        let line = if now.is_empty() { logf("Background job {} works again", &[name]) } else { logf("Background job {} failed: {}", &[name, &now]) };
+        if let Err(e) = log(db, None, &line).await {
+            eprintln!("{name}: {line} (not logged: {e:#})");
+        }
+        let mut failing = failing.lock().unwrap();
+        if now.is_empty() { failing.remove(name) } else { failing.insert(name, now.clone()) };
+        *last = now;
+    }
+}
+
 /// Runs `job` forever, every `secs` seconds, logging failures.
 fn every<F, Fut>(secs: u64, name: &'static str, app: App, job: F)
 where
@@ -154,11 +187,14 @@ where
 {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(secs));
+        let mut last = String::new();
         loop {
             tick.tick().await;
-            if let Err(e) = job(app.clone()).await {
+            let result = job(app.clone()).await;
+            if let Err(e) = &result {
                 eprintln!("{name} failed: {e:#}");
             }
+            note_job(&app.db, &FAILING, name, result, &mut last).await;
         }
     });
 }
@@ -243,4 +279,21 @@ fn parses_prices() {
     for bad in ["", "-1", "9,999", "9.", "1e3", "1.000,00", "abc"] {
         assert_eq!(parse_cents(bad), None, "{bad}");
     }
+}
+
+#[tokio::test]
+async fn a_failing_job_is_in_the_activity_log_once() {
+    // Its own list of failing jobs, so that tests running beside this one see none.
+    let (app, failing, mut last) = (test_app().await, Failing::default(), String::new());
+    for result in [Ok(()), Err(anyhow::anyhow!("disk full")), Err(anyhow::anyhow!("disk full")), Ok(()), Ok(()), Err(anyhow::anyhow!("no route"))] {
+        note_job(&app.db, &failing, "mail queue", result, &mut last).await;
+    }
+    let lines: Vec<String> = sqlx::query_scalar("SELECT text FROM activity ORDER BY id").fetch_all(&app.db).await.unwrap();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[0].contains("mail queue") && lines[0].contains("disk full") && !lines[1].contains("disk full") && lines[2].contains("no route"), "{lines:?}");
+    // What the admin overview and the health check get.
+    assert_eq!(*failing.lock().unwrap(), [("mail queue", "no route".to_string())].into());
+    assert_eq!(health_line(&failing), "failing: mail queue");
+    note_job(&app.db, &failing, "mail queue", Ok(()), &mut last).await;
+    assert_eq!(health_line(&failing), "ok");
 }

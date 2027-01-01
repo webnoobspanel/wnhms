@@ -785,6 +785,19 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         if let Err(e) = service_action(app, service_id, action, None).await {
             eprintln!("billing run: {e:#}");
             crate::log(&app.db, None, &logf("Billing run: {}", &[&format!("{e:#}")])).await?;
+        } else if action == Action::Suspend && terminate_days > 0 {
+            // Terminating deletes the client's data: say on which day, while paying still prevents it.
+            let (user_id, product, delete_on): (i64, String, String) = sqlx::query_as(
+                "SELECT s.user_id, p.name, date(min(v.due_date), ?2) FROM services s JOIN products p ON p.id = s.product_id
+                 JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id AND v.status = 'unpaid'
+                 WHERE s.id = ?1",
+            )
+            .bind(service_id)
+            .bind(format!("+{} days", terminate_days + 1))
+            .fetch_one(&app.db)
+            .await?;
+            let lang = mail::user_lang(&app.db, user_id).await?;
+            mail::send(&app.db, app, &s, To::User(user_id), &lang, "termination_warning", context! { product, service_id, delete_on }).await?;
         }
     }
 
@@ -900,6 +913,25 @@ mod tests {
         // 45 of the 92 days from Nov 28 to Feb 28, of 90.00 more.
         let upgrade = change_plan(&app, 1, 4, "2027-01-14", None).await.unwrap().unwrap();
         assert_eq!(count(&app, &format!("SELECT total_cents FROM invoices WHERE id = {upgrade}")).await, 4402);
+    }
+
+    #[tokio::test]
+    async fn the_client_is_told_the_day_their_data_goes() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('terminate_days', '30')").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap(); // next due 02-01
+        run(&app, "2026-01-20").await.unwrap(); // renewal invoice
+        let warned = || async { count(&app, "SELECT count(*) FROM emails WHERE subject LIKE '%deleted on 2026-03-04%' AND body LIKE '%2026-03-04%'").await };
+        assert_eq!(warned().await, 0);
+        run(&app, "2026-02-09").await.unwrap(); // suspended
+        run(&app, "2026-02-10").await.unwrap();
+        assert_eq!((service(&app).await.0.as_str(), warned().await), ("suspended", 1), "one warning, with the suspension");
+        // The day in the mail is the day it happens.
+        run(&app, "2026-03-03").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended");
+        run(&app, "2026-03-04").await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
     }
 
     /// Several connections on a real file, as in production: orders and payments at the same

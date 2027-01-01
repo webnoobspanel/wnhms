@@ -52,5 +52,7 @@ Example:
 for a client, for a payment system of your own. Negative `cents` take credit back out; the balance
 never goes below zero (`400`). A closed account takes no credit (`400`). One booking is a million at most. The answer is `{"client_id": 12, "credit_cents": 500}`.
 
+`GET /api/v1/clients/12/credit` answers the same without booking anything.
+
     curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
          -d '{"cents": 500, "note": "Prepaid by transfer"}' https://billing.example.com/api/v1/clients/12/credit

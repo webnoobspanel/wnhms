@@ -387,6 +387,7 @@
  "Remove a mailbox with its mail, or a forwarding address": "Postfach samt Mails oder Weiterleitung löschen",
  "Remove payment method": "Zahlungsmittel entfernen",
  "Remove scheduled task": "Geplante Aufgabe entfernen",
+ "Remove the stored value: {}": "Gespeicherten Wert entfernen: {}",
  "Reopen": "Wieder öffnen",
  "Reply": "Antwort",
  "Reply template": "Antwortbaustein",

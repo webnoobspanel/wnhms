@@ -75,8 +75,11 @@ pub async fn load(db: &SqlitePool) -> Result<Settings> {
 /// Stores the known keys present in `form`. Unknown keys are ignored.
 pub async fn save(db: &SqlitePool, form: &HashMap<String, String>) -> Result<()> {
     for d in DEFS {
-        let Some(value) = form.get(d.key).map(|v| v.trim()) else { continue };
-        if d.kind == Kind::Secret && value.is_empty() {
+        let Some(mut value) = form.get(d.key).map(|v| v.trim()) else { continue };
+        // An empty field keeps a stored secret, so taking one away needs its own tick.
+        if d.kind == Kind::Secret && form.contains_key(&format!("clear_{}", d.key)) {
+            value = "";
+        } else if d.kind == Kind::Secret && value.is_empty() {
             continue;
         }
         sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")

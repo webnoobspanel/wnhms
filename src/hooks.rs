@@ -126,6 +126,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_changed_name_or_address_is_an_event_once() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        sqlx::query("DELETE FROM events").execute(&app.db).await.unwrap();
+        // The same values again, a login detail and closing the account are not this event.
+        for change in [
+            "UPDATE users SET name = 'A', address = ''", "UPDATE users SET name = 'B', address = 'Weg 1'", "UPDATE users SET totp_last_step = 5, notes = 'n'",
+            "UPDATE users SET email = 'closed@invalid', name = '#1', address = '', password_hash = ''",
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(change)).execute(&app.db).await.unwrap();
+        }
+        let events: Vec<(String, String)> = sqlx::query_as("SELECT event, data FROM events ORDER BY id").fetch_all(&app.db).await.unwrap();
+        assert_eq!(events, [("client.updated".to_string(), r#"{"client_id":1}"#.to_string()), ("client.closed".to_string(), r#"{"client_id":1}"#.to_string())]);
+    }
+
+    #[tokio::test]
     async fn every_credit_entry_is_an_event() {
         let app = crate::test_app().await;
         sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();

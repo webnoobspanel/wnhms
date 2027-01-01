@@ -169,6 +169,7 @@ English is the source language; `locales/<code>.json` maps each English text to 
 (German ships complete, and a test fails when a text is missing from it). To add a language, copy
 `locales/de.json`, translate the values, set `"_language"` to the language's own name and
 optionally add mail texts under `templates/mail/<code>/` (English is used otherwise).
+[docs/mails.md](docs/mails.md) lists every mail, when it is sent and the values its text can use.
 
 A variant holds only what differs from its base language: `locales/de-du.json` is German with
 the informal "du" and takes everything else from `de.json`; mails work the same way

@@ -46,6 +46,11 @@ async fn the_confirmation_link_can_be_sent_again() {
     assert_eq!(new.post("/profile/confirm", "").await, "/profile");
     assert_eq!(links().await, 2);
     assert!(!new.page("/profile").await.contains("/profile/confirm"));
+    // An admin is never held up for it and is not asked.
+    sqlx::query("UPDATE users SET email_verified = 0 WHERE email = 'neu@x.de'").execute(&app.db).await.unwrap();
+    assert!(new.page("/profile").await.contains("/profile/confirm"));
+    sqlx::query("UPDATE users SET is_admin = 1 WHERE email = 'neu@x.de'").execute(&app.db).await.unwrap();
+    assert!(!new.page("/profile").await.contains("/profile/confirm"));
 }
 
 impl Browser {

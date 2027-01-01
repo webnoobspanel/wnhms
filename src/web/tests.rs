@@ -551,7 +551,8 @@ async fn full_journey() {
     // A subject is one short line, and new tickets per day have an end.
     let long = format!("subject={}&body=x", "a".repeat(151));
     let wordy = format!("subject=x&body={}", "a".repeat(20_001));
-    assert_eq!(leaver.send("POST", "/tickets/2", &wordy, None).await.status, StatusCode::BAD_REQUEST, "a reply has the same limit");
+    let own: i64 = sqlx::query_scalar("SELECT max(id) FROM tickets WHERE user_id = ?").bind(lea).fetch_one(&app.db).await.unwrap();
+    assert_eq!(leaver.send("POST", &format!("/tickets/{own}"), &wordy, None).await.status, StatusCode::BAD_REQUEST, "a reply has the same limit");
     for wrong in ["subject=Hilfe%0D%0A%0D%0AIhr+Passwort+lautet&body=x", long.as_str(), wordy.as_str()] {
         assert_eq!(leaver.send("POST", "/tickets", wrong, None).await.status, StatusCode::BAD_REQUEST);
     }

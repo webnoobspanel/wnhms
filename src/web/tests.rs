@@ -306,6 +306,11 @@ async fn full_journey() {
     assert!(client.page(&format!("/tickets/{opened}")).await.contains("Noch 3 % frei."));
     assert_eq!(script.send("POST", "/api/v1/tickets", r#"{"client_id": 1, "subject": "x", "message": "y"}"#, None).await.status, StatusCode::NOT_FOUND);
     assert_eq!(script.send("POST", "/api/v1/tickets", r#"{"client_id": 2, "subject": " ", "message": "y"}"#, None).await.status, StatusCode::BAD_REQUEST);
+    let reply = format!("/api/v1/tickets/{opened}/reply");
+    assert_eq!(script.send("POST", &reply, r#"{"message": "Wieder 40 % frei.", "close": true}"#, None).await.body, format!(r#"{{"status":"closed","ticket_id":{opened}}}"#));
+    assert!(client.page(&format!("/tickets/{opened}")).await.contains("Wieder 40 % frei."));
+    assert_eq!(script.send("POST", &reply, r#"{"message": " "}"#, None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(script.send("POST", "/api/v1/tickets/999/reply", r#"{"message": "x"}"#, None).await.status, StatusCode::NOT_FOUND);
     assert_eq!(script.status("POST", "/api/v1/invoices/999/paid").await, StatusCode::NOT_FOUND);
     assert!(script.page("/api/v1/clients").await.contains("kim@x.de") && script.page("/api/v1/products").await.contains("Web S"));
     for path in ["/api/v1/services?status=active", "/api/v1/tickets"] {

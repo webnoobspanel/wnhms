@@ -20,6 +20,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/services", get(services))
         .route("/api/v1/invoices", get(invoice_list))
         .route("/api/v1/tickets", get(tickets).post(new_ticket))
+        .route("/api/v1/tickets/{id}/reply", post(ticket_reply))
         .route("/api/v1/orders", post(order))
         .route("/api/v1/invoices/{id}/paid", post(invoice_paid))
         .route("/api/v1/invoices/{id}/cancel", post(invoice_cancel))
@@ -108,6 +109,20 @@ struct NewTicket {
 async fn new_ticket(State(app): State<App>, Token(user): Token, Json(form): Json<NewTicket>) -> Api {
     let ticket = super::admin::ticket_for(&app, &user, form.client_id, &form.subject, &form.message).await?;
     ok(json!({ "ticket_id": ticket }))
+}
+
+#[derive(Deserialize)]
+struct Reply {
+    message: String,
+    #[serde(default)]
+    close: bool,
+}
+
+/// Answers a ticket, and the client gets it by mail: "the disk has room again", and closed.
+async fn ticket_reply(State(app): State<App>, Token(user): Token, Path(id): Path<i64>, Json(form): Json<Reply>) -> Api {
+    super::client::reply_for(&app, &user, id, &form.message, form.close).await?;
+    let status: String = sqlx::query_scalar("SELECT status FROM tickets WHERE id = ?").bind(id).fetch_one(&app.db).await?;
+    ok(json!({ "ticket_id": id, "status": status }))
 }
 
 async fn tickets(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -> Api {

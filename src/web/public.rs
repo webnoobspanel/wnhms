@@ -16,7 +16,7 @@ use serde::Deserialize;
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/", get(store))
-        .route("/login", get(auth_form).post(login))
+        .route("/login", get(auth_form).post(login_back))
         .route("/register", get(auth_form).post(register))
         .route("/logout", post(logout))
         .route("/logout/everywhere", post(logout_everywhere))
@@ -274,6 +274,20 @@ async fn login(State(app): State<App>, Form(form): Form<Credentials>) -> Page {
             auth_error(&app, false, &form, &tr("Too many failed attempts. Please try again in 15 minutes.")).await
         }
     }
+}
+
+/// Logs in; whoever was sent here from a page that needs a login goes back to that page.
+async fn login_back(state: State<App>, headers: HeaderMap, form: Form<Credentials>) -> Page {
+    let mut page = login(state, form).await?;
+    let cookies = headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).unwrap_or("");
+    let wanted = cookies.split("; ").find_map(|c| c.strip_prefix("next=")).filter(|n| super::next_ok(n));
+    if let Some(next) = wanted
+        && page.headers().get(header::LOCATION).is_some_and(|to| to == "/dashboard")
+    {
+        page.headers_mut().insert(header::LOCATION, next.parse()?);
+        page.headers_mut().append(header::SET_COOKIE, "next=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0".parse()?);
+    }
+    Ok(page)
 }
 
 async fn logout(State(app): State<App>, headers: HeaderMap) -> Page {

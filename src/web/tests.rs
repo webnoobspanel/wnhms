@@ -1157,6 +1157,19 @@ async fn full_journey() {
     assert_eq!(stranger.post(&link, "password=thirdsecret123").await, "/login");
     assert!(stranger.page(&link).await.contains("ungültig"), "reset links work once");
     assert_eq!(phone.post("/login", "email=kim%40x.de&password=thirdsecret123").await, "/dashboard");
+    // A link from a mail leads to the login and from there to the page it named; never to another site.
+    let mut mail = Browser::new(&app);
+    assert_eq!(mail.send("POST", "/profile", "", Some("http://test")).await.location, "/login");
+    assert_eq!(mail.cookie, "", "a form that was sent is not remembered");
+    for next in ["//evil.example", "https:evil.example", "/%5Cevil.example", "/invoices/1?x=1"] {
+        mail.cookie = format!("next={next}");
+        assert_eq!(mail.post("/login", "email=kim%40x.de&password=thirdsecret123").await, "/dashboard", "{next}");
+    }
+    mail.cookie.clear();
+    assert_eq!(mail.send("GET", "/invoices/1", "", None).await.location, "/login");
+    assert_eq!(mail.cookie, "next=/invoices/1");
+    assert!(mail.send("POST", "/login", "email=kim%40x.de&password=nope", Some("http://test")).await.body.contains("role=\"alert\""));
+    assert_eq!(mail.post("/login", "email=kim%40x.de&password=thirdsecret123").await, "/invoices/1");
 
     // Two-factor login: set up with a code from the app, then the password alone no longer logs in.
     assert_eq!(phone.post("/profile/2fa/start", "").await, "/profile");

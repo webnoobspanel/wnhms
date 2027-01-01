@@ -46,7 +46,7 @@
 {{ pager(more, "/dashboard") }}
 <h3>{{ _("New ticket") }}</h3>
 <form class="stack" method="post" action="/tickets">
-  <label>{{ _("Subject") }} <input name="subject" required></label>
+  <label>{{ _("Subject") }} <input name="subject" required maxlength="150"></label>
   <label>{{ _("Message") }} <textarea name="body" rows="5" required></textarea></label>
   <button>{{ _("Open ticket") }}</button>
 </form>

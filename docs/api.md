@@ -22,6 +22,7 @@ done (the message says why), `404` for unknown ids, `500` for our bugs.
 | `GET /api/v1/clients?page=1&q=text` | `{rows, page, has_next}`; `q` (optional) searches name, company and email |
 | `GET /api/v1/products` | `{rows}` |
 | `GET /api/v1/services?status=active&client=12&page=1` | `{rows, page, has_next, status, q}` |
+| `GET /api/v1/services/7` | One service as in the list |
 | `GET /api/v1/invoices?status=unpaid&client=12&page=1` | same shape |
 | `GET /api/v1/tickets?status=open&client=12&page=1` | same shape |
 

@@ -723,6 +723,21 @@ async fn full_journey() {
 
 /// A signed Stripe event pays exactly the invoice it names, and only with the right amount.
 #[tokio::test]
+async fn api_reads_one_service() {
+    let app = crate::test_app().await;
+    let (mut admin, mut script) = (Browser::new(&app), Browser::new(&app));
+    admin.post("/register", "name=Admin&email=a%40x.de&password=supersecret1").await;
+    sqlx::query("UPDATE users SET is_admin = 1 WHERE id = 1").execute(&app.db).await.unwrap();
+    sqlx::query("INSERT INTO products (name, price_cents, cycle, module) VALUES ('Web S', 500, 'monthly', 'manual')").execute(&app.db).await.unwrap();
+    sqlx::query("INSERT INTO services (user_id, product_id, price_cents) VALUES (1, 1, 500), (1, 1, 500)").execute(&app.db).await.unwrap();
+    let made = admin.send("POST", "/admin/api", "name=Books", Some("http://test")).await;
+    script.bearer = made.body.split("id=\"new-token\">").nth(1).unwrap().split('<').next().unwrap().to_owned();
+    let one: serde_json::Value = serde_json::from_str(&script.page("/api/v1/services/2").await).unwrap();
+    assert!(one["id"] == 2 && one["email"] == "a@x.de" && one["product"] == "Web S", "{one}");
+    assert_eq!(script.status("GET", "/api/v1/services/999").await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn stripe_webhook_pays_the_invoice() {
     let app = crate::test_app().await;
     sqlx::query("INSERT INTO settings VALUES ('stripe_secret_key', 'sk_test'), ('stripe_webhook_secret', 'whsec_test')").execute(&app.db).await.unwrap();

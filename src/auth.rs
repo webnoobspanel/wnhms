@@ -159,7 +159,9 @@ pub async fn send_verification(app: &App, user_id: i64) -> Result<()> {
     let token = random_token()?;
     let s = crate::settings::load(&app.db).await?;
     let mut tx = app.tx().await?;
-    let name: String = sqlx::query_scalar("UPDATE users SET verify_hash = ? WHERE id = ? RETURNING name")
+    // This link goes to the current address, so it must not confirm a requested new one: whoever
+    // asks for it again while a change is waiting gives the change up.
+    let name: String = sqlx::query_scalar("UPDATE users SET verify_hash = ?, pending_email = '' WHERE id = ? RETURNING name")
         .bind(sha256_hex(&token))
         .bind(user_id)
         .fetch_one(&mut *tx)
@@ -456,5 +458,18 @@ mod tests {
         let code = crate::totp::current("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", now_unix().unwrap());
         assert!(matches!(login(code.clone()).await, Login::Ok(1)));
         assert!(matches!(login(code).await, Login::NeedCode), "replayed code");
+    }
+
+    #[tokio::test]
+    async fn a_link_sent_to_the_old_address_does_not_confirm_a_new_one() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash, pending_email, verify_hash) VALUES ('me@x.de', 'A', 'x', 'victim@y.de', 'h')")
+            .execute(&app.db).await.unwrap();
+        send_verification(&app, 1).await.unwrap();
+        let (to, body): (String, String) = sqlx::query_as("SELECT to_addr, body FROM emails").fetch_one(&app.db).await.unwrap();
+        assert_eq!(to, "me@x.de");
+        assert!(verify_email(&app, body.split("/verify/").nth(1).unwrap().split_whitespace().next().unwrap()).await.unwrap());
+        let (email, verified): (String, bool) = sqlx::query_as("SELECT email, email_verified FROM users").fetch_one(&app.db).await.unwrap();
+        assert_eq!((email.as_str(), verified), ("me@x.de", true));
     }
 }

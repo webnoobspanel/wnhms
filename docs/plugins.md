@@ -127,6 +127,7 @@ choose a secret. webnoobs then sends each event as a `POST` with a JSON body:
 | `ticket.message` | `ticket_id`, `author_id` |
 | `ticket.closed`, `ticket.reopened` | `ticket_id`, `client_id`. Closed by either side or by itself; reopened when someone writes into a closed ticket |
 | `cancellation.received` | `cancellation_id`, `client_id` (null if no client has that address) |
+| `test.ping` | nothing. Sent by the button on the admin's "Webhook events" page, to try your receiver |
 
 Events carry ids, not personal data; read the details through the [API](api.md).
 

@@ -32,13 +32,15 @@ pub enum Error {
     Internal(anyhow::Error),
 }
 
-/// Whether the login may lead to this address afterwards: a plain path of this site, nothing else.
-// shortcut: an address with a query is not remembered, allow and encode one when a linked page needs it
-pub fn next_ok(path: &str) -> bool {
+/// Whether the login may lead to this address afterwards: a plain path of this site with, at
+/// most, a plain query (a filtered list); nothing that could name another site or end the cookie.
+pub fn next_ok(address: &str) -> bool {
+    let (path, query) = address.split_once('?').unwrap_or((address, ""));
     path.starts_with('/')
         && path != "/dashboard"
         && !path.contains("//")
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_-.".contains(&b))
+        && query.bytes().all(|b| b.is_ascii_alphanumeric() || b"=&_-.%+".contains(&b))
 }
 
 pub fn bad(msg: impl Into<String>) -> Error {

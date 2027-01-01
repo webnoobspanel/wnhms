@@ -26,6 +26,7 @@ done (the message says why), `404` for unknown ids, `500` for our bugs.
 | `GET /api/v1/clients/12` | One client as in the list, plus `credit_cents` (the credit they have with you) |
 | `GET /api/v1/products` | `{rows}` |
 | `GET /api/v1/services?status=active&client=12&page=1` | `{rows, page, has_next, status, q}` |
+| `GET /api/v1/services/7` | One service as in the list |
 | `GET /api/v1/invoices?status=unpaid&client=12&page=1` | same shape |
 | `GET /api/v1/invoices/45` | One invoice as in the list, plus `items`: each line's `description`, `details` (what exactly is delivered), `amount_cents`, and for a service its `service_id` and the billed `period_start` and `period_end` |
 | `GET /api/v1/tickets?status=open&client=12&page=1` | same shape |

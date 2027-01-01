@@ -118,8 +118,11 @@ choose a secret. webnoobs then sends each event as a `POST` with a JSON body:
 | Event | `data` |
 |---|---|
 | `client.created` | `client_id` |
+| `client.closed` | `client_id`. The account was closed and its personal data removed: delete what you keep about this client |
 | `invoice.created`, `invoice.paid`, `invoice.cancelled` | `invoice_id`, `client_id`, `status`; on `invoice.created` also `cancels` (set on a cancellation document) |
 | `service.created`, `service.active`, `service.suspended`, `service.cancelled`, `service.pending` | `service_id`, `client_id`, `product_id`, `status` |
+| `service.cancel_requested`, `service.cancel_withdrawn` | the same. The client asked for the service to end with its paid period, or took that back |
+| `service.plan_changed` | the same, with the new `product_id`. If the module refuses the change it is undone, and a second event carries the old product again |
 | `ticket.created` | `ticket_id`, `client_id` |
 | `ticket.message` | `ticket_id`, `author_id` |
 | `cancellation.received` | `cancellation_id`, `client_id` (null if no client has that address) |

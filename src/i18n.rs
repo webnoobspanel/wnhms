@@ -190,6 +190,17 @@ mod tests {
         assert_eq!(pick_with("de-du", None, Some("fr")), "de-du");
     }
 
+    /// A translation with a placeholder too few drops a value (an amount, a name) without any error.
+    #[test]
+    fn translations_keep_every_placeholder() {
+        for (language, catalog) in catalogs() {
+            for (english, translated) in catalog {
+                assert_eq!(english.matches("{}").count(), translated.matches("{}").count(), "{language}: {english}");
+                assert!(!translated.trim().is_empty(), "{language}: {english}");
+            }
+        }
+    }
+
     #[test]
     fn translates_with_fallback_and_arguments() {
         assert_eq!(t("de", "Invoices"), "Rechnungen");

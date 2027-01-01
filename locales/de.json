@@ -98,6 +98,7 @@
  "Company address (printed on invoices; postcode and city as the last line)": "Firmenanschrift (steht auf Rechnungen; Postleitzahl und Ort als letzte Zeile)",
  "Company address and tax number, for the invoices": "Firmenanschrift und Steuernummer, für die Rechnungen",
  "Company name": "Firmenname",
+ "Company, address or tax details are too long or have characters that are not allowed.": "Firma, Adresse oder Steuerangaben sind zu lang oder enthalten unzulässige Zeichen.",
  "Confirm withdrawal": "Widerruf bestätigen",
  "Consumers can withdraw from a contract within 14 days of ordering, without giving a reason and without logging in. We confirm receipt by email right away.": "Verbraucher können einen Vertrag innerhalb von 14 Tagen nach der Bestellung widerrufen, ohne Angabe von Gründen und ohne Anmeldung. Den Eingang bestätigen wir sofort per E-Mail.",
  "Contract": "Vertrag",

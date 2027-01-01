@@ -385,6 +385,10 @@ async fn full_journey() {
     client.post("/profile", "name=Kim&company=Kim+GmbH&address=Wien&vat_id=ATU99999999").await;
     let on: bool = sqlx::query_scalar("SELECT reverse_charge FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
     assert!(!on);
+    // What is printed on invoices has a size: no endless company name, no address of twenty lines.
+    for long in [format!("company={}&address=Wien", "K".repeat(201)), format!("company=K&address={}", "Weg+1%0D%0A".repeat(9)), "company=K%0AGmbH&address=Wien".to_owned(), format!("company=K&address=Wien&vat_id={}", "1".repeat(31))] {
+        assert_eq!(client.send("POST", "/profile", &format!("name=Kim&{long}"), None).await.status, StatusCode::BAD_REQUEST, "{long}");
+    }
 
     // Credit: the admin books it, the client pays an invoice with it; too little is refused.
     let bill = admin.post("/admin/clients/2/invoice", "description=Extra&amount=30").await;

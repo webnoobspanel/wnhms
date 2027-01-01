@@ -278,7 +278,7 @@ async fn a_failing_job_is_in_the_activity_log_once() {
     }
     let lines: Vec<String> = sqlx::query_scalar("SELECT text FROM activity ORDER BY id").fetch_all(&app.db).await.unwrap();
     assert_eq!(lines.len(), 3, "{lines:?}");
-    // What the admin overview shows. (The template is a variable because the i18n test reads `tr("` as a key.)
+    // What the admin overview shows. The template is a variable: written inside the call, the i18n test takes it for a key.
     let shown = "{% for job, error in failing_jobs()|items %}{{ job }}: {{ error }}{% endfor %}";
     assert_eq!(app.tpl.render_str(shown, ()).unwrap(), "mail queue: no route");
     note_job(&app.db, "mail queue", Ok(()), &mut last).await;

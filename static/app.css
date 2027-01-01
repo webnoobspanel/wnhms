@@ -76,6 +76,8 @@ th, td { text-align: left; padding: .6rem .9rem; border-bottom: 1px solid var(--
 tr:last-child > * { border-bottom: 0; }
 tr:first-child > th:not([scope]) { font-size: .85rem; font-weight: 600; color: var(--quiet); background: #f6f8fc; }
 th[scope="row"] { font-weight: 600; white-space: nowrap; width: 15rem; }
+/* On a phone the row heading is as wide as its text, so what stands beside it keeps room. */
+@media (max-width: 40rem) { th[scope="row"] { width: auto; } }
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 tbody tr:hover td { background: #fafbfe; }
 
@@ -142,6 +144,8 @@ form.stack + form.stack, table + form.stack { margin-top: 1rem; }
   h1 { font-size: 1.75rem; }
   .parties { grid-template-columns: 1fr; gap: 1rem; }
   table { display: block; overflow-x: auto; }
+  /* The rows still fill the panel, or their lines would end where the text does. */
+  table > tbody { display: table; width: 100%; }
 }
 
 @media print {

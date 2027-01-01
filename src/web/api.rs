@@ -20,6 +20,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/services", get(services))
         .route("/api/v1/invoices", get(invoice_list))
         .route("/api/v1/tickets", get(tickets).post(new_ticket))
+        .route("/api/v1/tickets/{id}", get(ticket))
         .route("/api/v1/tickets/{id}/reply", post(ticket_reply))
         .route("/api/v1/orders", post(order))
         .route("/api/v1/invoices/{id}/paid", post(invoice_paid))
@@ -109,6 +110,21 @@ struct NewTicket {
 async fn new_ticket(State(app): State<App>, Token(user): Token, Json(form): Json<NewTicket>) -> Api {
     let ticket = super::admin::ticket_for(&app, &user, form.client_id, &form.subject, &form.message).await?;
     ok(json!({ "ticket_id": ticket }))
+}
+
+/// One ticket with what was written in it, which the list leaves out.
+async fn ticket(State(app): State<App>, _: Token, Path(id): Path<i64>) -> Api {
+    let head: Option<(i64, String, String, String)> =
+        sqlx::query_as("SELECT t.user_id, u.email, t.subject, t.status FROM tickets t JOIN users u ON u.id = t.user_id WHERE t.id = ?").bind(id).fetch_optional(&app.db).await?;
+    let (user_id, email, subject, status) = head.ok_or(Error::NotFound)?;
+    // A file is named, not sent: it can be megabytes, and the ticket page hands it out.
+    let messages: Vec<(i64, i64, String, String, String)> =
+        sqlx::query_as("SELECT id, user_id, body, file_name, created_at FROM ticket_messages WHERE ticket_id = ? ORDER BY id").bind(id).fetch_all(&app.db).await?;
+    let messages: Vec<Value> = messages
+        .into_iter()
+        .map(|(id, author, body, file_name, created_at)| json!({ "id": id, "user_id": author, "from_client": author == user_id, "body": body, "file_name": file_name, "created_at": created_at }))
+        .collect();
+    ok(json!({ "id": id, "user_id": user_id, "email": email, "subject": subject, "status": status, "messages": messages }))
 }
 
 #[derive(Deserialize)]

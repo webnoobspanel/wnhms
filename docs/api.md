@@ -24,6 +24,7 @@ done (the message says why), `404` for unknown ids, `500` for our bugs.
 | `GET /api/v1/services?status=active&client=12&page=1` | `{rows, page, has_next, status, q}` |
 | `GET /api/v1/invoices?status=unpaid&client=12&page=1` | same shape |
 | `GET /api/v1/tickets?status=open&client=12&page=1` | same shape |
+| `GET /api/v1/tickets/9` | One ticket as in the list, plus `messages` from oldest to newest: `id`, `user_id`, `from_client`, `body`, `created_at`, and `file_name` when the message is an attached file (the file itself is on the ticket page) |
 
 Lists come newest first, 50 per page. `status` and `client` are optional filters, and so is
 `q`: part of the client's name or email or of the row's own text (product, domain, ticket

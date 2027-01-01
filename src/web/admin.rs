@@ -123,6 +123,7 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
         open_cancellations => stats.8, stuck_events => stats.9,
         recurring_cents => recurring_per_month(&app.db).await?,
         two_factor => sqlx::query_scalar::<_, bool>("SELECT totp_secret != '' FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?,
+        failed_mails => sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails WHERE sent_at IS NULL AND attempts >= ?").bind(mail::MAX_ATTEMPTS).fetch_one(&app.db).await?,
     };
     render(&app, "admin/overview.html", Some(&user), ctx).await
 }

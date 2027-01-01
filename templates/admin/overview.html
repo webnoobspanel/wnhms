@@ -28,6 +28,9 @@
 {% if stuck_events %}
 <p class="note">{{ _("The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.", stuck_events) }}</p>
 {% endif %}
+{% if failed_mails %}
+<p class="note"><a href="/admin/emails">{{ _("Mails that could not be sent and are no longer tried: {}. The reason is in the mail list.", failed_mails) }}</a></p>
+{% endif %}
 <form method="post" action="/admin/run">
   <p class="actions"><button class="quiet">{{ _("Run billing now") }}</button> <span class="muted">{{ _("It also runs by itself every hour.") }}</span></p>
 </form>

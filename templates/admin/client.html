@@ -5,14 +5,14 @@
 {% if closed %}<p class="error">{{ _("This account is closed.") }}</p>{% endif %}
 <p class="muted">{{ _("Client since {}", client.created_at[:10]|date) }}{% if client.is_admin %}, {{ _("admin") }}{% endif %}{% if client.is_support %}, {{ _("support staff") }}{% endif %}</p>
 {% set admin = user.is_admin %}
-{% if not admin or closed %}
+{% if not admin %}
 <table>
   <tr><th scope="row">{{ _("Email") }}</th><td>{{ client.email }}</td></tr>
   <tr><th scope="row">{{ _("Company") }}</th><td>{{ client.company }}</td></tr>
   <tr><th scope="row">{{ _("Billing address") }}</th><td class="pre">{{ client.address }}</td></tr>
   {% if client.notes %}<tr><th scope="row">{{ _("Notes") }}</th><td class="pre">{{ client.notes }}</td></tr>{% endif %}
 </table>
-{% else %}
+{% elif not closed %}
 <form class="stack" method="post" action="/admin/clients/{{ client.id }}">
   <label>{{ _("Name") }} <input name="name" value="{{ client.name }}" required></label>
   <label>{{ _("Email") }} <input type="email" name="email" value="{{ client.email }}" required></label>

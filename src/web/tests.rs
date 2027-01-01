@@ -22,6 +22,32 @@ struct Reply {
     body: String,
 }
 
+#[tokio::test]
+async fn the_confirmation_link_can_be_sent_again() {
+    let app = crate::test_app().await;
+    let mut new = Browser::new(&app);
+    new.post("/register", "name=Neu&email=neu%40x.de&password=supersecret1").await;
+    let links = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails WHERE to_addr = 'neu@x.de' AND body LIKE '%/verify/%'").fetch_one(&app.db).await.unwrap()
+    };
+    assert!(new.page("/profile").await.contains("action=\"/profile/confirm\""));
+    // Right after the welcome mail there is nothing to send again.
+    let soon = new.send("POST", "/profile/confirm", "", Some("http://test")).await;
+    assert!(soon.status == StatusCode::OK && soon.body.contains("f\u{fc}nf Minuten"), "{}", soon.body);
+    assert_eq!(links().await, 1);
+    sqlx::query("UPDATE emails SET created_at = datetime('now', '-6 minutes')").execute(&app.db).await.unwrap();
+    assert!(new.send("POST", "/profile/confirm", "", Some("http://test")).await.body.contains("wieder unterwegs"));
+    assert_eq!(links().await, 2);
+    // Not while the address is being changed, and not once it is confirmed.
+    sqlx::query("UPDATE emails SET created_at = datetime('now', '-6 minutes')").execute(&app.db).await.unwrap();
+    sqlx::query("UPDATE users SET pending_email = 'other@x.de' WHERE email = 'neu@x.de'").execute(&app.db).await.unwrap();
+    assert_eq!(new.post("/profile/confirm", "").await, "/profile");
+    sqlx::query("UPDATE users SET pending_email = '', email_verified = 1 WHERE email = 'neu@x.de'").execute(&app.db).await.unwrap();
+    assert_eq!(new.post("/profile/confirm", "").await, "/profile");
+    assert_eq!(links().await, 2);
+    assert!(!new.page("/profile").await.contains("/profile/confirm"));
+}
+
 impl Browser {
     fn new(app: &App) -> Self {
         Self { router: super::router(app.clone()), cookie: String::new(), accept_language: "de-DE,de;q=0.9,en;q=0.5", bearer: String::new() }

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block main %}
 <h1>{{ _("Profile") }}</h1>
+{% if user.unconfirmed %}<form method="post" action="/profile/confirm"><p class="note">{{ _("Your email address is not confirmed yet. The link is in our welcome mail.") }} <button class="quiet">{{ _("Send the link again") }}</button></p></form>{% endif %}
 {% if message %}<p class="note" role="alert">{{ message }}</p>{% endif %}
 <form class="stack" method="post" action="/profile">
   <label>{{ _("Name") }} <input name="name" value="{{ user.name }}" required autocomplete="name"></label>

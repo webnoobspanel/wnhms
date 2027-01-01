@@ -11,6 +11,8 @@ use sqlx::{SqliteConnection, SqlitePool};
 
 const INVOICE_DAYS_BEFORE_DUE: &str = "+14 days";
 const SUSPEND_DAYS_AFTER_DUE: &str = "-7 days";
+/// How long before an automatic termination the client is warned a last time.
+const LAST_WARNING_DAYS: i64 = 3;
 const EXPIRE_UNPAID_ORDER_AFTER: &str = "-14 days";
 /// Days after the due date at which the 1st and 2nd payment reminder go out. Suspension follows at 7.
 const REMINDER_DAYS: [i64; 2] = [1, 5];
@@ -797,7 +799,30 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
             .fetch_one(&app.db)
             .await?;
             let lang = mail::user_lang(&app.db, user_id).await?;
-            mail::send(&app.db, app, &s, To::User(user_id), &lang, "termination_warning", context! { product, service_id, delete_on }).await?;
+            mail::send(&app.db, app, &s, To::User(user_id), &lang, "termination_warning", context! { product, service_id, delete_on, last => false }).await?;
+        }
+    }
+    // And once more three days before, while paying still saves the data. The log line is the
+    // memory that it was said: the run comes every hour.
+    if terminate_days > LAST_WARNING_DAYS {
+        let soon: Vec<(i64, i64, String, String)> = sqlx::query_as(
+            "SELECT s.id, s.user_id, p.name, date(min(v.due_date), ?2) FROM services s JOIN products p ON p.id = s.product_id
+             JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id AND v.status = 'unpaid'
+             WHERE s.status = 'suspended' GROUP BY s.id HAVING date(min(v.due_date), ?2) = date(?1, ?3)",
+        )
+        .bind(today)
+        .bind(format!("+{} days", terminate_days + 1))
+        .bind(format!("+{LAST_WARNING_DAYS} days"))
+        .fetch_all(&app.db)
+        .await?;
+        for (service_id, user_id, product, delete_on) in soon {
+            let line = logf("Final warning sent for service #{}: its data is deleted on {}", &[&service_id.to_string(), &delete_on]);
+            if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM activity WHERE text = ?)").bind(&line).fetch_one(&app.db).await? {
+                continue;
+            }
+            let lang = mail::user_lang(&app.db, user_id).await?;
+            mail::send(&app.db, app, &s, To::User(user_id), &lang, "termination_warning", context! { product, service_id, delete_on, last => true }).await?;
+            crate::log(&app.db, None, &line).await?;
         }
     }
 
@@ -927,6 +952,13 @@ mod tests {
         run(&app, "2026-02-09").await.unwrap(); // suspended
         run(&app, "2026-02-10").await.unwrap();
         assert_eq!((service(&app).await.0.as_str(), warned().await), ("suspended", 1), "one warning, with the suspension");
+        // Three days before, once more; the hourly run does not repeat it.
+        let last = || async { count(&app, "SELECT count(*) FROM emails WHERE subject LIKE '%in 3 days%' AND body LIKE '%2026-03-04%'").await };
+        run(&app, "2026-02-28").await.unwrap();
+        assert_eq!(last().await, 0);
+        run(&app, "2026-03-01").await.unwrap();
+        run(&app, "2026-03-01").await.unwrap();
+        assert_eq!((last().await, warned().await), (1, 1));
         // The day in the mail is the day it happens.
         run(&app, "2026-03-03").await.unwrap();
         assert_eq!(service(&app).await.0, "suspended");

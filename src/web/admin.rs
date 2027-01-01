@@ -32,6 +32,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/clients/{id}", get(client).post(client_save))
         .route("/admin/clients/{id}/order", post(client_order))
         .route("/admin/clients/{id}/no-2fa", post(client_no_2fa))
+        .route("/admin/clients/{id}/login-as", post(client_login_as))
         .route("/admin/clients/{id}/credit", post(client_credit))
         .route("/admin/clients/{id}/close", post(client_close))
         .route("/admin/log", get(activity))
@@ -488,6 +489,21 @@ async fn client_close(State(app): State<App>, Admin(_): Admin, Path(id): Path<i6
         return Err(bad(tr("This account cannot be closed yet: it still has running services, open invoices or credit, or it belongs to the team.")));
     }
     redirect(&format!("/admin/clients/{id}"))
+}
+
+/// To see what the client sees. Not for members of the team: that would hand out their rights.
+async fn client_login_as(State(app): State<App>, Admin(user): Admin, headers: axum::http::HeaderMap, Path(id): Path<i64>) -> Page {
+    let (team, closed): (bool, bool) =
+        sqlx::query_as("SELECT is_admin OR is_support, password_hash = '' FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or(Error::NotFound)?;
+    if team {
+        return Err(bad(tr("Members of the team log in themselves.")));
+    }
+    if closed {
+        return Err(bad(tr("This account is closed.")));
+    }
+    crate::log(&app.db, Some(user.id), &logf("Logged in as client #{}", &[&id.to_string()])).await?;
+    let cookie = crate::auth::login_as(&app, &headers, id).await?;
+    Ok(axum::response::IntoResponse::into_response(([(axum::http::header::SET_COOKIE, cookie)], axum::response::Redirect::to("/dashboard"))))
 }
 
 /// For a client who lost their authenticator app.

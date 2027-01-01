@@ -136,6 +136,19 @@ mod tests {
         billing::change_plan(&app, 1, 1, "2026-01-11", None).await.unwrap();
         billing::run(&app, "2026-01-11").await.unwrap();
         assert_eq!(product().await, 1);
+
+        // A paid order the module could not set up is served by the run, too.
+        let status = || async { sqlx::query_scalar::<_, String>("SELECT status FROM services WHERE id = 2").fetch_one(&app.db).await.unwrap() };
+        set("wrong").await;
+        let invoice = billing::order(&app, 1, 1, "example.net", "2026-01-11", "", &[]).await.unwrap();
+        billing::run(&app, "2026-01-11").await.unwrap();
+        assert_eq!(status().await, "pending", "unpaid: the run leaves it alone");
+        billing::mark_paid(&app, invoice, "bank", None).await.unwrap();
+        billing::run(&app, "2026-01-11").await.unwrap();
+        assert_eq!(status().await, "pending", "still refused");
+        set("s3cret").await;
+        billing::run(&app, "2026-01-11").await.unwrap();
+        assert_eq!(status().await, "active");
     }
 
     #[tokio::test]

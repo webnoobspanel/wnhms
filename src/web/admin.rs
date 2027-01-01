@@ -614,7 +614,7 @@ async fn event_list(State(app): State<App>, Admin(user): Admin) -> Page {
     let events: Vec<(i64, String, String, String, Option<String>, i64)> =
         sqlx::query_as("SELECT id, event, data, created_at, sent_at, tries FROM events ORDER BY id DESC LIMIT 100").fetch_all(&app.db).await?;
     let hook_set = !settings::load(&app.db).await?["hook_url"].is_empty();
-    render(&app, "admin/events.html", Some(&user), context! { events => Serde(events), hook_set }).await
+    render(&app, "admin/events.html", Some(&user), context! { events => Serde(events), hook_set, max_tries => crate::hooks::MAX_TRIES }).await
 }
 
 /// After the receiving system is repaired: everything unsent is due at once, also what was

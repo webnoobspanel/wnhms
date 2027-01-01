@@ -7,7 +7,7 @@ use anyhow::Result;
 use std::time::Duration;
 
 /// After this many failed deliveries an event is given up.
-const MAX_TRIES: i64 = 12;
+pub const MAX_TRIES: i64 = 12;
 
 /// Sends the waiting events, oldest first, and stops at the first failure so the receiver sees
 /// them in order. A failed event is tried again later, with growing pauses (about 10 hours in all).

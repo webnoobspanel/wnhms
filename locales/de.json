@@ -58,6 +58,7 @@
  "Background job {} works again": "Hintergrundaufgabe {} läuft wieder",
  "Backup file": "Sicherungsdatei",
  "Backups": "Sicherungen",
+ "Bank details for a transfer:": "Bankverbindung für eine Überweisung:",
  "Bank details for transfers (empty = payment method off)": "Bankverbindung für Überweisungen (leer = Zahlart aus)",
  "Bank statement lines": "Kontoauszugszeilen",
  "Bank transfer": "Banküberweisung",

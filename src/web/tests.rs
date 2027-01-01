@@ -996,6 +996,11 @@ async fn full_journey() {
     assert!(forged.split('<').any(|text| text.split('>').next().is_some_and(|hex| hex.ends_with("2080") && hex.len() <= 24)), "amounts stand alone");
     sqlx::query("UPDATE users SET name = 'Kim' WHERE id = 2").execute(&app.db).await.unwrap();
     assert!(admin.send("GET", "/invoices/1/pdf", "", None).await.body.starts_with("%PDF"));
+    // An open invoice says on paper where the money goes ("IBAN DE00", as the file spells it); a settled one does not.
+    for (status, printed) in [("unpaid", true), ("paid", false)] {
+        let id: i64 = sqlx::query_scalar("SELECT id FROM invoices WHERE status = ? AND cancels IS NULL LIMIT 1").bind(status).fetch_one(&app.db).await.unwrap();
+        assert_eq!(admin.send("GET", &format!("/invoices/{id}/pdf"), "", None).await.body.contains("<4942414E2044453030>"), printed, "{status}");
+    }
     // No e-invoice while the company's details are missing: the admin reads which, the client nothing.
     assert_eq!(client.status("GET", &format!("{with_option}/xml")).await, StatusCode::BAD_REQUEST);
     assert!(admin.page(&with_option).await.contains("Für eine E-Rechnung fehlen Angaben") && !client.page(&with_option).await.contains("E-Rechnung"));

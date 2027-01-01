@@ -448,7 +448,7 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
         }
     }
     for (service_id, product_id) in upgrades {
-        if let Err(e) = apply_plan(app, service_id, product_id, None).await {
+        if let Err(e) = apply_paid_plan(app, invoice_id, service_id, product_id).await {
             eprintln!("plan change failed: {e:#}");
             crate::log(&app.db, None, &logf("Provisioning failed: {}", &[&format!("{e:#}")])).await?;
         }
@@ -545,6 +545,18 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
     sqlx::query("UPDATE invoice_items SET upgrade_to = ? WHERE invoice_id = ?").bind(product_id).bind(invoice_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Some(invoice_id))
+}
+
+/// A plan change the client has paid for. If the module refuses, the invoice line remembers it
+/// and the billing run tries again: the client must not have to order (and pay) a second time.
+async fn apply_paid_plan(app: &App, invoice_id: i64, service_id: i64, product_id: i64) -> Result<()> {
+    let result = apply_plan(app, service_id, product_id, None).await;
+    sqlx::query("UPDATE invoice_items SET upgrade_failed = ? WHERE invoice_id = ? AND upgrade_to IS NOT NULL")
+        .bind(result.is_err())
+        .bind(invoice_id)
+        .execute(&app.db)
+        .await?;
+    result
 }
 
 /// Keeps seller and buyer on a closed invoice as they are now; later profile or company changes
@@ -693,6 +705,21 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     .await?;
     for invoice_id in stale {
         cancel_invoice(app, invoice_id, None).await?;
+    }
+
+    // A paid plan change the module refused (it was down, say) is tried again. Not once the money
+    // went back or the service no longer runs.
+    let refused: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT i.invoice_id, i.service_id, i.upgrade_to FROM invoice_items i
+         JOIN invoices v ON v.id = i.invoice_id JOIN services s ON s.id = i.service_id
+         WHERE i.upgrade_failed AND v.status = 'paid' AND s.status = 'active'",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for (invoice_id, service_id, product_id) in refused {
+        if let Err(e) = apply_paid_plan(app, invoice_id, service_id, product_id).await {
+            eprintln!("paid plan change of service {service_id}: still failing: {e:#}");
+        }
     }
 
     // 1. Invoice upcoming renewals. Not while an upgrade is waiting for payment: the renewal's

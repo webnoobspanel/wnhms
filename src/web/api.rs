@@ -17,6 +17,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/v1/clients", get(clients).post(new_client))
         .route("/api/v1/products", get(products))
+        .route("/api/v1/clients/{id}", get(client))
         .route("/api/v1/services", get(services))
         .route("/api/v1/invoices", get(invoice_list))
         .route("/api/v1/tickets", get(tickets).post(new_ticket))
@@ -104,6 +105,22 @@ async fn clients(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -
 async fn products(State(app): State<App>, _: Token) -> Api {
     let rows: Vec<Product> = sqlx::query_as("SELECT * FROM products ORDER BY id").fetch_all(&app.db).await?;
     ok(json!({ "rows": rows }))
+}
+
+/// One client as in the list, plus the credit they have: what a system needs after an event
+/// that only names the client.
+async fn client(State(app): State<App>, _: Token, Path(id): Path<i64>) -> Api {
+    let row: super::admin::Client = sqlx::query_as(
+        "SELECT id, email, name, company, address, is_admin, created_at, vat_id, buyer_reference, country, reverse_charge, notes, is_support FROM users WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or(Error::NotFound)?;
+    let credit: i64 = sqlx::query_scalar("SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = ?").bind(id).fetch_one(&app.db).await?;
+    let mut out = serde_json::to_value(row).map_err(anyhow::Error::from)?;
+    out["credit_cents"] = json!(credit);
+    ok(out)
 }
 
 async fn services(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -> Api {

@@ -91,6 +91,9 @@ async fn main() -> anyhow::Result<()> {
     // Plain HTTP: bind to localhost or a private network and put TLS (reverse proxy) or a VPN in front.
     let bind = var("AGENT_BIND", "127.0.0.1:8090");
     let agent = Arc::new(Agent { secret, config, system: Mutex::new(Real) });
+    if let Err(e) = hosting::refresh_sites(&mut Real, &agent.config) {
+        eprintln!("refreshing the sites failed: {e:#}");
+    }
     if !agent.config.certbot_email.is_empty() {
         // Sites whose domain did not point here at creation get their certificate once it does.
         let agent = agent.clone();

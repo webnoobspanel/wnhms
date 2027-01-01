@@ -777,6 +777,9 @@ async fn saved_payment_method_pays_due_invoices() {
         .route("/v1/payment_intents", post(move |headers: axum::http::HeaderMap, Form(form): Form<HashMap<String, String>>| async move {
             let key = headers["idempotency-key"].to_str().unwrap().to_owned();
             b.lock().unwrap().push(format!("intent {key} {} {} {} {}", form["customer"], form["payment_method"], form["off_session"], form["metadata[invoice_id]"]));
+            if form["amount"] == "999" {
+                return Json(json!({ "error": { "message": "Your card was declined." } }));
+            }
             Json(json!({ "id": "pi_auto", "status": "succeeded", "amount_received": form["amount"].parse::<i64>().unwrap() }))
         }))
         .route("/v1/refunds", post(move |headers: axum::http::HeaderMap, Form(form): Form<HashMap<String, String>>| async move {
@@ -830,6 +833,18 @@ async fn saved_payment_method_pays_due_invoices() {
     assert_eq!(last(), format!("intent webnoobs-invoice-{second} cus_1 pm_1 true {second}"));
     crate::billing::run(&app, "2026-01-16").await.unwrap();
     assert_eq!(calls.lock().unwrap().iter().filter(|c| c.starts_with("intent")).count(), 1);
+
+    // A declined charge: the invoice stays open and the client, who was told to do nothing, is told.
+    let declined = crate::billing::manual_invoice(&app, 1, "Declined", 999, "2026-02-01").await.unwrap();
+    let told = || {
+        let db = app.db.clone();
+        async move { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails WHERE subject LIKE 'Zahlung fehlgeschlagen%' AND body LIKE '%9,99%'").fetch_one(&db).await.unwrap() }
+    };
+    crate::billing::run(&app, "2026-02-15").await.unwrap();
+    assert_eq!((status(declined).await.0.as_str(), told().await), ("unpaid", 1));
+    crate::billing::run(&app, "2026-02-16").await.unwrap();
+    assert_eq!(told().await, 1, "tried once, told once");
+    sqlx::query("UPDATE invoices SET status = 'cancelled' WHERE id = ?").bind(declined).execute(&app.db).await.unwrap();
 
     // Refunds: cancelling a paid invoice sends the money back through Stripe, once. If Stripe
     // refuses, the invoice stays as it is and the admin is told why.

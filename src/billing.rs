@@ -833,6 +833,9 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
             Err(e) => {
                 eprintln!("automatic payment of invoice {invoice_id}: {e:#}");
                 crate::log(&app.db, None, &logf("Automatic payment of invoice {} failed: {}", &[&ctx.number, &format!("{e:#}")])).await?;
+                // The invoice mail said "you do not need to do anything": now they do.
+                let fields = context! { id => invoice_id, number => &ctx.number, total_cents => ctx.total_cents };
+                mail::send(&app.db, app, &s, To::User(user_id), &ctx.lang, "charge_failed", fields).await?;
             }
         }
     }
@@ -852,9 +855,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         .fetch_all(&app.db)
         .await?;
         for (id, user_id, total) in late {
-            // The invoice mail promised a charge to the saved payment method: say that it did not happen.
-            let charge_failed: bool = sqlx::query_scalar("SELECT charge_tried FROM invoices WHERE id = ?").bind(id).fetch_one(&app.db).await?;
-            let ctx = context! { id, attach_invoice => id, number => settings::invoice_number(&s, id), total_cents => total, last => sent > 0, charge_failed };
+            let ctx = context! { id, attach_invoice => id, number => settings::invoice_number(&s, id), total_cents => total, last => sent > 0 };
             let lang = mail::user_lang(&app.db, user_id).await?;
             mail::send(&app.db, app, &s, To::User(user_id), &lang, "invoice_reminder", ctx).await?;
         }
@@ -1054,21 +1055,6 @@ mod tests {
 
         mark_paid(&app, 2, "bank", None).await.unwrap();
         assert_eq!(service(&app).await, ("active".into(), Some("2026-03-28".into())));
-    }
-
-    #[tokio::test]
-    async fn the_reminder_says_when_the_saved_payment_method_could_not_be_charged() {
-        let app = app_with_client().await;
-        let plain = manual_invoice(&app, 1, "A", 500, "2026-01-01").await.unwrap();
-        let tried = manual_invoice(&app, 1, "B", 700, "2026-01-01").await.unwrap();
-        sqlx::query("UPDATE invoices SET charge_tried = 1 WHERE id = ?").bind(tried).execute(&app.db).await.unwrap();
-        run(&app, "2026-01-16").await.unwrap();
-        let body = |id: i64| {
-            let db = app.db.clone();
-            async move { sqlx::query_scalar::<_, String>("SELECT body FROM emails WHERE subject LIKE 'Payment reminder%' AND body LIKE ?").bind(format!("%/invoices/{id}\n%")).fetch_one(&db).await.unwrap() }
-        };
-        assert!(body(tried).await.contains("could not charge your saved payment method"));
-        assert!(!body(plain).await.contains("could not charge"));
     }
 
     #[tokio::test]

@@ -55,6 +55,8 @@ _
 {% endif %}
 {% if debit %}. {{ _("We collect this invoice by SEPA direct debit from account {} (mandate {}). You do not need to do anything.", debit[1], debit[0]) }}
 _
+{% elif charged %}. {{ _("Your saved payment method is charged with this invoice on the due date. You do not need to do anything.") }}
+_
 {% endif %}
 {% if not invoice.cancels %}~ {{ _("Unless stated otherwise, the service date is the invoice date.") }}
 {% endif %}

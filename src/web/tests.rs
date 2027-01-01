@@ -827,9 +827,13 @@ async fn saved_payment_method_pays_due_invoices() {
     assert!(mail.contains("gespeicherten Zahlungsmittel"), "{mail}");
     crate::billing::run(&app, "2026-01-14").await.unwrap();
     assert_eq!(status(second).await.0, "unpaid");
+    // Page and PDF ("Zahlungsmittel") say so too, while the charge is still to come.
+    assert!(kim.page(&format!("/invoices/{second}")).await.contains("buchen wir am F\u{e4}lligkeitstag"));
+    assert!(kim.page(&format!("/invoices/{second}/pdf")).await.contains("5A61686C756E67736D697474656C"));
     crate::billing::run(&app, "2026-01-15").await.unwrap();
     assert_eq!(status(second).await, ("paid".into(), Some("stripe".into())));
     assert_eq!(last(), format!("intent webnoobs-invoice-{second} cus_1 pm_1 true {second}"));
+    assert!(!kim.page(&format!("/invoices/{second}")).await.contains("buchen wir am F\u{e4}lligkeitstag"));
     crate::billing::run(&app, "2026-01-16").await.unwrap();
     assert_eq!(calls.lock().unwrap().iter().filter(|c| c.starts_with("intent")).count(), 1);
 

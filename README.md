@@ -114,6 +114,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
   250 EUR an order is refused without it: German law wants the recipient's address on such an
   invoice (§ 14 UStG; up to 250 EUR it is a "Kleinbetragsrechnung" and needs none).
 - Suspended, unpaid services are only terminated automatically if `terminate_days` is set.
+  The client is told the day by mail when the service is suspended, and once more three days
+  before it.
 - Prices are gross. Each invoice stores the VAT rate and amount valid when it was created.
 - Each invoice item stores a copy of the product description (one feature per line) and the
   service period, so an invoice says exactly what was delivered and when, even after the product

@@ -12,7 +12,7 @@
   {% endfor %}
 </table>
 
-{% if service.status == "active" and has_password %}
+{% if service.status == "active" and has_password and module != "manual" %}
 <form method="post" action="/services/{{ service.id }}/password"><p class="actions"><button class="quiet">{{ _("Generate a new password") }}</button>
   <span class="muted">{{ _("The current password stops working.") }}</span></p></form>
 {% endif %}
@@ -56,6 +56,14 @@
   {% endif %}
 {% endfor %}
 </div>
+{% if module == "manual" %}
+<form class="stack" method="post" action="/admin/services/{{ service.id }}/access">
+  <label>{{ _("Access details for the client, one per line, like User: kim") }}
+    <textarea name="access" rows="4" maxlength="2000">{% for key, value in data %}{{ key }}: {{ value }}
+{% endfor %}</textarea></label>
+  <button class="quiet">{{ _("Save access details") }}</button>
+</form>
+{% endif %}
 {% if service.status in ["active", "suspended"] %}
 <form class="stack" method="post" action="/admin/services/{{ service.id }}/billing">
   <label>{{ _("Price in € (gross)") }} <input name="price" value="{{ price_plain }}" required inputmode="decimal"></label>

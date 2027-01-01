@@ -446,6 +446,10 @@ async fn service_custom(State(app): State<App>, user: User, Path((id, name)): Pa
 /// Has the module issue new credentials; they appear on the service page.
 async fn service_password(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
     load_service(&app, &user, id).await?;
+    // A password written by hand has no program behind it that could make a new one.
+    if sqlx::query_scalar::<_, String>("SELECT module FROM services WHERE id = ?").bind(id).fetch_one(&app.db).await? == "manual" {
+        return Err(Error::NotFound);
+    }
     billing::service_action(&app, id, crate::plugins::Action::Password, Some(user.id))
         .await
         .map_err(|e| bad(format!("{e:#}")))?;

@@ -179,6 +179,25 @@ async fn full_journey() {
     assert_eq!(client.send("POST", "/admin/services/1/billing", "price=1&next_due=2031-03-01", None).await.status, StatusCode::FORBIDDEN);
     assert_eq!(admin.send("POST", "/admin/services/1/billing", "price=9%2C90&next_due=2031-02-30", None).await.status, StatusCode::BAD_REQUEST);
     admin.post("/admin/services/1/billing", "price=9%2C90&next_due=2031-03-01").await;
+    // A service set up by hand: the admin writes down how the client gets in.
+    assert_eq!(client.send("POST", "/admin/services/1/access", "access=Server%3A+web7.x.de", None).await.status, StatusCode::FORBIDDEN);
+    for wrong in ["access=no+colon", "access=_actions%3A+x", "access=%3A+x"] {
+        assert_eq!(admin.send("POST", "/admin/services/1/access", wrong, None).await.status, StatusCode::BAD_REQUEST, "{wrong}");
+    }
+    for _same_twice in 0..2 {
+        admin.post("/admin/services/1/access", "access=Server%3A+web7.x.de%3A8443%0D%0A%0D%0ABenutzer%3A+kim").await;
+    }
+    let told: (i64, i64) = sqlx::query_as("SELECT count(*), coalesce(sum(body LIKE '%web7%'), 0) FROM emails WHERE to_addr = 'kim@x.de' AND subject LIKE '%neue Zugangsdaten%'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(told, (1, 0), "the client is told to look, and the details stay out of the mail");
+    let details = client.page("/services/1").await;
+    assert!(details.contains("<td>web7.x.de:8443</td>") && details.contains("<th scope=\"row\">Benutzer</th><td>kim</td>") && !details.contains("name=\"access\""), "{details}");
+    assert!(admin.page("/services/1").await.contains("Server: web7.x.de:8443\nBenutzer: kim") || admin.page("/services/1").await.contains("Benutzer: kim\nServer: web7.x.de:8443"));
+    // A password written by hand is shown, but no new one is offered: nothing could make it.
+    admin.post("/admin/services/1/access", "access=Password%3A+geheim123").await;
+    let by_hand = client.page("/services/1").await;
+    assert!(by_hand.contains("geheim123") && !by_hand.contains("/services/1/password"), "{by_hand}");
+    assert_eq!(client.status("POST", "/services/1/password").await, StatusCode::NOT_FOUND);
+    admin.post("/admin/services/1/access", "access=").await;
     // Invoice numbers never change, so neither does their prefix once there are invoices.
     assert_eq!(admin.send("POST", "/admin/settings", "invoice_prefix=R2027-", None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(admin.send("POST", "/admin/settings", "invoice_prefix=RE-&company_name=Acme+Hosting", None).await.status, StatusCode::SEE_OTHER);

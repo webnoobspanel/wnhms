@@ -24,6 +24,7 @@ pub fn routes() -> Router<App> {
         .route("/admin/invoices/{id}/cancel", post(invoice_cancel))
         .route("/admin/invoices/{id}/refund", post(invoice_refund))
         .route("/admin/services", get(service_list))
+        .route("/admin/services/{id}/access", post(service_access))
         .route("/admin/services/{id}/billing", post(service_billing))
         .route("/admin/services/{id}/module", post(service_module))
         .route("/admin/services/{id}/{action}", post(service_action))
@@ -194,6 +195,48 @@ async fn service_action(State(app): State<App>, Admin(user): Admin, Path((id, ac
     let action = Action::parse(&action).ok_or(Error::NotFound)?;
     // Module failures (wrong state, unreachable server) are the admin's to read, not a 500.
     billing::service_action(&app, id, action, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))?;
+    redirect(&format!("/services/{id}"))
+}
+
+#[derive(Deserialize)]
+struct ServiceAccess {
+    access: String,
+}
+
+/// What the client needs to use a service the team set up by hand (address, user, password):
+/// shown on the service page like the data a module hands out.
+async fn service_access(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ServiceAccess>) -> Page {
+    let lines: Option<serde_json::Map<String, serde_json::Value>> = form
+        .access
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.split_once(':').map(|(key, value)| (key.trim().to_owned(), value.trim().into())))
+        .collect();
+    // A key with "_" in front is the module's own, like the list of actions it offers.
+    let data = lines.filter(|d| form.access.len() <= 2000 && d.keys().all(|key| !key.is_empty() && !key.starts_with('_')));
+    let data = data.ok_or_else(|| bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")))?;
+    let data = serde_json::Value::Object(data).to_string();
+    // Saving the same again is no news for the client, and neither is taking the details away.
+    let before: Option<String> = sqlx::query_scalar("SELECT data FROM services WHERE id = ?").bind(id).fetch_optional(&app.db).await?;
+    let written = data != "{}" && before.as_deref() != Some(&data);
+    let changed: Option<(i64, String, String)> = sqlx::query_as(
+        "UPDATE services SET data = ?1 WHERE id = ?2 AND module = 'manual'
+         RETURNING user_id, label, (SELECT name FROM products WHERE id = product_id)",
+    )
+    .bind(data)
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?;
+    let Some((client, label, product)) = changed else {
+        return Err(bad(tr("Access details are for services set up by hand: lines like User: kim, at most 2000 characters.")));
+    };
+    if written {
+        // The mail says "has new login details" and links to the page; the details stay out of it.
+        let lang = mail::user_lang(&app.db, client).await?;
+        let ctx = context! { product, label, service_id => id, action => "password" };
+        mail::send(&app.db, &app, &settings::load(&app.db).await?, mail::To::User(client), &lang, "service", ctx).await?;
+    }
+    crate::log(&app.db, Some(user.id), &logf("Access details of service #{} written by hand", &[&id.to_string()])).await?;
     redirect(&format!("/services/{id}"))
 }
 

@@ -164,7 +164,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
   validates against the ISO 20022 schema; send your bank a first small one before relying on it.
 - Stripe keeps the payment method of a client's first checkout (the client agrees to that on
   Stripe's page); later invoices are charged to it on their due date, and the client can remove
-  it in the profile. If a charge fails the invoice simply stays open for manual payment.
+  it in the profile. If a charge fails the invoice stays open for manual payment and a mail
+  tells the client.
 - Product options: extras with their own price that the client ticks when ordering (backup, a
   second IP); they appear on every invoice and reach the provisioning module.
 - Event webhook: one URL of yours is told, signed, when clients, invoices, services or tickets

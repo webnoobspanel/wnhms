@@ -9,6 +9,7 @@
   <a href="/admin/services?status=active"><strong>{{ recurring_cents|money }}</strong>{{ _("per month from running services") }}</a>
   <a href="/admin/services?status=pending"><strong>{{ pending_services }}</strong>{{ _("pending services") }}</a>
   <a href="/admin/tickets?status=open"><strong>{{ open_tickets }}</strong>{{ _("open tickets") }}</a>
+  {% if untaken_tickets and untaken_tickets != open_tickets %}<a href="/admin/tickets?status=open"><strong>{{ untaken_tickets }}</strong>{{ _("open tickets nobody took") }}</a>{% endif %}
   {% if open_cancellations %}<a href="/admin/cancellations"><strong>{{ open_cancellations }}</strong>{{ _("cancellations to handle") }}</a>{% endif %}
   <a href="/admin/clients"><strong>{{ clients }}</strong>{{ _("clients") }}</a>
   <a href="/admin/emails"><strong>{{ queued_mails }}</strong>{{ _("mails waiting to be sent") }}</a>

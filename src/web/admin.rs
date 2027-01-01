@@ -129,7 +129,8 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
         two_factor => sqlx::query_scalar::<_, bool>("SELECT totp_secret != '' FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?,
         failed_mails => sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails WHERE sent_at IS NULL AND attempts >= ?").bind(mail::MAX_ATTEMPTS).fetch_one(&app.db).await?,
     };
-    render(&app, "admin/overview.html", Some(&user), ctx).await
+    let untaken_tickets: i64 = sqlx::query_scalar("SELECT count(*) FROM tickets WHERE status = 'open' AND assigned_to IS NULL").fetch_one(&app.db).await?;
+    render(&app, "admin/overview.html", Some(&user), context! { untaken_tickets, ..ctx }).await
 }
 
 /// Runs the billing job now instead of waiting for the hourly tick.

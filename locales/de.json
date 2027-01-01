@@ -231,6 +231,7 @@
  "News": "Neuigkeiten",
  "Next due date": "Nächste Fälligkeit",
  "No cancellations.": "Keine Kündigungen.",
+ "No event webhook is set, so nothing is sent or kept. Enter its URL in the settings to test it.": "Kein Event-Webhook eingetragen, daher wird nichts gesendet oder aufbewahrt. Zum Testen die URL in den Einstellungen eintragen.",
  "No events yet. They are only kept while an event webhook is set.": "Noch keine Ereignisse. Aufbewahrt werden sie nur, solange ein Event-Webhook eingetragen ist.",
  "No invoices.": "Keine Rechnungen.",
  "No mails yet.": "Noch keine Mails.",

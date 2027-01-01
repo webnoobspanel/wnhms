@@ -214,6 +214,12 @@ async fn full_journey() {
     assert!(!client.page(&format!("/tickets/{ticket}")).await.contains("/assign"), "clients do not see who has it");
     admin.post(&format!("/admin/tickets/{ticket}/assign"), "").await;
     let (taken, listed) = (admin.page(&format!("/tickets/{ticket}")).await, admin.page("/admin/tickets").await);
+    // The overview counts the open tickets nobody took, once somebody took one (else it equals "open tickets").
+    sqlx::query("UPDATE tickets SET status = 'open' WHERE id = ?").bind(ticket).execute(&app.db).await.unwrap();
+    assert!(!admin.page("/admin").await.contains("offene Tickets ohne Bearbeiter"), "the only open ticket is taken");
+    sqlx::query("INSERT INTO tickets (user_id, subject) VALUES (2, 'Zweites')").execute(&app.db).await.unwrap();
+    assert!(admin.page("/admin").await.contains("<strong>1</strong>offene Tickets ohne Bearbeiter"));
+    sqlx::query("DELETE FROM tickets WHERE subject = 'Zweites'").execute(&app.db).await.unwrap();
     assert!(taken.contains("Dieses Ticket liegt bei Boss.") && taken.contains("Ticket wieder abgeben") && listed.contains("<td>Boss</td>") && listed.contains("Von mir übernommen:"), "{taken}");
     admin.post(&format!("/admin/tickets/{ticket}/assign"), "").await;
     assert!(admin.page(&format!("/tickets/{ticket}")).await.contains("Ich übernehme dieses Ticket"));

@@ -772,7 +772,9 @@ async fn full_journey() {
     leaver.post("/tickets", "subject=Frage&body=Geheim").await;
     // A subject is one short line, and new tickets per day have an end.
     let long = format!("subject={}&body=x", "a".repeat(151));
-    for wrong in ["subject=Hilfe%0D%0A%0D%0AIhr+Passwort+lautet&body=x", long.as_str()] {
+    let wordy = format!("subject=x&body={}", "a".repeat(20_001));
+    assert_eq!(leaver.send("POST", "/tickets/2", &wordy, None).await.status, StatusCode::BAD_REQUEST, "a reply has the same limit");
+    for wrong in ["subject=Hilfe%0D%0A%0D%0AIhr+Passwort+lautet&body=x", long.as_str(), wordy.as_str()] {
         assert_eq!(leaver.send("POST", "/tickets", wrong, None).await.status, StatusCode::BAD_REQUEST);
     }
     for _ in 0..19 {

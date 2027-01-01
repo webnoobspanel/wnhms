@@ -497,6 +497,8 @@ async fn notify_team(app: &App, ticket_id: i64, subject: &str, body: &str) -> an
 }
 
 const TICKETS_PER_DAY: i64 = 20;
+/// A message is mailed to the other side in full; a form may carry a hundred times this.
+const MAX_MESSAGE_CHARS: usize = 20_000;
 
 async fn ticket_new(State(app): State<App>, user: User, Form(form): Form<NewTicket>) -> Page {
     let (subject, body) = (form.subject.trim(), form.body.trim());
@@ -505,6 +507,9 @@ async fn ticket_new(State(app): State<App>, user: User, Form(form): Form<NewTick
     }
     // The subject is the first line of the mail to the team: a line break in it would let the
     // client write the start of that mail's text.
+    if body.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(bad(tr("A message has at most 20000 characters; longer text goes in a file.")));
+    }
     if subject.chars().count() > 150 || subject.chars().any(char::is_control) {
         return Err(bad(tr("Please keep the subject to one line of at most 150 characters.")));
     }
@@ -609,6 +614,9 @@ async fn ticket_reply(State(app): State<App>, user: User, Path(id): Path<i64>, F
 /// Adds a message (for a file: its name as the text) to a ticket, tells the other side by mail
 /// and sets whose turn it is.
 async fn post_message(app: &App, user: &User, ticket: &Ticket, body: &str, file: Option<&[u8]>) -> Result<(), Error> {
+    if body.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(bad(tr("A message has at most 20000 characters; longer text goes in a file.")));
+    }
     sqlx::query("INSERT INTO ticket_messages (ticket_id, user_id, body, file_name, file) VALUES (?, ?, ?, ?, ?)")
         .bind(ticket.id)
         .bind(user.id)

@@ -47,8 +47,16 @@ fn encode(c: char) -> u8 {
         '•' => 0x95,
         '–' => 0x96,
         '—' => 0x97,
+        // The fonts have no arrows; the angle quotes point the same way.
+        '→' => 0xBB,
+        '←' => 0xAB,
         _ => b'?',
     }
+}
+
+#[test]
+fn arrows_have_a_stand_in() {
+    assert_eq!((encode('→'), encode('←'), encode('»'), encode('☃')), (0xBB, 0xAB, 0xBB, b'?'));
 }
 
 /// Width of a text in points. Exact for ASCII in the regular font and for amounts in both fonts;

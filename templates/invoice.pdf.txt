@@ -62,7 +62,7 @@ _
 {% if not invoice.cancels %}~ {{ _("Unless stated otherwise, the service date is the invoice date.") }}
 {% endif %}
 _
-{% if invoice.status == "unpaid" and not invoice.cancels and seller.bank %}. {{ _("Bank details for a transfer:") }}
+{% if invoice.status == "unpaid" and not invoice.cancels and seller.bank and not debit %}. {{ _("Bank details for a transfer:") }}
 {% for line in seller.bank|lines %}. {{ line }}
 {% endfor %}
 . {{ _("Payment reference: {}", invoice.number) }}

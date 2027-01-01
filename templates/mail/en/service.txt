@@ -2,7 +2,9 @@
 
 Hello,
 
-your service "{{ product }}"{% if label %} ({{ label }}){% endif %}, number {{ service_id }}, {{ what }}.
+your service "{{ product }}"{% if label %} ({{ label }}){% endif %}, number {{ service_id }}, {{ what }}.{% if action == "suspend" %}
+
+If an invoice is overdue: once it is paid, the service is switched on again by itself. Your invoices: {{ base_url }}/dashboard{% endif %}
 
 Details: {{ base_url }}/services/{{ service_id }}
 

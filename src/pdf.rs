@@ -157,6 +157,19 @@ pub fn render(markup: &str) -> Vec<u8> {
             PAGE.1,
             6 + 2 * n
         ));
+        // More than one page: each says at its foot which one it is and of which document (its
+        // heading), so a missing or stray sheet is noticed.
+        let number = format!("{} / {}", n + 1, pages.len());
+        let title = markup.lines().find_map(|l| l.strip_prefix("# ")).unwrap_or("");
+        let hex = |s: &str| s.chars().map(|c| format!("{:02X}", encode(c))).collect::<String>();
+        let foot = format!(
+            "BT /F1 8 Tf 0.4 g {MARGIN:.2} {y:.2} Td <{}> Tj ET\nBT /F1 8 Tf 0.4 g {:.2} {y:.2} Td <{}> Tj ET\n",
+            hex(title),
+            PAGE.0 - MARGIN - width(&number, 8.0),
+            hex(&number),
+            y = MARGIN / 2.0
+        );
+        let content = if pages.len() > 1 { format!("{content}{foot}") } else { content.clone() };
         objects.push(format!("<< /Length {} >>\nstream\n{content}endstream", content.len()));
     }
     let mut out = b"%PDF-1.4\n".to_vec();

@@ -566,6 +566,13 @@ async fn full_journey() {
     // The invoice as a PDF: for its client and the admin, nobody else; mails about invoices carry it.
     let pdf = client.send("GET", &format!("{with_option}/pdf"), "", None).await;
     assert!(pdf.status == StatusCode::OK && pdf.body.starts_with("%PDF-1.4") && pdf.body.contains("/Type /Page "), "{}", &pdf.body[..pdf.body.len().min(300)]);
+    // Several pages carry the heading ("Rechnung ...") and their number ("1 / 2") at the foot, spelled as the file does; a single page does not.
+    assert!(!pdf.body.contains("<31202F20"));
+    let (line, details): (i64, String) = sqlx::query_as("SELECT id, details FROM invoice_items WHERE invoice_id = 1 LIMIT 1").fetch_one(&app.db).await.unwrap();
+    sqlx::query("UPDATE invoice_items SET details = ? WHERE id = ?").bind("25 GB\n".repeat(70)).bind(line).execute(&app.db).await.unwrap();
+    let long = admin.send("GET", "/invoices/1/pdf", "", None).await.body;
+    assert!(long.matches("/Type /Page ").count() == 2 && long.contains("<31202F2032>") && long.contains("<32202F2032>") && long.matches("<526563686E756E6720").count() == 3, "{}", long.matches("/Type /Page ").count());
+    sqlx::query("UPDATE invoice_items SET details = ? WHERE id = ?").bind(details).bind(line).execute(&app.db).await.unwrap();
     assert_eq!(stranger.status("GET", "/invoices/1/pdf").await, StatusCode::NOT_FOUND);
     assert!(admin.send("GET", "/invoices/1/pdf", "", None).await.body.starts_with("%PDF"));
     // No e-invoice while the company's details are missing: the admin reads which, the client nothing.

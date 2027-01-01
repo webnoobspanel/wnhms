@@ -38,6 +38,12 @@ pub async fn send(
         .template(s, &format!("mail/{lang}/{name}.txt"))
         .or_else(|_| app.template(s, &format!("mail/{}/{name}.txt", i18n::base(lang))))
         .or_else(|_| app.template(s, &format!("mail/{}/{name}.txt", i18n::SOURCE)))?;
+    // A value the code forgot to hand over would be an empty spot in the mail, without any error.
+    // In tests it is one; on a real server the mail still goes out.
+    #[cfg(test)]
+    for value in template.undeclared_variables(false) {
+        assert!(!ctx.get_attr(&value)?.is_undefined(), "mail {name} ({lang}): nothing was handed over for `{value}`");
+    }
     // The money and date filters format for the recipient, not for whoever triggered the mail.
     let text = i18n::sync_scope(lang.to_owned(), || template.render(ctx))?;
     let (subject, body) = text.split_once('\n').unwrap_or((&text, ""));

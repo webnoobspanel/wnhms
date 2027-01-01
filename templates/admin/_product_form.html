@@ -20,5 +20,6 @@
   {% if editing %}
   <label class="check"><input type="checkbox" name="active" value="1" {% if p.active %}checked{% endif %}> {{ _("Offer in the shop") }}</label>
   {% endif %}
+  <label class="check"><input type="checkbox" name="hidden" value="1" {% if p.hidden %}checked{% endif %}> {{ _("Keep out of the shop's list (still orderable through its link)") }}{% if editing and p.hidden %}: <a href="/order/{{ p.id }}">/order/{{ p.id }}</a>{% endif %}</label>
   <button>{{ _("Save") if editing else _("Create product") }}</button>
 </form>

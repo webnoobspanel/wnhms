@@ -206,6 +206,8 @@ pub struct Product {
     pub category: String,
     /// How many more can be ordered; -1 = no limit.
     pub stock: i64,
+    /// Not listed in the shop; whoever has the link to its order page can still order it.
+    pub hidden: bool,
 }
 
 #[derive(Serialize, FromRow)]

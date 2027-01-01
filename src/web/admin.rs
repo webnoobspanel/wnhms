@@ -759,6 +759,7 @@ struct ProductForm {
     #[serde(default)]
     stock: String,
     active: Option<String>,
+    hidden: Option<String>,
 }
 
 /// Validates the form and writes the product; `id` None inserts.
@@ -781,10 +782,10 @@ async fn save_product(app: &App, actor: i64, id: Option<i64>, form: ProductForm)
     }
     // Existing services keep their own price; only new orders and the shop see the change.
     sqlx::query(
-        "INSERT INTO products (id, name, description, price_cents, cycle, module, config, active, ask, setup_cents, category, stock)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        "INSERT INTO products (id, name, description, price_cents, cycle, module, config, active, ask, setup_cents, category, stock, hidden)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT (id) DO UPDATE SET name = ?2, description = ?3, price_cents = ?4, cycle = ?5,
-             module = ?6, config = ?7, active = ?8, ask = ?9, setup_cents = ?10, category = ?11, stock = ?12",
+             module = ?6, config = ?7, active = ?8, ask = ?9, setup_cents = ?10, category = ?11, stock = ?12, hidden = ?13",
     )
     .bind(id)
     .bind(form.name.trim())
@@ -798,6 +799,7 @@ async fn save_product(app: &App, actor: i64, id: Option<i64>, form: ProductForm)
     .bind(setup)
     .bind(form.category.trim())
     .bind(stock)
+    .bind(form.hidden.is_some())
     .execute(&app.db)
     .await?;
     crate::log(&app.db, Some(actor), &logf("Product {} saved", &[form.name.trim()])).await?;

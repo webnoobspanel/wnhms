@@ -187,6 +187,7 @@
  "Failed mails are tried again: {}": "Fehlgeschlagene Mails werden erneut versucht: {}",
  "File": "Datei",
  "Filter": "Filtern",
+ "Final warning sent for service #{}: its data is deleted on {}": "Letzte Warnung für Dienst #{} verschickt: Seine Daten werden am {} gelöscht",
  "Footer text on invoices": "Fußtext auf Rechnungen",
  "For a client who asks to be deleted. Works once nothing is running, unpaid or left as credit; invoices are kept.": "Für Kunden, die ihre Löschung verlangen. Geht, sobald nichts mehr läuft, offen ist oder als Guthaben besteht; Rechnungen bleiben erhalten.",
  "For a client who has promised to pay. Reminders still go out. A service that is suspended already stays so until you unsuspend it.": "Für Kunden, die die Zahlung zugesagt haben. Zahlungserinnerungen gehen weiter raus. Ein bereits gesperrter Dienst bleibt gesperrt, bis Sie ihn entsperren.",

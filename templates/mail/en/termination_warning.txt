@@ -1,8 +1,8 @@
-Service {{ product }}: its data is deleted on {{ delete_on|date }} if the invoice stays unpaid
+{% if last %}Service {{ product }}: its data is deleted in 3 days, on {{ delete_on|date }}{% else %}Service {{ product }}: its data is deleted on {{ delete_on|date }} if the invoice stays unpaid{% endif %}
 
 Hello,
 
-your service "{{ product }}", number {{ service_id }}, was suspended because an invoice is overdue. If the invoice is still unpaid on {{ delete_on|date }}, the service ends and its data is deleted. Paying the invoice switches the service on again:
+your service "{{ product }}", number {{ service_id }}, was suspended because an invoice is overdue. {% if last %}This is the last reminder: the invoice is still unpaid. {% endif %}If the invoice is still unpaid on {{ delete_on|date }}, the service ends and its data is deleted. Paying the invoice switches the service on again:
 
 {{ base_url }}/dashboard
 

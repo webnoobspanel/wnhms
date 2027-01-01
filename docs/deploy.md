@@ -1,4 +1,9 @@
-# Running webnoobs in production
+# Running webnoobs on a server
+
+> **Status: under active development. Not production-ready.** Use it in development, testing and
+> evaluation environments only. Do not run live billing, real customer data or live hosting on
+> it. Features, APIs and data formats may still change, there is no tagged release, and it has
+> had no independent security review.
 
 One binary, three directories (`templates`, `static`, `locales`) and one SQLite file. Put a
 reverse proxy with TLS in front; webnoobs itself speaks plain HTTP on localhost.

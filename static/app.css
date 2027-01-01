@@ -149,6 +149,8 @@ form.stack + form.stack, table + form.stack { margin-top: 1rem; }
   h1 { font-size: 1.75rem; }
   .parties { grid-template-columns: 1fr; gap: 1rem; }
   table { display: block; overflow-x: auto; }
+  /* The rows still fill the panel, or their lines would end where the text does. */
+  table > tbody { display: table; width: 100%; }
 }
 
 @media print {

@@ -119,6 +119,7 @@ choose a secret. webnoobs then sends each event as a `POST` with a JSON body:
 |---|---|
 | `client.created` | `client_id` |
 | `client.closed` | `client_id`. The account was closed and its personal data removed: delete what you keep about this client |
+| `credit.booked` | `credit_id`, `client_id`, `amount_cents` (positive: the client now has this with you; negative: spent on an invoice or taken back), `invoice_id` (the invoice it paid, else null) |
 | `invoice.created`, `invoice.paid`, `invoice.cancelled` | `invoice_id`, `client_id`, `status`; on `invoice.created` also `cancels` (set on a cancellation document) |
 | `service.created`, `service.active`, `service.suspended`, `service.cancelled`, `service.pending` | `service_id`, `client_id`, `product_id`, `status` |
 | `service.cancel_requested`, `service.cancel_withdrawn` | the same. The client asked for the service to end with its paid period, or took that back |

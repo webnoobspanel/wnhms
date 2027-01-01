@@ -891,7 +891,7 @@ mod tests {
         mark_paid(&app, 1, "bank", None).await.unwrap();
         assert_eq!((mails("a@b.c").await, mails("books@b.c").await), (2, 1), "the receipt goes to both");
         // Mails that are not about an invoice stay with the client.
-        mail::send(&app.db, &app, &settings::load(&app.db).await.unwrap(), To::User(1), "en", "welcome", context! { name => "A" }).await.unwrap();
+        mail::send(&app.db, &app, &settings::load(&app.db).await.unwrap(), To::User(1), "en", "welcome", context! { name => "A", token => "t" }).await.unwrap();
         assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE to_addr = 'books@b.c'").await, 1);
     }
 

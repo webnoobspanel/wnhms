@@ -175,6 +175,37 @@ mod tests {
         assert_eq!(pick_with("de-du", None, Some("fr")), "de-du");
     }
 
+    /// A translation with a placeholder too few drops a value (an amount, a name) without any error.
+    #[test]
+    fn translations_keep_every_placeholder() {
+        for (language, catalog) in catalogs() {
+            for (english, translated) in catalog {
+                assert_eq!(english.matches("{}").count(), translated.matches("{}").count(), "{language}: {english}");
+                assert!(!translated.trim().is_empty(), "{language}: {english}");
+            }
+        }
+    }
+
+    /// The same for mails: a translated mail names the same values as the English one, so that
+    /// none goes out without its amount, link or date.
+    #[test]
+    fn translated_mails_use_the_values_of_the_english_ones() {
+        let values = |path: &std::path::Path| -> std::collections::BTreeSet<String> {
+            let text = std::fs::read_to_string(path).unwrap();
+            text.split("{{").skip(1).map(|rest| rest.trim_start().chars().take_while(|c| c.is_alphanumeric() || "._".contains(*c)).collect()).collect()
+        };
+        let mut compared = 0;
+        for language in std::fs::read_dir("templates/mail").unwrap().map(|dir| dir.unwrap().path()).filter(|dir| !dir.ends_with("en")) {
+            // A mail a language does not have falls back to the next one; only those it has are compared.
+            for mail in std::fs::read_dir(&language).unwrap().map(|file| file.unwrap().path()) {
+                let english = std::path::Path::new("templates/mail/en").join(mail.file_name().unwrap());
+                assert_eq!(values(&mail), values(&english), "{}", mail.display());
+                compared += 1;
+            }
+        }
+        assert!(compared > 10, "the mail templates were not found");
+    }
+
     #[test]
     fn translates_with_fallback_and_arguments() {
         assert_eq!(t("de", "Invoices"), "Rechnungen");

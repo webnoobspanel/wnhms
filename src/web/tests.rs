@@ -207,6 +207,39 @@ async fn full_journey() {
     assert_eq!(stranger.status("GET", "/tickets/1").await, StatusCode::NOT_FOUND);
     assert_eq!(stranger.send("POST", "/tickets/1", "body=Hi", None).await.status, StatusCode::NOT_FOUND);
     admin.post("/tickets/1", "body=Schon+erledigt").await;
+    // Who on the team has a ticket: taken, shown in the list and on the ticket, and handed back.
+    let ticket: i64 = sqlx::query_scalar("SELECT max(id) FROM tickets").fetch_one(&app.db).await.unwrap();
+    assert_eq!(client.status("POST", &format!("/admin/tickets/{ticket}/assign")).await, StatusCode::FORBIDDEN);
+    assert!(admin.page(&format!("/tickets/{ticket}")).await.contains("Dieses Ticket liegt noch bei niemandem."));
+    assert!(!client.page(&format!("/tickets/{ticket}")).await.contains("/assign"), "clients do not see who has it");
+    admin.post(&format!("/admin/tickets/{ticket}/assign"), "").await;
+    let (taken, listed) = (admin.page(&format!("/tickets/{ticket}")).await, admin.page("/admin/tickets").await);
+    // The overview counts the open tickets nobody took, once somebody took one (else it equals "open tickets").
+    sqlx::query("UPDATE tickets SET status = 'open' WHERE id = ?").bind(ticket).execute(&app.db).await.unwrap();
+    assert!(!admin.page("/admin").await.contains("offene Tickets ohne Bearbeiter"), "the only open ticket is taken");
+    sqlx::query("INSERT INTO tickets (user_id, subject) VALUES (2, 'Zweites')").execute(&app.db).await.unwrap();
+    assert!(admin.page("/admin").await.contains("<strong>1</strong>offene Tickets ohne Bearbeiter"));
+    sqlx::query("DELETE FROM tickets WHERE subject = 'Zweites'").execute(&app.db).await.unwrap();
+    assert!(taken.contains("Dieses Ticket liegt bei Boss.") && taken.contains("Ticket wieder abgeben") && listed.contains("<td>Boss</td>") && listed.contains("Von mir übernommen:"), "{taken}");
+    admin.post(&format!("/admin/tickets/{ticket}/assign"), "").await;
+    assert!(admin.page(&format!("/tickets/{ticket}")).await.contains("Ich übernehme dieses Ticket"));
+    assert!(!admin.page("/admin/tickets").await.contains("Von mir übernommen:"));
+    assert_eq!(admin.status("POST", "/admin/tickets/999/assign").await, StatusCode::NOT_FOUND);
+    // Whoever leaves the team gives their tickets back; a changed password does not.
+    admin.post(&format!("/admin/tickets/{ticket}/assign"), "").await;
+    let with = "SELECT count(*) FROM tickets WHERE assigned_to IS NOT NULL";
+    sqlx::query("UPDATE users SET password_hash = password_hash || '' WHERE id = 1").execute(&app.db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(with).fetch_one(&app.db).await.unwrap(), 1);
+    sqlx::query("UPDATE users SET is_admin = 0 WHERE id = 1").execute(&app.db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(with).fetch_one(&app.db).await.unwrap(), 0);
+    sqlx::query("UPDATE users SET is_admin = 1 WHERE id = 1").execute(&app.db).await.unwrap();
+    // A closed account (no password) gives them back too.
+    sqlx::query("INSERT INTO users (email, name, password_hash, is_support) VALUES ('gone@x.de', 'Gone', 'x', 1)").execute(&app.db).await.unwrap();
+    sqlx::query("UPDATE tickets SET assigned_to = (SELECT id FROM users WHERE email = 'gone@x.de') WHERE id = ?").bind(ticket).execute(&app.db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(with).fetch_one(&app.db).await.unwrap(), 1);
+    sqlx::query("UPDATE users SET password_hash = '' WHERE email = 'gone@x.de'").execute(&app.db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(with).fetch_one(&app.db).await.unwrap(), 0);
+    sqlx::query("DELETE FROM users WHERE email = 'gone@x.de'").execute(&app.db).await.unwrap();
     // An internal note: the team sees it, the client does not, no mail, and the ticket stays answered.
     let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap();
     admin.post("/tickets/1", "body=Kunde+zahlt+nie&internal=1").await;

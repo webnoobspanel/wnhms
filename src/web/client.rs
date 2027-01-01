@@ -525,7 +525,10 @@ async fn ticket_page(app: &App, user: &User, id: i64, draft: &str, internal: boo
     let s = settings::load(&app.db).await?;
     let templates = if user.is_admin || user.is_support { settings::reply_templates(&s["reply_templates"]) } else { vec![] };
     let titles: Vec<String> = templates.into_iter().map(|(title, _)| title).collect();
-    render(app, "ticket.html", Some(user), context! { ticket => Serde(ticket), messages => Serde(messages), draft, internal, templates => titles }).await
+    // Who on the team has this ticket; only the team sees it.
+    let (handler, handled_by_me): (String, bool) =
+        sqlx::query_as("SELECT u.name, u.id = ? FROM tickets t JOIN users u ON u.id = t.assigned_to WHERE t.id = ?").bind(user.id).bind(id).fetch_optional(&app.db).await?.unwrap_or_default();
+    render(app, "ticket.html", Some(user), context! { ticket => Serde(ticket), messages => Serde(messages), draft, internal, templates => titles, handler, handled_by_me }).await
 }
 
 #[derive(Deserialize)]

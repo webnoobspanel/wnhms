@@ -149,7 +149,9 @@ async fn store(State(app): State<App>, headers: HeaderMap) -> Page {
         .fetch_all(&app.db)
         .await?;
     let small_business = settings::small_business(&settings::load(&app.db).await?);
-    render(&app, "store.html", user.as_ref(), context! { products => Serde(products), small_business }).await
+    // A fresh installation: whoever opens it first reads how to get into the admin area.
+    let no_admin: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM users WHERE is_admin)").fetch_one(&app.db).await?;
+    render(&app, "store.html", user.as_ref(), context! { products => Serde(products), small_business, no_admin }).await
 }
 
 #[derive(Deserialize)]

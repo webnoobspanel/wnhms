@@ -131,6 +131,11 @@ async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
             res.headers_mut().insert(name, HeaderValue::from_static(value));
         }
     }
+    // Pages show invoices, addresses and passwords: no browser or proxy keeps a copy, so the
+    // back button after a logout shows nothing. Static files say themselves how long they keep.
+    if !res.headers().contains_key(header::CACHE_CONTROL) {
+        res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     res
 }
 
@@ -409,5 +414,15 @@ async fn https_installations_tell_browsers_to_stay_on_https() {
         let app = App { base_url: base_url.into(), ..crate::test_app().await };
         let res = router(app).oneshot(axum::http::Request::get("/health").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.headers().get(header::STRICT_TRANSPORT_SECURITY).map(|v| v.to_str().unwrap()), expected, "{base_url}");
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn pages_are_not_kept_but_static_files_are() {
+    use tower::ServiceExt;
+    for (path, expected) in [("/login", "no-store"), ("/dashboard", "no-store"), ("/static/app.css", "public, max-age=3600")] {
+        let res = router(crate::test_app().await).oneshot(axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.headers()[header::CACHE_CONTROL], expected, "{path}");
     }
 }

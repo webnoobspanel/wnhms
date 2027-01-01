@@ -73,7 +73,7 @@ _
 {% endif %}
 {% for line in seller.footer|lines %}~ {{ line }}
 {% endfor %}
-{% if giro_line and not debit %}_
+{% if giro_line and not debit and not charged %}_
 . {{ _("Code for your banking app (fills in the transfer):") }}
 _
 @ {{ giro_line }}

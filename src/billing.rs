@@ -888,7 +888,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
            AND s.grace_until < ?1
            -- not while a direct debit is to collect it: that wait is ours, not the client's
            AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))";
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))";
     let overdue = ids(app, overdue_sql, today, SUSPEND_DAYS_AFTER_DUE).await?;
 
     // 4. Optionally terminate services that stayed suspended and unpaid. Destroys customer data,
@@ -942,7 +942,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
          WHERE v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND v.due_date <= ?1
            AND (SELECT pay_customer FROM users WHERE id = v.user_id) != ''
            AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))
          RETURNING id, user_id",
     )
     .bind(today)
@@ -988,7 +988,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
             "UPDATE invoices AS v SET reminders = reminders + 1
              WHERE status = 'unpaid' AND reminders = ?1 AND due_date <= date(?2, ?3)
                AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                    (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))
+                    (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))
              RETURNING id, user_id, total_cents",
         )
         .bind(sent as i64)
@@ -1291,6 +1291,7 @@ mod tests {
         let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();
         mark_paid(&app, first, "bank", None).await.unwrap();
         sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'A')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO settings VALUES ('sepa_creditor_id', 'DE98ZZZ09999999999'), ('sepa_iban', 'DE02120300000000202051')").execute(&app.db).await.unwrap();
         let chased = || async { count(&app, "SELECT coalesce(sum(reminders), 0) FROM invoices").await };
 
         // The renewal is weeks overdue, but collecting it is our job: no reminder, no suspension.
@@ -1306,6 +1307,19 @@ mod tests {
         run(&app, "2026-03-20").await.unwrap();
         assert_eq!(service(&app).await.0, "suspended");
         assert!(chased().await > 0);
+    }
+
+    /// Direct debit switched off again: nobody collects, so a mandate must not shield the invoice.
+    #[tokio::test]
+    async fn a_mandate_without_direct_debit_does_not_hold_reminders_back() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'A')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO settings VALUES ('sepa_creditor_id', ''), ('sepa_iban', 'DE02120300000000202051')").execute(&app.db).await.unwrap();
+        run(&app, "2026-03-20").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended");
+        assert!(count(&app, "SELECT coalesce(sum(reminders), 0) FROM invoices").await > 0);
     }
 
     #[tokio::test]

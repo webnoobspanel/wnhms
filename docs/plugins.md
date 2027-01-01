@@ -133,9 +133,9 @@ Events carry ids, not personal data; read the details through the [API](api.md).
   12 times over about 10 hours; later events wait meanwhile, so they arrive in order.
 - An event can arrive twice (your answer got lost): use `id` to notice.
 - The admin's "Webhook events" page lists the latest 100 events with when each was sent or how
-  often it was tried. After 12 failed tries an event is given up and the ones behind it wait; the
-  button "Send the waiting events again now" on that page makes all of them due again once your
-  receiver is repaired.
+  often it was tried. After 12 failed tries an event is given up and the ones behind it go on.
+  The button "Send the waiting events again now" on that page makes every unsent event due
+  again, also the given-up ones, once your receiver is repaired.
 
 ## Built-in plugins (Rust)
 

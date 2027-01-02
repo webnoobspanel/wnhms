@@ -73,6 +73,10 @@ not point at the server yet, the site stays on HTTP and the agent tries again ev
 The files Let's Encrypt asks for are served from `/var/lib/webnoobs/acme`, a folder of root's, for
 every site: certbot runs as root and must not write into a folder a client controls.
 
+Sites that got their certificate from an older agent still check in the account's own folder.
+The agent moves them within an hour of its start: it rewrites the site and the folder in certbot's
+renewal file (`/etc/letsencrypt/renewal/<domain>.conf`), so renewals keep working.
+
 Renewal is certbot's own job (its package installs a timer). Make nginx pick up renewed
 certificates:
 

@@ -768,6 +768,13 @@ async fn stripe_webhook_pays_the_invoice() {
     assert_eq!(hook(event(1500), signed(&event(1500), "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
     let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%arrived twice%'").fetch_one(&app.db).await.unwrap();
     assert_eq!(noted, 1);
+    // But Stripe reporting another payment for that invoice is one: two checkout pages, both paid.
+    sqlx::query("UPDATE invoices SET payment_ref = 'pi_first' WHERE id = ?").bind(invoice).execute(&app.db).await.unwrap();
+    let body = event(1500).replace("\"client_reference_id\"", "\"payment_intent\": \"pi_second\", \"client_reference_id\"");
+    assert!(body.contains("pi_second"), "{body}");
+    assert_eq!(hook(body.clone(), signed(&body, "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%arrived twice%'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(noted, 2);
 }
 
 /// Stripe keeps the payment method of the first checkout; later invoices are charged to it on

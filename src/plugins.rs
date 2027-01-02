@@ -358,7 +358,9 @@ fn stripe_payment(event: &Value) -> Result<Option<Payment>> {
             .and_then(|s| s.parse().ok())
             .context("stripe: session without invoice reference")?,
         amount_cents: session["amount_total"].as_i64().context("stripe: session without amount")?,
-        customer: session["customer"].as_str().map(str::to_owned),
+        // Only what was paid at once is a card we can charge again. A bank debit that succeeded
+        // days later leaves no card behind: saving its customer would promise charges that fail.
+        customer: session["customer"].as_str().filter(|_| event["type"] == "checkout.session.completed").map(str::to_owned),
         reference: session["payment_intent"].as_str().map(str::to_owned),
     }))
 }
@@ -376,7 +378,8 @@ mod tests {
         let paid = Some(Payment { invoice_id: 42, amount_cents: 499, customer: Some("cus_1".into()), reference: Some("pi_1".into()) });
         assert_eq!(stripe_payment(&event("checkout.session.completed", "paid")).unwrap(), paid);
         assert_eq!(stripe_payment(&event("checkout.session.completed", "unpaid")).unwrap(), None);
-        assert_eq!(stripe_payment(&event("checkout.session.async_payment_succeeded", "paid")).unwrap(), paid);
+        let by_debit = Some(Payment { invoice_id: 42, amount_cents: 499, customer: None, reference: Some("pi_1".into()) });
+        assert_eq!(stripe_payment(&event("checkout.session.async_payment_succeeded", "paid")).unwrap(), by_debit, "paid, and no card to keep");
         assert_eq!(stripe_payment(&event("charge.refunded", "paid")).unwrap(), None);
         // Our own off-session charges name the invoice; payment intents of checkouts do not.
         let intent = |metadata: Value| serde_json::json!({"type": "payment_intent.succeeded", "data": {"object": {"id": "pi_2", "amount_received": 700, "metadata": metadata}}});

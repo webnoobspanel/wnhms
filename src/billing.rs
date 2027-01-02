@@ -435,16 +435,21 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
     tx.commit().await?;
 
     for (service_id, _, _, status) in items {
-        let action = match status.as_str() {
-            "pending" => Action::Create,
-            "suspended" => Action::Unsuspend,
-            "active" => Action::Renew,
+        let actions: &[Action] = match status.as_str() {
+            "pending" => &[Action::Create],
+            // Suspended for this invoice: on again, and then the paid period like any other
+            // (a registrar renews the domain on "renew", not on "unsuspend").
+            "suspended" => &[Action::Unsuspend, Action::Renew],
+            "active" => &[Action::Renew],
             _ => continue,
         };
-        // The payment stands even if provisioning fails; the admin retries from the admin page.
-        if let Err(e) = service_action(app, service_id, action, None).await {
-            eprintln!("provisioning failed: {e:#}");
-            crate::log(&app.db, None, &logf("Provisioning failed: {}", &[&format!("{e:#}")])).await?;
+        for &action in actions {
+            // The payment stands even if provisioning fails; the admin retries from the admin page.
+            if let Err(e) = service_action(app, service_id, action, None).await {
+                eprintln!("provisioning failed: {e:#}");
+                crate::log(&app.db, None, &logf("Provisioning failed: {}", &[&format!("{e:#}")])).await?;
+                break;
+            }
         }
     }
     for (service_id, product_id) in upgrades {
@@ -1052,6 +1057,10 @@ mod tests {
 
         mark_paid(&app, 2, "bank", None).await.unwrap();
         assert_eq!(service(&app).await, ("active".into(), Some("2026-03-28".into())));
+        // Switched on again, and the module is told of the paid period as for a running service:
+        // a registrar that heard only "unsuspend" would let the paid domain run out.
+        let told: Vec<String> = sqlx::query_scalar("SELECT substr(text, instr(text, '): ') + 3) FROM activity WHERE text LIKE 'Service #1 %' ORDER BY id DESC LIMIT 2").fetch_all(&app.db).await.unwrap();
+        assert_eq!(told, ["renew", "unsuspend"]);
     }
 
     #[tokio::test]

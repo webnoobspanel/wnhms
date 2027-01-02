@@ -424,6 +424,11 @@ pub fn say(text: &str, args: &[&str]) -> anyhow::Error {
     anyhow!(message)
 }
 
+/// Connections one account's database login may hold at a time. The server has 151 for
+/// everybody by default; without a limit one site (or one script in a loop) takes them all.
+// shortcut: one number for every plan; make it a product setting when a plan needs more.
+const DB_CONNECTIONS: u32 = 25;
+
 pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceCtx) -> Result<Option<Value>> {
     LANGUAGE.with(|l| l.replace(svc.language.clone()));
     let acct = Account::new(cfg, svc.service_id)?;
@@ -483,7 +488,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 acct.sql(sys, &format!(
                     "CREATE DATABASE IF NOT EXISTS `{user}`;\n\
                      CREATE USER IF NOT EXISTS '{user}'@'localhost' IDENTIFIED BY '{db_password}';\n\
-                     ALTER USER '{user}'@'localhost' IDENTIFIED BY '{db_password}' ACCOUNT UNLOCK;\n\
+                     ALTER USER '{user}'@'localhost' IDENTIFIED BY '{db_password}' WITH MAX_USER_CONNECTIONS {DB_CONNECTIONS} ACCOUNT UNLOCK;\n\
                      GRANT ALL PRIVILEGES ON `{user}`.* TO '{user}'@'localhost';\n"
                 ))?;
                 data["Database"] = json!(user);
@@ -510,7 +515,8 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 acct.schedule(sys, Some(task))?;
             }
             acct.publish_site(sys, &domain, false)?;
-            acct.sql(sys, &format!("ALTER USER IF EXISTS '{user}'@'localhost' ACCOUNT UNLOCK;\n"))?;
+            // The limit again: accounts from before it existed get it here.
+            acct.sql(sys, &format!("ALTER USER IF EXISTS '{user}'@'localhost' WITH MAX_USER_CONNECTIONS {DB_CONNECTIONS} ACCOUNT UNLOCK;\n"))?;
             mail::suspend(sys, cfg, user, false)?;
             Ok(None)
         }

@@ -990,6 +990,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // The domain comes from our own vhost, not from the request: a repeated terminate must
             // not delete a certificate that by now belongs to the domain's next account.
             let served = sys.read(&acct.vhost).and_then(|conf| served_domain(&conf).map(str::to_owned));
+            // A terminate that failed half-way has removed the vhost already. Its repeat takes the
+            // domain from the request then, unless another account serves it by now.
+            let served = served.or_else(|| valid_domain(&svc.label).ok().filter(|domain| domain_owner(sys, &acct, domain).is_none()));
             acct.schedule(sys, None)?;
             mail::forget(sys, cfg, user)?;
             acct.publish(sys, None, false)?;
@@ -1004,6 +1007,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 sys.check("pkill", &["-KILL", "-u", user])?;
                 sys.run("userdel", &["--remove", user], "")?;
             }
+            // What a half-finished create or an interrupted userdel left of the home directory.
+            // rm does not follow links; the path is ours (web root + account name).
+            sys.run("rm", &["-rf", "--one-file-system", "--", &acct.home], "")?;
             let more: String = more_databases(user, &svc.data).iter().map(|db| format!("DROP DATABASE IF EXISTS `{db}`;\n")).collect();
             acct.sql(sys, &format!("{more}DROP DATABASE IF EXISTS `{user}`;\nDROP USER IF EXISTS '{user}'@'localhost';\n"))?;
             Ok(None)
@@ -1393,6 +1399,14 @@ pub mod tests {
         assert!(sys.files["/etc/nginx/sites-enabled/webnoobs-wn8.conf"].contains("listen 443 ssl;"));
         apply(&mut sys, &cfg, Action::Terminate, &svc(7, "example.org")).unwrap();
         assert!(sys.files.contains_key("/etc/letsencrypt/live/example.org/fullchain.pem"));
+
+        // A terminate that stopped half-way (vhost gone, certificate and home still there) finishes on its repeat.
+        apply(&mut sys, &cfg, Action::Create, &svc(9, "again.org")).unwrap();
+        assert!(sys.files.contains_key("/etc/letsencrypt/live/again.org/fullchain.pem"));
+        sys.files.remove("/etc/nginx/sites-enabled/webnoobs-wn9.conf");
+        apply(&mut sys, &cfg, Action::Terminate, &svc(9, "again.org")).unwrap();
+        assert!(!sys.files.contains_key("/etc/letsencrypt/live/again.org/fullchain.pem"));
+        assert!(sys.log.contains(&"rm -rf --one-file-system -- /var/www/wn9".to_string()));
     }
 
     #[test]

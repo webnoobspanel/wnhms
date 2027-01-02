@@ -386,7 +386,7 @@ async fn webhook(State(app): State<App>, Path(key): Path<String>, headers: Heade
         // human has to. (A refunded invoice is cancelled too, but was paid: its events are old news.)
         #[rustfmt::skip] // the i18n test needs the key right behind the opening parenthesis
         let note = if twice {
-            crate::logf("{} reported a payment for invoice #{}, which was paid another way already. The money has arrived twice: send this payment back.", &[&key, &payment.invoice_id.to_string()])
+            crate::logf("{} reported a payment for invoice #{}, which is already marked as paid another way. If that was not this same payment, the money has arrived twice: send this one back.", &[&key, &payment.invoice_id.to_string()])
         } else {
             crate::logf("{} reported a payment for invoice #{}, which is cancelled. The money has arrived but nothing was booked: send it back or write a new invoice.", &[&key, &payment.invoice_id.to_string()])
         };

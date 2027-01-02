@@ -79,9 +79,58 @@ pub async fn connect(url: &str, max_connections: u32) -> Result<SqlitePool> {
     let opts = SqliteConnectOptions::from_str(url)?
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal);
+    // The file as SQLite understands the address ("sqlite:x.db" and "%20" are valid too), not as we would cut it.
+    let file = opts.get_filename().to_string_lossy().into_owned();
     let db = SqlitePoolOptions::new().max_connections(max_connections).connect_with(opts).await?;
+    private(&file);
     sqlx::migrate!().run(&db).await?;
     Ok(db)
+}
+
+/// Makes a database file readable for its owner only. It holds every client's data and the
+/// secrets of the hosting servers; SQLite creates files readable for all, and on a server that
+/// also hosts sites, every hosting account could download it by SFTP.
+fn private(path: &str) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The journal files take their mode from the database when SQLite creates them; these are there already.
+        for file in [path.to_owned(), format!("{path}-wal"), format!("{path}-shm")] {
+            let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// A consistent copy of the database. The copy is the owner's alone from its first byte: it is
+/// made empty and private first (SQLite fills an empty file), since writing it can take a while.
+async fn backup(db: &SqlitePool, file: &str) -> Result<()> {
+    if !std::path::Path::new(file).exists() {
+        std::fs::File::create(file).map_err(|e| anyhow!("cannot write {file}: {e}"))?;
+    }
+    private(file);
+    sqlx::query("VACUUM INTO ?").bind(file).execute(db).await?;
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn database_and_backup_are_for_the_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("webnoobs-private-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, copy) = (dir.join("a.db"), dir.join("copy.db"));
+    let db = connect(&format!("sqlite://{}", file.display()), 1).await.unwrap();
+    backup(&db, copy.to_str().unwrap()).await.unwrap();
+    assert!(backup(&db, copy.to_str().unwrap()).await.is_err(), "an existing backup is not overwritten");
+    // The short form of the address names the same kind of file.
+    let short = dir.join("b.db");
+    connect(&format!("sqlite:{}", short.display()), 1).await.unwrap();
+    for path in [&file, &copy, &short] {
+        assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600, "{}", path.display());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn var(key: &str, default: &str) -> String {
@@ -195,7 +244,7 @@ async fn main() -> Result<()> {
         }
         // A consistent copy of the database while the server keeps running.
         ["backup", file] => {
-            sqlx::query("VACUUM INTO ?").bind(file).execute(&app.db).await?;
+            backup(&app.db, file).await?;
             println!("backup written to {file}");
             return Ok(());
         }

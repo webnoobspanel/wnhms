@@ -42,7 +42,7 @@ create a product with module `http:panel` and the order question `Domain`.
 | Variable | Default | Meaning |
 |---|---|---|
 | `AGENT_SECRET` | – | Shared secret, at least 32 characters. Required |
-| `AGENT_BIND` | `127.0.0.1:8090` | Listen address. Plain HTTP: put a TLS reverse proxy or VPN in front |
+| `AGENT_BIND` | `127.0.0.1:8090` | Listen address. Plain HTTP: put a TLS reverse proxy or VPN in front. On a server with hosting accounts a port below 1024 (e.g. `127.0.0.1:809`) is safer: only root can take such a port, so no account can grab it in the moment the agent restarts |
 | `WEB_ROOT` | `/var/www` | Parent of the account directories |
 | `NGINX_DIR` | `/etc/nginx/sites-enabled` | Where vhost files go; nginx must include `*.conf` from here |
 | `NGINX_USER` | `www-data` | User nginx workers run as |

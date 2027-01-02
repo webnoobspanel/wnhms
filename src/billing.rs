@@ -942,7 +942,9 @@ pub async fn refund_part(app: &App, invoice_id: i64, cents: i64, reason: &str, a
     }
     // The money first: if the gateway refuses, nothing has changed. `already` in the key tells
     // this refund from the next one, and a second click on the same one changes nothing there.
-    let to_credit = key == "credit";
+    // Not onto a closed account: nobody could spend the credit or book it out again. The team
+    // is told below to send the money by hand.
+    let to_credit = key == "credit" && sqlx::query_scalar("SELECT password_hash != '' FROM users WHERE id = ?").bind(user_id).fetch_one(&app.db).await?;
     let sent = match app.plugins.gateway(&key).filter(|g| g.enabled(&s)) {
         Some(gateway) if !reference.is_empty() => gateway.refund_part(&s, &reference, &format!("{invoice_id}-{already}"), cents).await?,
         _ => false,
@@ -1012,7 +1014,8 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
         // Money that came from the client's credit goes back there.
         let to_credit = sqlx::query(
             "INSERT INTO credits (user_id, amount_cents, note)
-             SELECT user_id, total_cents, ?1 FROM invoices WHERE id = ?2 AND gateway = 'credit' AND ?3 = 'paid'",
+             SELECT user_id, total_cents, ?1 FROM invoices WHERE id = ?2 AND gateway = 'credit' AND ?3 = 'paid'
+                AND (SELECT password_hash != '' FROM users WHERE id = invoices.user_id)", // a closed account keeps no credit
         )
         .bind(logf("Refund of invoice {}", &[&settings::invoice_number(&s, invoice_id)]))
         .bind(invoice_id)
@@ -1094,6 +1097,12 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
             .await?;
         let line = if from == "paid" { logf("Invoice #{} cancelled for a refund", &[&invoice_id.to_string()]) } else { logf("Invoice #{} cancelled", &[&invoice_id.to_string()]) };
         crate::log(&mut *tx, actor, &line).await?;
+        // Paid from credit, and the account is closed: the money went nowhere by itself.
+        let from_credit: Option<i64> = sqlx::query_scalar("SELECT total_cents FROM invoices WHERE id = ? AND gateway = 'credit'").bind(invoice_id).fetch_optional(&mut *tx).await?;
+        if let Some(cents) = from_credit.filter(|_| from == "paid" && !to_credit) {
+            let (number, correction) = (settings::invoice_number(&s, invoice_id), settings::invoice_number(&s, document));
+            crate::log(&mut *tx, actor, &logf("Invoice {}: {} refunded ({}), correction document {}", &[&number, &i18n::money(&i18n::default(), cents), &logf("not sent, send it back by hand", &[]), &correction])).await?;
+        }
     }
     tx.commit().await?;
     for service_id in half_made {
@@ -2070,6 +2079,22 @@ mod tests {
         refund_invoice(&app, id, None).await.unwrap();
         let body: String = sqlx::query_scalar("SELECT body FROM emails ORDER BY id DESC LIMIT 1").fetch_one(&app.db).await.unwrap();
         assert!(body.contains("back in your credit") && !body.contains("sending your payment back"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_refund_books_no_credit_on_a_closed_account() {
+        let app = app_with_client().await;
+        let (part, whole) = (manual_invoice(&app, 1, "A", 500, "2026-01-01").await.unwrap(), manual_invoice(&app, 1, "B", 700, "2026-01-01").await.unwrap());
+        for id in [part, whole] {
+            mark_paid(&app, id, "credit", None).await.unwrap();
+        }
+        let before = credit_balance(&app.db, 1).await.unwrap();
+        sqlx::query("UPDATE users SET password_hash = ''").execute(&app.db).await.unwrap();
+        assert!(!refund_part(&app, part, 200, "Outage", None).await.unwrap().1, "the team is told to send it");
+        refund_invoice(&app, whole, None).await.unwrap();
+        assert_eq!(credit_balance(&app.db, 1).await.unwrap(), before);
+        let by_hand: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%send it back by hand%'").fetch_one(&app.db).await.unwrap();
+        assert_eq!(by_hand, 2);
     }
 
     #[tokio::test]

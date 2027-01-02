@@ -627,7 +627,12 @@ struct PlanForm {
 async fn service_plan(State(app): State<App>, user: User, Path(id): Path<i64>, Form(form): Form<PlanForm>) -> Page {
     load_service(&app, &user, id).await?;
     let today = billing::today(&app.db).await?;
-    match billing::change_plan(&app, id, form.product_id, &today, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))? {
+    let changed = match billing::change_plan(&app, id, form.product_id, &today, Some(user.id)).await {
+        Ok(changed) => changed,
+        // A downgrade asks the module at once; what it answers in detail is not for the client.
+        Err(e) => return Err(action_failed(&app, &user, id, e).await),
+    };
+    match changed {
         Some(invoice_id) => redirect(&format!("/invoices/{invoice_id}")),
         None => redirect(&format!("/services/{id}")),
     }

@@ -214,6 +214,8 @@ CA=restore-backup; CI="site-19990101-000000.tar.gz"
 expect "unknown backup is refused" "$(call custom 7 example.org)" "There is no backup named"
 CI='site-20260101-000000.tar.gz; id'
 expect "a name that is no backup name is refused" "$(DATA='{}' call custom 7 example.org)" "There is no backup named"
+CI=$BACKUP; DATA='{"Database password":"not-the-password"}'
+case "$(call custom 7 example.org)" in *200) fail "a restore whose database import was refused reported success" ;; *) echo "ok: a refused database import fails the restore" ;; esac
 CI=$BACKUP; DATA="{\"Database password\":\"$NEWPW\"}"
 expect "restore" "$(call custom 7 example.org)" "200"
 DATA=

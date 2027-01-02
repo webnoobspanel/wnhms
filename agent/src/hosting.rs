@@ -701,9 +701,10 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // The dump comes from the client's own files, so it must not run with more rights than
             // the client's database user has. The password travels on stdin, not in the process list.
             if let (Some(client), Some(db_password)) = (cfg.mysql.split_whitespace().next(), svc.data["Database password"].as_str()) {
+                // set -e: a refused import must not end in the "rm" and count as restored.
                 // database-shop.sql goes into wn7_shop; the client's rights end at their own databases.
                 let import = format!(
-                    "read -r MYSQL_PWD; export MYSQL_PWD; cd \"$1\"; for file in database.sql database-*.sql; do [ -f \"$file\" ] || continue; \
+                    "read -r MYSQL_PWD; export MYSQL_PWD; set -e; cd \"$1\"; for file in database.sql database-*.sql; do [ -f \"$file\" ] || continue; \
                      db=$2; [ \"$file\" = database.sql ] || {{ name=${{file#database-}}; db=\"$2_${{name%.sql}}\"; }}; \
                      {client} -u \"$2\" \"$db\" < \"$file\"; rm -f \"$file\"; done"
                 );

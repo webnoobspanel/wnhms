@@ -396,7 +396,7 @@ pub(crate) async fn asks_for_transfer(app: &App, s: &settings::Settings, invoice
 }
 
 /// The mandate (reference, masked IBAN, date) an open invoice is collected with, if it is.
-async fn collected(app: &App, s: &settings::Settings, invoice: &Invoice) -> Result<Option<(String, String, String)>, sqlx::Error> {
+pub(crate) async fn collected(app: &App, s: &settings::Settings, invoice: &Invoice) -> Result<Option<(String, String, String)>, sqlx::Error> {
     match (invoice.status.as_str(), invoice.sepa_file_id) {
         // Prepaid only: no direct debit collects an invoice for services.
         // In a file already, the bank collects it whatever the mode is now.
@@ -421,7 +421,7 @@ async fn cancelled_term(app: &App, invoice_id: i64) -> Result<bool, sqlx::Error>
 
 /// Whether the billing run will charge this open invoice to a saved payment method (its rule:
 /// once, on the due date, and not what a direct debit collects).
-async fn charged(app: &App, invoice: &Invoice) -> Result<bool, sqlx::Error> {
+pub(crate) async fn charged(app: &App, invoice: &Invoice) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND u.pay_customer != ''
            AND NOT v.topup AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')

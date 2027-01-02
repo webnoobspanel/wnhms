@@ -726,26 +726,29 @@ async fn paid_but_failed(app: &App, s: &settings::Settings, service_id: i64, e: 
 }
 
 /// Moves a service to another product and tells its module. If the module refuses, nothing changes.
-async fn apply_plan(app: &App, service_id: i64, product_id: i64, actor: Option<i64>) -> Result<()> {
+async fn apply_plan(app: &App, service_id: i64, product_id: i64, actor: Option<i64>, today: &str) -> Result<()> {
     // As a whole: dropped between the module's refusal and the step back, the service would
     // keep a plan and a price the server never got.
-    let app = app.clone();
-    finish(async move { apply_plan_now(&app, service_id, product_id, actor).await }).await
+    let (app, today) = (app.clone(), today.to_owned());
+    finish(async move { apply_plan_now(&app, service_id, product_id, actor, &today).await }).await
 }
 
-async fn apply_plan_now(app: &App, service_id: i64, product_id: i64, actor: Option<i64>) -> Result<()> {
+async fn apply_plan_now(app: &App, service_id: i64, product_id: i64, actor: Option<i64>, today: &str) -> Result<()> {
     let old: (i64, i64) = sqlx::query_as("SELECT product_id, price_cents FROM services WHERE id = ?").bind(service_id).fetch_one(&app.db).await?;
-    // The booked options move along at their prices. The highest plan price of the running term
-    // is kept (an UPDATE reads the row as it was): that one is paid, whatever the plan is now.
+    // The booked options move along at their prices. What is paid stays on record (an UPDATE
+    // reads the row as it was): "this plan price, up to that day", whatever the plan is now.
+    // shortcut: one such record; after a higher one that ends earlier, the lower price paid beyond it is forgotten (a third change in one term would be billed a little too much); keep a list when that matters.
     sqlx::query(
         "UPDATE services SET product_id = ?1, price_cents = (SELECT price_cents FROM products WHERE id = ?1)
             + (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(services.options)),
             term_price_cents = max(price_cents - (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(services.options)),
-                CASE WHEN term_price_due = coalesce(next_due, '') THEN term_price_cents ELSE 0 END),
-            term_price_due = coalesce(next_due, '') WHERE id = ?2",
+                CASE WHEN term_price_due > ?3 THEN term_price_cents ELSE 0 END),
+            term_price_due = CASE WHEN term_price_due > ?3 AND term_price_cents > price_cents - (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(services.options))
+                THEN term_price_due ELSE coalesce(next_due, '') END WHERE id = ?2",
     )
         .bind(product_id)
         .bind(service_id)
+        .bind(today)
         .execute(&app.db)
         .await?;
     if let Err(e) = service_action(app, service_id, Action::Change, actor).await {
@@ -819,12 +822,14 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
         return Err(webnoobs_module::ForClient(i18n::tr("The plan change you paid for is still being set up. Please wait for it, or open a ticket.")).into());
     }
     // Share of the paid period that is still ahead, in whole days.
-    let (user_id, old_name, old_price, next_due, days_left, days_total): (i64, String, i64, String, i64, i64) = sqlx::query_as(
+    // paid_price, paid_days: a higher plan price the client paid for the days up to a day ahead
+    // (they moved down since, without money back); for those days only what exceeds it is owed.
+    let (user_id, old_name, old_price, next_due, days_left, days_total, paid_price, paid_days): (i64, String, i64, String, i64, i64, i64, i64) = sqlx::query_as(
         "SELECT s.user_id, p.name,
-                max(s.price_cents - (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(s.options)),
-                    CASE WHEN s.term_price_due = s.next_due THEN s.term_price_cents ELSE 0 END), s.next_due,
+                s.price_cents - (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(s.options)), s.next_due,
                 max(0, CAST(julianday(s.next_due) - julianday(?1) AS INTEGER)),
-                CAST(julianday(s.next_due) - julianday(date(s.next_due, CASE p.cycle WHEN 'yearly' THEN '-1 year' WHEN 'half-yearly' THEN '-6 months' WHEN 'quarterly' THEN '-3 months' ELSE '-1 month' END, 'floor')) AS INTEGER)
+                CAST(julianday(s.next_due) - julianday(date(s.next_due, CASE p.cycle WHEN 'yearly' THEN '-1 year' WHEN 'half-yearly' THEN '-6 months' WHEN 'quarterly' THEN '-3 months' ELSE '-1 month' END, 'floor')) AS INTEGER),
+                s.term_price_cents, CASE WHEN s.term_price_due > ?1 THEN max(0, CAST(julianday(min(s.term_price_due, s.next_due)) - julianday(?1) AS INTEGER)) ELSE 0 END
          FROM services s JOIN products p ON p.id = s.product_id WHERE s.id = ?2",
     )
     .bind(today)
@@ -833,9 +838,10 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
     .await?;
     // Not capped at one period: a service paid further ahead (two terms, months given by the
     // team) gets the new plan for all of that time, and the invoice line names all of it.
-    let amount_cents = (new_price - old_price) * days_left / days_total.max(1);
+    let paid_days = paid_days.min(days_left);
+    let amount_cents = ((new_price - old_price) * (days_left - paid_days) + (new_price - old_price.max(paid_price)).max(0).min(new_price - old_price) * paid_days) / days_total.max(1);
     if amount_cents <= 0 {
-        apply_plan(app, service_id, product_id, actor).await?;
+        apply_plan(app, service_id, product_id, actor, today).await?;
         return Ok(None);
     }
     let s = settings::load(&app.db).await?;
@@ -863,7 +869,7 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
 /// A plan change the client has paid for. If the module refuses, the invoice line remembers it
 /// and the billing run tries again: the client must not have to order (and pay) a second time.
 async fn apply_paid_plan(app: &App, invoice_id: i64, service_id: i64, product_id: i64) -> Result<()> {
-    let result = apply_plan(app, service_id, product_id, None).await;
+    let result = apply_plan(app, service_id, product_id, None, &today(&app.db).await?).await;
     sqlx::query("UPDATE invoice_items SET upgrade_failed = ? WHERE invoice_id = ? AND upgrade_to IS NOT NULL")
         .bind(result.is_err())
         .bind(invoice_id)
@@ -2814,6 +2820,15 @@ mod order_tests {
         // Downgrade: at once, without an invoice.
         assert_eq!(change_plan(&app, 1, 3, "2026-02-20", None).await.unwrap(), None);
         assert_eq!(state().await, (3, 300, "2026-03-01".into()));
+        // Back up after the next term was paid early (from credit, say): the days up to 03-01
+        // were paid at the higher price already, so only the new term's difference is owed.
+        sqlx::query("UPDATE services SET next_due = '2026-04-01' WHERE id = 1").execute(&app.db).await.unwrap();
+        let back = change_plan(&app, 1, 2, "2026-02-21", None).await.unwrap().unwrap();
+        let (owed, difference): (i64, i64) = sqlx::query_as("SELECT (SELECT sum(amount_cents) FROM invoice_items WHERE invoice_id = ?), (SELECT price_cents FROM products WHERE id = 2) - 300")
+            .bind(back).fetch_one(&app.db).await.unwrap();
+        assert_eq!(owed, difference, "31 of 31 days of March, nothing for the 8 days before");
+        cancel_invoice(&app, back, None).await.unwrap();
+        sqlx::query("UPDATE services SET next_due = '2026-03-01' WHERE id = 1").execute(&app.db).await.unwrap();
 
         // Promo codes: a percentage off the first invoice (price and setup fee), limited uses.
         sqlx::query("INSERT INTO promo_codes (code, percent, max_uses) VALUES ('START', 20, 1), ('FREE', 100, 0)")

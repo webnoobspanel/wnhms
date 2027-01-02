@@ -277,6 +277,12 @@ async fn invoice_remind(State(app): State<App>, Admin(user): Admin, Path(id): Pa
         .await?;
     let (client, total) = unpaid.ok_or(Error::NotFound)?;
     let s = settings::load(&app.db).await?;
+    // Nor for one that waits for the next debit file or for the charge of a saved card: its
+    // page and PDF tell the client to do nothing.
+    let invoice = super::client::invoice_any(&app, &s, id).await?.ok_or(Error::NotFound)?;
+    if super::client::collected(&app, &s, &invoice).await?.is_some() || super::client::charged(&app, &invoice).await? {
+        return Err(Error::NotFound);
+    }
     let lang = mail::user_lang(&app.db, client).await?;
     let ctx = context! { id, attach_invoice => id, number => settings::invoice_number(&s, id), total_cents => total, last => false };
     mail::send(&app.db, &app, &s, mail::To::User(client), &lang, "invoice_reminder", ctx).await?;
@@ -397,13 +403,20 @@ async fn service_billing(State(app): State<App>, Admin(user): Admin, Path(id): P
         return Err(bad(tr("The term from that day on was invoiced already, so the service would not be invoiced again. Please choose another day.")));
     }
     let changed = sqlx::query(
-        "UPDATE services SET price_cents = ?1, next_due = CASE WHEN next_due IS NULL THEN NULL ELSE ?2 END
+        // What the client paid stays on record, as at a plan change (billing::apply_plan_now):
+        // a later move to a higher plan is priced against it, not against the price set here.
+        "UPDATE services SET price_cents = ?1, next_due = CASE WHEN next_due IS NULL THEN NULL ELSE ?2 END,
+            term_price_cents = max(price_cents - (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(services.options)),
+                CASE WHEN term_price_due > ?4 THEN term_price_cents ELSE 0 END),
+            term_price_due = CASE WHEN term_price_due > ?4 AND term_price_cents > price_cents - (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(services.options))
+                THEN term_price_due ELSE coalesce(next_due, '') END
          WHERE id = ?3 AND status IN ('active', 'suspended') AND (next_due IS NULL OR date(?2) = ?2)
            AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id WHERE i.service_id = ?3 AND v.status = 'unpaid')",
     )
     .bind(price)
     .bind(form.next_due.trim())
     .bind(id)
+    .bind(billing::today(&app.db).await?)
     .execute(&app.db)
     .await?;
     if changed.rows_affected() == 0 {

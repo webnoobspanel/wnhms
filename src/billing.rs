@@ -483,7 +483,16 @@ async fn act_now(app: &App, service_id: i64, action: Action, actor: Option<i64>,
     // backup) must not put a service that was terminated or suspended meanwhile back to "active".
     let stored = sqlx::query("UPDATE services SET status = ?, data = coalesce(?, data) WHERE id = ? AND status = ?")
         .bind(action.status())
-        .bind(new_data.map(|d| d.to_string()))
+        // Not whatever size a module (or a client through it) hands back: the data goes out again
+        // with every later request, and one too big for the module's server would lock the
+        // service against everything, suspension and termination included. The old data stays.
+        .bind(new_data.map(|d| d.to_string()).filter(|d| {
+            let fits = d.len() <= 256 * 1024;
+            if !fits {
+                eprintln!("service {service_id}: {} bytes of data from the module were not stored", d.len());
+            }
+            fits
+        }))
         .bind(service_id)
         .bind(&status)
         .execute(&mut *tx)

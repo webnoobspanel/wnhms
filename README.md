@@ -149,7 +149,8 @@ Run it behind a TLS-terminating reverse proxy and rate-limit `/login`, `/registe
 - An invoice is never edited or deleted. Cancelling one (unpaid, or paid for a refund) writes a
   cancellation document with its own number and negated amounts. Once an invoice is paid or
   cancelled it keeps the seller and buyer details of that moment. A payment made through Stripe
-  is sent back by Stripe when its invoice is cancelled; other payments you send back yourself.
+  is sent back by Stripe when its invoice is cancelled, one from the client's credit goes back
+  to the credit; other payments you send back yourself.
 - Part of a paid invoice can be given back (an outage, a price agreed later): the admin enters
   the amount and what it is for, and a correction document with its own number covers exactly
   that amount, VAT share included. The invoice stays paid. Money paid from credit goes back to

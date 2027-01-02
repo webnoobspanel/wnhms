@@ -185,7 +185,8 @@ pub async fn xml(app: &App, s: &Settings, invoice: &web::Invoice, lang: String) 
         _ => ("S", ""),
     };
     let paid = if invoice.paid_at.is_some() && invoice.cancels.is_none() { invoice.total_cents } else { 0 };
-    let transfer = web::client::asks_for_transfer(app, s, invoice).await?;
+    // Nothing is to be paid on a cancelled invoice (an expired order) or on a cancellation document.
+    let transfer = invoice.status != "cancelled" && web::client::asks_for_transfer(app, s, invoice).await?;
     let ctx = minijinja::context! {
         number => clean(&invoice.number),
         date => &invoice.created_at[..10],

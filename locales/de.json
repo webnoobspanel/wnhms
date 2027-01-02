@@ -73,6 +73,7 @@
  "Book bank transfers": "Überweisungen buchen",
  "Book credit": "Guthaben buchen",
  "Book transfers": "Buchen",
+ "Books the amount back to the client's credit, writes the cancellation document and tells the client: send no money yourself. (For a closed account nothing is booked; the log then says to send it by hand.) End the services yourself if they should stop.": "Bucht den Betrag zurück auf das Guthaben des Kunden, schreibt die Stornorechnung und benachrichtigt den Kunden: selbst kein Geld zurücksenden. (Bei einem geschlossenen Konto wird nichts gebucht; das Protokoll sagt dann, dass von Hand zu erstatten ist.) Die Dienste selbst beenden, falls sie enden sollen.",
  "Cancel a contract": "Vertrag kündigen",
  "Cancel a contract instead": "Stattdessen einen Vertrag kündigen",
  "Cancel as of": "Kündigung zum",

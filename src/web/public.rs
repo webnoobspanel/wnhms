@@ -383,9 +383,10 @@ async fn webhook(State(app): State<App>, Path(key): Path<String>, headers: Heade
     // it names another payment than the one on record (two checkout pages, both paid).
     let another = |known: &str| payment.reference.as_deref().is_some_and(|new| !new.is_empty() && !known.is_empty() && new != known);
     let twice = matches!(&found, Some((_, status, _, paid_by, known)) if status == "paid" && (*paid_by != key || another(known)));
-    if (twice || matches!(&found, Some((_, status, was_paid, ..)) if status == "cancelled" && !was_paid)) && total == Some(payment.amount_cents) {
+    if (twice || matches!(&found, Some((_, status, was_paid, paid_by, known)) if status == "cancelled" && (!was_paid || *paid_by != key || another(known)))) && total == Some(payment.amount_cents) {
         // Paid after the order expired or was cancelled: nothing here can take the money, so a
-        // human has to. (A refunded invoice is cancelled too, but was paid: its events are old news.)
+        // human has to. (A refunded invoice is cancelled too, but was paid: the events of that
+        // payment are old news. Another payment for it, from a second checkout page, is not.)
         #[rustfmt::skip] // the i18n test needs the key right behind the opening parenthesis
         let note = if twice {
             crate::logf("{} reported a payment for invoice #{}, which is already marked as paid another way. If that was not this same payment, the money has arrived twice: send this one back.", &[&key, &payment.invoice_id.to_string()])

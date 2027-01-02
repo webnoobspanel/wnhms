@@ -104,7 +104,7 @@
 <p class="muted">{{ _("Writes a correction document over the amount and tells the client; the invoice stays paid. The money goes back to the client's credit if it came from there and through the payment provider if that can refund a part; otherwise send it yourself.") }}</p>
 {% endif %}
 <form method="post" action="/admin/invoices/{{ invoice.id }}/refund"><p class="actions"><button class="danger">{{ _("Cancel invoice for a refund") }}</button></p></form>
-<p class="muted">{% if payment_ref %}{{ _("Sends the money back through the payment provider, writes the cancellation document and tells the client. End the services yourself if they should stop.") }}{% else %}{{ _("Writes the cancellation document and tells the client. Send the money back yourself and end the services if they should stop.") }}{% endif %}</p>
+<p class="muted">{% if invoice.gateway == "credit" %}{{ _("Books the amount back to the client's credit, writes the cancellation document and tells the client: send no money yourself. (For a closed account nothing is booked; the log then says to send it by hand.) End the services yourself if they should stop.") }}{% elif payment_ref %}{{ _("Sends the money back through the payment provider, writes the cancellation document and tells the client. End the services yourself if they should stop.") }}{% else %}{{ _("Writes the cancellation document and tells the client. Send the money back yourself and end the services if they should stop.") }}{% endif %}</p>
 {% endif %}
 <p class="muted">{{ _("To print or save as PDF, press Ctrl+P. Navigation and payment hints are left out.") }}</p>
 </div>

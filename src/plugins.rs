@@ -195,7 +195,7 @@ impl Gateway for Stripe {
             Some(customer) => form.push(("customer", customer)),
             None => form.extend([("customer_creation", "always"), ("customer_email", inv.email.as_str())]),
         }
-        let res: Value = reqwest::Client::new()
+        let res: Value = stripe_http()
             .post(format!("{}/v1/checkout/sessions", stripe_base(s)))
             .bearer_auth(&s["stripe_secret_key"])
             .form(&form)
@@ -219,7 +219,7 @@ impl Gateway for Stripe {
 
     async fn charge(&self, s: &Settings, inv: &InvoiceCtx) -> Result<Option<String>> {
         let Some(customer) = inv.customer("stripe") else { return Ok(None) };
-        let (http, base) = (reqwest::Client::new(), stripe_base(s));
+        let (http, base) = (stripe_http(), stripe_base(s));
         let methods: Value = http
             .get(format!("{base}/v1/customers/{customer}/payment_methods?limit=1"))
             .bearer_auth(&s["stripe_secret_key"])
@@ -257,7 +257,7 @@ impl Gateway for Stripe {
     }
 
     async fn refund(&self, s: &Settings, reference: &str, invoice_id: i64) -> Result<bool> {
-        let res: Value = reqwest::Client::new()
+        let res: Value = stripe_http()
             .post(format!("{}/v1/refunds", stripe_base(s)))
             .bearer_auth(&s["stripe_secret_key"])
             // Stripe answers a repeated request with the first result instead of refunding twice.
@@ -275,7 +275,7 @@ impl Gateway for Stripe {
     }
 
     async fn forget(&self, s: &Settings, customer: &str) -> Result<()> {
-        let res = reqwest::Client::new()
+        let res = stripe_http()
             .delete(format!("{}/v1/customers/{customer}", stripe_base(s)))
             .bearer_auth(&s["stripe_secret_key"])
             .send()
@@ -286,6 +286,12 @@ impl Gateway for Stripe {
         }
         Ok(())
     }
+}
+
+/// The billing run waits for each call: a connection Stripe accepted and never answers must not
+/// hold invoices, reminders and suspensions up until somebody restarts the server.
+fn stripe_http() -> reqwest::Client {
+    reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap_or_default()
 }
 
 /// Where Stripe's API is. `STRIPE_API_BASE` (or the setting of that name, for tests) points the

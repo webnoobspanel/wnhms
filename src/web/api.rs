@@ -92,6 +92,11 @@ fn ok(value: impl serde::Serialize) -> Api {
 /// The admin a valid bearer token belongs to.
 struct Token(User);
 
+/// Whether the request's token may only read. Such a token is for statistics and monitoring: it
+/// gets no service logins, which would let its holder change the clients' sites.
+#[derive(Clone, Copy)]
+struct ReadOnly(bool);
+
 impl FromRequestParts<App> for Token {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, ApiError> {
@@ -108,17 +113,16 @@ impl FromRequestParts<App> for Token {
         .await
         .map_err(Error::from)?;
         let user = user.ok_or_else(denied)?;
+        let read_only: bool = sqlx::query_scalar("SELECT read_only FROM api_tokens WHERE token_hash = ?")
+            .bind(sha256_hex(token.unwrap_or_default()))
+            .fetch_one(&app.db)
+            .await
+            .map_err(Error::from)?;
         // HEAD is answered by the GET routes and changes nothing either.
-        if !matches!(parts.method, axum::http::Method::GET | axum::http::Method::HEAD) {
-            let read_only: bool = sqlx::query_scalar("SELECT read_only FROM api_tokens WHERE token_hash = ?")
-                .bind(sha256_hex(token.unwrap_or_default()))
-                .fetch_one(&app.db)
-                .await
-                .map_err(Error::from)?;
-            if read_only {
-                return Err(ApiError(StatusCode::FORBIDDEN, "this token may only read".into()));
-            }
+        if read_only && !matches!(parts.method, axum::http::Method::GET | axum::http::Method::HEAD) {
+            return Err(ApiError(StatusCode::FORBIDDEN, "this token may only read".into()));
         }
+        parts.extensions.insert(ReadOnly(read_only));
         Ok(Token(user))
     }
 }
@@ -144,12 +148,23 @@ async fn client(State(app): State<App>, _: Token, Path(id): Path<i64>) -> Api {
     ok(out)
 }
 
-async fn services(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -> Api {
-    ok(list::<Service>(&app.db, SERVICES, q.client, &q).await?)
+async fn services(State(app): State<App>, _: Token, axum::Extension(read_only): axum::Extension<ReadOnly>, Query(q): Query<ListQuery>) -> Api {
+    let mut out = serde_json::to_value(list::<Service>(&app.db, SERVICES, q.client, &q).await?).map_err(anyhow::Error::from)?;
+    for row in out["rows"].as_array_mut().into_iter().flatten() {
+        without_logins(row, read_only);
+    }
+    Ok(Json(out))
+}
+
+/// A service's `data` holds its logins (SFTP, database, mailbox passwords).
+fn without_logins(service: &mut Value, ReadOnly(read_only): ReadOnly) {
+    if read_only {
+        service["data"] = json!("{}");
+    }
 }
 
 /// One service as in the list: what a system needs after an event that only names the service.
-async fn service(State(app): State<App>, _: Token, Path(id): Path<i64>) -> Api {
+async fn service(State(app): State<App>, _: Token, axum::Extension(read_only): axum::Extension<ReadOnly>, Path(id): Path<i64>) -> Api {
     // The list's own query with its filters off, so both always give the same fields.
     let row: Service = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT * FROM ({SERVICES}) WHERE id = ?6")))
         .bind(None::<i64>)
@@ -161,7 +176,9 @@ async fn service(State(app): State<App>, _: Token, Path(id): Path<i64>) -> Api {
         .fetch_optional(&app.db)
         .await?
         .ok_or(Error::NotFound)?;
-    ok(serde_json::to_value(row).map_err(anyhow::Error::from)?)
+    let mut out = serde_json::to_value(row).map_err(anyhow::Error::from)?;
+    without_logins(&mut out, read_only);
+    ok(out)
 }
 
 async fn invoice_list(State(app): State<App>, _: Token, Query(q): Query<ListQuery>) -> Api {

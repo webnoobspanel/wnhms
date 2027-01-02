@@ -17,6 +17,10 @@ service postfix start >/dev/null
 dovecot
 export MAIL_DIR=/etc/webnoobs-mail
 export MAIL_UPDATE="postmap /etc/webnoobs-mail/mailboxes /etc/webnoobs-mail/domains /etc/webnoobs-mail/forwards"
+# DNS for the test: the TXT records of a name are the lines of /tmp/txt/<name>.
+mkdir -p /tmp/txt
+export TXT_LOOKUP="sh -c 'cat /tmp/txt/\$0 2>/dev/null'"
+proof() { printf '"webnoobs-verify=wn%s"\n' "$1" > "/tmp/txt/_webnoobs.$2"; }
 
 # Disk quotas need a filesystem of our own, which needs a privileged container.
 if dd if=/dev/zero of=/quota.img bs=1M count=128 2>/dev/null && mkfs.ext4 -q -O quota /quota.img \
@@ -143,6 +147,12 @@ imap() { curl -sk --max-time 30 --user "$1:$2" "imaps://127.0.0.1/INBOX;MAILINDE
 count() { ls "$1/Maildir/new" "$1/Maildir/cur" 2>/dev/null | grep -c '^[0-9]' || true; }
 arrived() { i=0; while [ "$(count "$1")" -lt "$2" ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done; count "$1"; }
 CA=add-mailbox; CI=Info@Example.org
+# Anyone can order with any domain; mail for it needs the owner's word in the domain's DNS.
+expect "no mailbox before the domain is proven" "$(call custom 7 example.org)" "TXT record _webnoobs.example.org to webnoobs-verify=wn7"
+proof 8 example.org
+expect "nor with a record that names another account" "$(call custom 7 example.org)" "TXT record _webnoobs.example.org"
+grep -qs "example.org" /etc/webnoobs-mail/domains && fail "an unproven domain reached the mail tables"
+proof 7 example.org; proof 8 other.org; proof 7 shop.example.com
 added=$(call custom 7 example.org)
 MPW=$(field "$added" "info@example.org")
 expect "add a mailbox" "$added" '"Mail server (user name: the address)":"localhost, IMAP 993, SMTP 587"'

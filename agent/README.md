@@ -53,6 +53,7 @@ create a product with module `http:panel` and the order question `Domain`.
 | `CERT_DIR` | `/etc/letsencrypt/live` | Where certbot keeps certificates |
 | `MAIL_DIR` | empty | Where the mailbox tables for Postfix and Dovecot are kept: `/etc/webnoobs-mail` after `mail/setup.sh`. Empty: no mailboxes |
 | `MAIL_UPDATE` | empty | Shell command run after the tables changed: `postmap /etc/webnoobs-mail/mailboxes /etc/webnoobs-mail/domains /etc/webnoobs-mail/forwards` |
+| `TXT_LOOKUP` | `dig +short +time=3 +tries=1 TXT` | Shell command that prints a name's DNS TXT records (name appended); `dig` is in the package `dnsutils` (Debian 12) or `bind9-dnsutils` (Debian 13). Used for the proof of a domain, see Mailboxes. Empty: domains are taken on trust |
 
 ### HTTPS
 
@@ -84,6 +85,12 @@ once as root, restart both, and start the agent with `MAIL_DIR` and `MAIL_UPDATE
 above. The script and `mail/dovecot.conf` are short; read them before running them on a server
 that already handles mail.
 
+- A domain has to be proven before it gets mail addresses, because anyone can type any domain
+  into an order: its DNS needs the TXT record `_webnoobs.<domain>` with the value
+  `webnoobs-verify=<account>` (for example `webnoobs-verify=wn7`). The agent asks for it with
+  `TXT_LOOKUP` whenever a mailbox or forwarding address is added, and the refusal tells the
+  client the exact record. Without this check a client could claim someone else's domain and get
+  the mail this server sends there. Addresses that exist already stay as they are.
 - Postfix takes mail for the mailboxes' domains on port 25, refuses addresses that do not exist
   and hands the rest to Dovecot. Owners send on port 587: encrypted, logged in, and only under
   their own address.

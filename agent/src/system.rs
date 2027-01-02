@@ -83,6 +83,8 @@ pub struct Fake {
     pub certbot_ok: bool,
     /// Every SQL statement sent to the database.
     pub sql: String,
+    /// No domain has the TXT record that proves whose it is.
+    pub unproven: bool,
 }
 
 #[cfg(test)]
@@ -90,6 +92,7 @@ impl System for Fake {
     fn check(&mut self, program: &str, args: &[&str]) -> Result<bool> {
         Ok(match program {
             "id" => self.users.contains(args[1]),
+            "sh" if args.get(2) == Some(&"txt") => !self.unproven,
             "certbot" => {
                 self.log.push(format!("certbot {}", args.join(" ")));
                 let name = args[args.iter().position(|a| *a == "--cert-name").unwrap() + 1];

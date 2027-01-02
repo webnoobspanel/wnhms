@@ -357,10 +357,21 @@ pub fn retry_certificates(sys: &mut impl System, cfg: &Config) -> Result<()> {
     for name in sys.list(&cfg.nginx_dir) {
         let id = name.strip_prefix("webnoobs-wn").and_then(|n| n.strip_suffix(".conf")).and_then(|n| n.parse().ok());
         let (Some(id), Some(conf)) = (id, sys.read(&format!("{}/{name}", cfg.nginx_dir))) else { continue };
+        let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { continue };
+        if conf.contains("listen 443") && !conf.contains(ACME_ROOT) {
+            // A certificate from before the checks moved to ACME_ROOT: certbot remembers the folder
+            // per certificate and would renew into the account's, which nginx no longer asks. Point
+            // both at the new folder, or the certificate runs out within 90 days.
+            sys.run("mkdir", &["-p", ACME_ROOT], "")?;
+            acct.publish_site(sys, domain, conf.contains("return 503"))?;
+            let renewal = format!("{}/../renewal/{domain}.conf", cfg.cert_dir);
+            // No renewal file (a certificate of the operator's own making) is fine.
+            sys.run("sh", &["-c", "sed -i \"$1\" \"$2\" || true", "sh", &format!("s#{}/public#{ACME_ROOT}#", acct.home), &renewal], "")?;
+            continue;
+        }
         if conf.contains("listen 443") || conf.contains("return 503") {
             continue;
         }
-        let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { continue };
         let aliases = acct.aliases(sys, domain);
         if acct.certificate(sys, domain, &aliases, false)? {
             acct.publish_site(sys, domain, false)?;
@@ -959,6 +970,16 @@ pub mod tests {
         let before = sys.log.len();
         retry_certificates(&mut sys, &cfg).unwrap();
         assert_eq!(sys.log.len(), before, "nothing to do once every site has its certificate");
+
+        // A site from before the checks moved: the vhost and certbot's renewal file follow, once.
+        let old = sys.files[VHOST].replace("/var/lib/webnoobs/acme", "/var/www/wn7/public");
+        sys.files.insert(VHOST.into(), old);
+        retry_certificates(&mut sys, &cfg).unwrap();
+        assert!(sys.files[VHOST].contains("location ^~ /.well-known/acme-challenge/ { root /var/lib/webnoobs/acme; }"));
+        assert!(sys.log.iter().any(|l| l.ends_with("sh s#/var/www/wn7/public#/var/lib/webnoobs/acme# /etc/letsencrypt/live/../renewal/example.org.conf")), "{:?}", sys.log);
+        let before = sys.log.len();
+        retry_certificates(&mut sys, &cfg).unwrap();
+        assert_eq!(sys.log.len(), before);
 
         apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap();
         assert!(sys.files[VHOST].contains("listen 443 ssl;") && sys.files[VHOST].contains("return 503"));

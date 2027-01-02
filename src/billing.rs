@@ -1200,7 +1200,12 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         "SELECT DISTINCT v.id FROM invoices v JOIN invoice_items i ON i.invoice_id = v.id
          JOIN services s ON s.id = i.service_id
          WHERE v.status = 'unpaid' AND coalesce(v.sepa_file_id, 0) = 0 -- not while the bank is collecting it
-           AND ((s.status = 'pending' AND v.due_date < date(?1, ?2)) OR s.status = 'cancelled')",
+           AND ((s.status = 'pending' AND v.due_date < date(?1, ?2)) OR s.status = 'cancelled')
+           -- An active service of a shared invoice is invoiced anew by the next run. A suspended one
+           -- is not: voiding the invoice it is suspended for would leave it nothing to pay and no
+           -- way back. So that invoice stays, whole.
+           AND NOT EXISTS (SELECT 1 FROM invoice_items i2 JOIN services s2 ON s2.id = i2.service_id
+                           WHERE i2.invoice_id = v.id AND s2.status = 'suspended')",
         today,
         EXPIRE_UNPAID_ORDER_AFTER,
     )
@@ -1225,8 +1230,13 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
            AND (SELECT pay_customer FROM users WHERE id = v.user_id) != ''
            -- a top-up is paid by the client's own hand; prepaid only: services are paid from credit
            AND NOT v.topup AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')
-           AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != '') AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')))))
+           -- A debit that came back (sepa_file_id = 0) is not tried on the card: its mail asks the
+           -- client to pay another way, and a transfer already on its way would make it twice.
+           AND v.sepa_file_id IS NULL AND NOT EXISTS
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != '') AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')))
+           -- Not for a term the client has cancelled (the service ends instead, or is held by the team).
+           AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services sv ON sv.id = i.service_id
+                           WHERE i.invoice_id = v.id AND sv.cancel_at_period_end AND sv.status IN ('active', 'suspended'))
          RETURNING id, user_id",
     )
     .bind(today)
@@ -1999,6 +2009,24 @@ mod tests {
         sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, -1000, 'fix')").execute(&app.db).await.unwrap();
         run(&app, "2026-01-28").await.unwrap();
         assert_eq!(warnings().await, 2);
+    }
+
+    #[tokio::test]
+    async fn an_invoice_shared_with_a_running_service_is_not_voided() {
+        let app = app_with_client().await;
+        // Two services renewed on one invoice; it went unpaid and both were suspended.
+        for label in ["a.example", "b.example"] {
+            let invoice = order(&app, 1, 1, label, "2026-01-01", "", &[]).await.unwrap();
+            mark_paid(&app, invoice, "bank", None).await.unwrap();
+        }
+        run(&app, "2026-01-25").await.unwrap();
+        let shared: i64 = sqlx::query_scalar("SELECT invoice_id FROM invoice_items WHERE service_id = 2 ORDER BY id DESC LIMIT 1").fetch_one(&app.db).await.unwrap();
+        assert_eq!(count(&app, &format!("SELECT count(DISTINCT service_id) FROM invoice_items WHERE invoice_id = {shared}")).await, 2, "one renewal invoice for both");
+        // The client gives one of them up; the other must stay payable.
+        sqlx::query("UPDATE services SET status = 'suspended' WHERE id = 2").execute(&app.db).await.unwrap();
+        sqlx::query("UPDATE services SET status = 'cancelled' WHERE id = 1").execute(&app.db).await.unwrap();
+        run(&app, "2026-01-26").await.unwrap();
+        assert_eq!(count(&app, &format!("SELECT status = 'unpaid' FROM invoices WHERE id = {shared}")).await, 1);
     }
 
     #[tokio::test]

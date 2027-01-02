@@ -149,7 +149,7 @@ async fn insert_invoice_as(
         To::User(user_id),
         lang,
         if topup { "topup_new" } else { "invoice_new" },
-        context! { id, attach_invoice => id, number => settings::invoice_number(s, id), total_cents => total, due_date, sepa, creditor_id => s["sepa_creditor_id"].trim(), saved_method, from_credit },
+        context! { id, attach_invoice => id, number => settings::invoice_number(s, id), total_cents => total, due_date, sepa, creditor_id => s["sepa_creditor_id"].trim(), saved_method, from_credit, prepaid_only => settings::prepaid_only(s) },
     )
     .await?;
     Ok(id)
@@ -459,6 +459,7 @@ pub async fn pay_from_credit(app: &App, invoice_id: i64, actor: Option<i64>) -> 
         "INSERT OR IGNORE INTO credits (user_id, amount_cents, note, invoice_id)
          SELECT v.user_id, -v.total_cents, ?1, v.id FROM invoices v
          WHERE v.id = ?2 AND v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.topup
+           AND coalesce(v.sepa_file_id, 0) <= 0 -- in a collection file: the bank takes it
            AND (SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = v.user_id) >= v.total_cents",
     )
     .bind(settings::invoice_number(&s, invoice_id))
@@ -498,7 +499,7 @@ pub async fn pay_open_from_credit(app: &App, user_id: Option<i64>) -> Result<()>
         "SELECT v.id FROM invoices v WHERE (?1 IS NULL OR v.user_id = ?1) AND v.status = 'unpaid' AND NOT v.topup AND v.total_cents > 0
            AND coalesce(v.sepa_file_id, 0) = 0 -- in a file from before the mode was switched on: the bank collects it
            AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services s ON s.id = i.service_id
-                           WHERE i.invoice_id = v.id AND s.cancel_at_period_end AND i.period = s.next_due)
+                           WHERE i.invoice_id = v.id AND (s.status = 'cancelled' OR s.cancel_at_period_end AND i.period = s.next_due))
          ORDER BY v.id",
     )
     .bind(user_id)
@@ -1301,7 +1302,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         .await?;
         for (user_id, credit_cents) in low {
             let lang = mail::user_lang(&app.db, user_id).await?;
-            mail::send(&app.db, app, &s, To::User(user_id), &lang, "credit_low", context! { credit_cents }).await?;
+            mail::send(&app.db, app, &s, To::User(user_id), &lang, "credit_low", context! { credit_cents, prepaid_only => settings::prepaid_only(&s) }).await?;
         }
     }
     Ok(())
@@ -1933,6 +1934,15 @@ mod tests {
         mark_paid(&app, more, "bank", None).await.unwrap();
         run(&app, "2026-01-27").await.unwrap();
         assert!(!paid(renewal).await);
+        assert_eq!(credit_balance(&app.db, 1).await.unwrap(), 1810);
+        // Nor the invoice of a service that was terminated meanwhile: the money would buy nothing.
+        sqlx::query("UPDATE services SET cancel_at_period_end = 0, status = 'cancelled'").execute(&app.db).await.unwrap();
+        pay_open_from_credit(&app, None).await.unwrap();
+        assert!(!paid(renewal).await);
+        // Nor, by hand, one that a direct debit file is collecting.
+        sqlx::query("UPDATE services SET status = 'active'").execute(&app.db).await.unwrap();
+        sqlx::query("UPDATE invoices SET sepa_file_id = 5 WHERE id = ?").bind(renewal).execute(&app.db).await.unwrap();
+        assert!(!pay_from_credit(&app, renewal, Some(1)).await.unwrap());
         assert_eq!(credit_balance(&app.db, 1).await.unwrap(), 1810);
     }
 

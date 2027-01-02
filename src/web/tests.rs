@@ -1654,6 +1654,12 @@ async fn prepaid_only_offers_no_other_way_to_pay_for_services() {
     let topup = kim.post("/credit/topup", "amount=20").await;
     let page = kim.page(&topup).await;
     assert!(page.contains("IBAN DE00") && page.contains("/pay/stripe") && !page.contains("wird aus Ihrem Guthaben bezahlt"), "{page}");
+    // The documents say the same: bank details on the top-up, none on the invoice credit pays.
+    const IBAN: &str = "<4942414E2044453030>";
+    assert!(kim.send("GET", &format!("{topup}/pdf"), "", None).await.body.contains(IBAN));
+    assert!(!kim.send("GET", &format!("/invoices/{invoice}/pdf"), "", None).await.body.contains(IBAN));
+    let dashboard = kim.page("/dashboard").await;
+    assert!(dashboard.contains("15,00 €") && !dashboard.contains("35,00 €"), "a top-up request is not a debt: {dashboard}");
     crate::billing::mark_paid(&app, 2, "bank", None).await.unwrap();
     let paid: String = sqlx::query_scalar("SELECT status FROM invoices WHERE id = ?").bind(invoice).fetch_one(&app.db).await.unwrap();
     assert_eq!(paid, "paid", "the fresh credit paid the open invoice");
@@ -1692,6 +1698,13 @@ async fn top_ups_are_not_revenue_and_hold_no_account() {
     let mut max = Browser::new(&app);
     max.post("/register", "name=Max&email=max%40x.de&password=supersecret1").await;
     let open = max.post("/credit/topup", "amount=20").await;
+    // A closure that is refused (credit is left) leaves the top-up payable, and without the button that cannot work.
+    sqlx::query("INSERT INTO credits (user_id, amount_cents, note) SELECT id, 5000, 'gift' FROM users WHERE email = 'max@x.de'").execute(&app.db).await.unwrap();
+    max.send("POST", "/profile/close", "current=supersecret1", None).await;
+    let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE '/invoices/' || id = ?").bind(&open).fetch_one(&app.db).await.unwrap();
+    assert_eq!(status, "unpaid");
+    assert!(!max.page(&open).await.contains("/credit\""), "no 'pay with credit' on a top-up");
+    sqlx::query("DELETE FROM credits WHERE note = 'gift' AND amount_cents = 5000").execute(&app.db).await.unwrap();
     assert_eq!(max.post("/profile/close", "current=supersecret1").await, "/");
     let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE '/invoices/' || id = ?").bind(open).fetch_one(&app.db).await.unwrap();
     assert_eq!(status, "cancelled");

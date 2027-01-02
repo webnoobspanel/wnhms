@@ -62,9 +62,9 @@
 <p><a href="/invoices/{{ invoice.id }}/pdf">{{ _("Download as PDF") }}</a>
   {%- if not e_invoice_missing and not invoice.topup %} · <a href="/invoices/{{ invoice.id }}/xml">{{ _("Download as e-invoice (XRechnung)") }}</a>{% endif %}</p>
 {% if e_invoice_missing and user.is_admin %}<p class="muted">{{ e_invoice_missing }}</p>{% endif %}
-{% if debit %}<p class="note">{{ _("We collect this invoice by SEPA direct debit from account {} (mandate {}). You do not need to do anything.", debit[1], debit[0]) }}</p>{% endif %}
+{% if debit %}<p class="note">{{ _("We collect this invoice by SEPA direct debit from account {} (mandate {}). You do not need to do anything.", debit[1], debit[0]) }}{% if gateways %} {{ _("If it has to be faster, pay it yourself here; then it is not collected.") }}{% endif %}</p>{% endif %}
 {% if charged %}<p class="note">{{ _("Your saved payment method is charged with this invoice on the due date. You do not need to do anything.") }}</p>{% endif %}
-{% if invoice.status == "unpaid" and invoice.total_cents > 0 and credit_cents >= invoice.total_cents and not user.is_admin %}
+{% if invoice.status == "unpaid" and invoice.total_cents > 0 and credit_cents >= invoice.total_cents and not invoice.topup and not user.is_admin %}
 <h2>{{ _("Pay with credit") }}</h2>
 <form method="post" action="/invoices/{{ invoice.id }}/credit"><p class="actions"><button>{{ _("Pay now") }}</button> <span class="muted">{{ _("Your credit: {}", credit_cents|money) }}</span></p></form>
 {% endif %}

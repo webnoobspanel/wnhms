@@ -185,6 +185,7 @@ pub async fn xml(app: &App, s: &Settings, invoice: &web::Invoice, lang: String) 
         _ => ("S", ""),
     };
     let paid = if invoice.paid_at.is_some() && invoice.cancels.is_none() { invoice.total_cents } else { 0 };
+    let transfer = web::client::asks_for_transfer(app, s, invoice).await?;
     let ctx = minijinja::context! {
         number => clean(&invoice.number),
         date => &invoice.created_at[..10],
@@ -194,7 +195,8 @@ pub async fn xml(app: &App, s: &Settings, invoice: &web::Invoice, lang: String) 
         seller => minijinja::value::Serde(seller),
         buyer => minijinja::value::Serde(buyer),
         // 58 = SEPA credit transfer, 1 = not specified (no IBAN known).
-        iban => find_iban(&raw("bank_details")).or_else(|| sepa::iban(&raw("sepa_iban"))),
+        // Also 1 when a direct debit, a saved card or credit pays it: software that follows a 58 transfers the amount a second time.
+        iban => find_iban(&raw("bank_details")).or_else(|| sepa::iban(&raw("sepa_iban"))).filter(|_| transfer),
         category,
         reason,
         percent => format!("{}", invoice.tax_rate_bp as f64 / 100.0),

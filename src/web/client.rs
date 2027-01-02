@@ -63,7 +63,7 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
         invoices => Serde(invoices),
         tickets => Serde(tickets),
         // All of them, not only the ones on this page of the list.
-        unpaid_cents => sqlx::query_scalar::<_, i64>("SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE user_id = ? AND status = 'unpaid'")
+        unpaid_cents => sqlx::query_scalar::<_, i64>("SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE user_id = ? AND status = 'unpaid' AND NOT topup")
             .bind(user.id)
             .fetch_one(&app.db)
             .await?,
@@ -77,6 +77,7 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
                 .await?,
         ),
         topup_min => billing::topup_min_cents(&s),
+        prepaid_only => settings::prepaid_only(&s),
         // What is new in the last two weeks is pointed out here.
         news => sqlx::query_scalar::<_, String>("SELECT title FROM news WHERE created_at > datetime('now', '-14 days') ORDER BY id DESC LIMIT 1")
             .fetch_optional(&app.db)
@@ -309,6 +310,7 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
     let cancelled_by: Option<i64> =
         sqlx::query_scalar("SELECT id FROM invoices WHERE cancels = ? AND partial = 0").bind(id).fetch_optional(&app.db).await?;
     // What was given back of this invoice so far, document by document.
+    let transfer = asks_for_transfer(app, s, invoice).await?;
     let corrections: Vec<(i64, i64)> =
         sqlx::query_as("SELECT id, total_cents FROM invoices WHERE cancels = ? AND partial = 1 ORDER BY id").bind(id).fetch_all(&app.db).await?;
     let refs = context! {
@@ -323,13 +325,14 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
         tax_percent => format!("{}", invoice.tax_rate_bp as f64 / 100.0).replace('.', ","),
         // For the PDF of an open invoice: the banking app code as one line, "|" for its line breaks
         // (a visible sign, since control characters do not survive in the PDF's markup).
-        giro_line => (invoice.status == "unpaid" && invoice.cancels.is_none() && invoice.total_cents > 0)
+        giro_line => (transfer && invoice.status == "unpaid" && invoice.cancels.is_none() && invoice.total_cents > 0)
             .then(|| crate::einvoice::find_iban(&s["bank_details"]))
             .flatten()
             .map(|iban| giro_code(&s["company_name"].replace('|', "/"), &iban, invoice.total_cents, &invoice.number.replace('|', "/")).replace('\n', "|")),
         invoice => Serde(invoice),
         debit => collected(app, s, invoice).await?,
         charged => charged(app, invoice).await?,
+        transfer,
         items => Serde(items),
         buyer => Serde(buyer),
         refs,
@@ -344,11 +347,21 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
     })
 }
 
+/// Whether the client is to send the money for this invoice themselves. Not when a direct debit
+/// or a saved payment method takes it, and not when credit pays it (prepaid only): a document
+/// that prints bank details then gets the invoice paid twice.
+pub(crate) async fn asks_for_transfer(app: &App, s: &settings::Settings, invoice: &Invoice) -> Result<bool, sqlx::Error> {
+    let from_credit = settings::prepaid_only(s) && !invoice.topup;
+    Ok(!from_credit && collected(app, s, invoice).await?.is_none() && !charged(app, invoice).await?)
+}
+
 /// The mandate (reference, masked IBAN, date) an open invoice is collected with, if it is.
 async fn collected(app: &App, s: &settings::Settings, invoice: &Invoice) -> Result<Option<(String, String, String)>, sqlx::Error> {
     match (invoice.status.as_str(), invoice.sepa_file_id) {
         // Prepaid only: no direct debit collects an invoice for services.
-        ("unpaid", None | Some(1..)) if invoice.total_cents > 0 && (invoice.topup || !settings::prepaid_only(s)) => crate::sepa::mandate(app, s, invoice.user_id).await,
+        // In a file already, the bank collects it whatever the mode is now.
+        ("unpaid", Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(app, s, invoice.user_id).await,
+        ("unpaid", None) if invoice.total_cents > 0 && (invoice.topup || !settings::prepaid_only(s)) => crate::sepa::mandate(app, s, invoice.user_id).await,
         _ => Ok(None),
     }
 }
@@ -376,8 +389,11 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
     // An invoice that is collected by direct debit offers no other way to pay, or it gets paid twice.
     // Prepaid only: an invoice for services is paid from credit; money comes in through top-ups.
     let prepaid_only = settings::prepaid_only(&s) && !invoice.topup;
-    let debit = if prepaid_only { None } else { collected(&app, &s, &invoice).await? };
-    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && debit.is_none() && !prepaid_only {
+    let debit = collected(&app, &s, &invoice).await?;
+    // A top-up the debit has not picked up yet can be paid another way: the debit comes two weeks
+    // later at the earliest, too late for a client whose service waits for the credit.
+    let debit_waits = invoice.topup && invoice.sepa_file_id.is_none();
+    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && (debit.is_none() || debit_waits) && !prepaid_only {
         app.plugins
             .gateways
             .iter()

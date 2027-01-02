@@ -606,6 +606,7 @@
  "Try the failed mails again": "Fehlgeschlagene Mails erneut versuchen",
  "Two-factor login": "Zwei-Faktor-Anmeldung",
  "Two-factor login is on: logging in needs a code from your authenticator app.": "Die Zwei-Faktor-Anmeldung ist an: Zum Anmelden brauchen Sie einen Code aus Ihrer Authenticator-App.",
+ "Two-factor login removed by a password reset: the address had never been confirmed": "Zwei-Faktor-Anmeldung durch Passwort-Reset entfernt: Die Adresse war nie bestätigt worden",
  "Two-factor login switched off": "Zwei-Faktor-Anmeldung ausgeschaltet",
  "Two-factor login switched off for client #{}": "Zwei-Faktor-Anmeldung für Kunde #{} ausgeschaltet",
  "Two-factor login switched on": "Zwei-Faktor-Anmeldung eingeschaltet",

@@ -257,8 +257,9 @@ pub async fn change_email(app: &App, user: &User, new: &str) -> Result<EmailChan
     }
     let s = crate::settings::load(&app.db).await?;
     if s["smtp_url"].is_empty() || s["mail_from"].is_empty() {
-        // A change asked for while mail was still on goes with it: its link must not move the address later.
-        sqlx::query("UPDATE users SET email = ?, verify_hash = CASE WHEN pending_email != '' THEN '' ELSE verify_hash END, pending_email = '' WHERE id = ?").bind(new).bind(user.id).execute(&app.db).await?;
+        // Links mailed before go with it: one for a change asked for while mail was still on must
+        // not move the address later, and the welcome link to the old address proves nothing about the new.
+        sqlx::query("UPDATE users SET email = ?, verify_hash = '', pending_email = '' WHERE id = ?").bind(new).bind(user.id).execute(&app.db).await?;
         sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(user.id).execute(&app.db).await?;
         return Ok(EmailChange::Done);
     }
@@ -434,8 +435,21 @@ pub async fn reset_password(app: &App, token: &str, password: &str) -> Result<bo
     let Some(user_id) = user_id else { return Ok(false) };
     set_password(&mut tx, user_id, password).await?;
     // Two-factor login set up before the address was ever confirmed is not the mailbox owner's:
-    // somebody who registered their address first would lock them out with it.
-    sqlx::query("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ? AND NOT email_verified").bind(user_id).execute(&mut *tx).await?;
+    // somebody who registered their address first would lock them out with it. Only for an
+    // account that is nothing yet (no staff, nothing invoiced): anywhere else the second factor
+    // is what stands between a read mailbox and the account, confirmed address or not.
+    let dropped = sqlx::query(
+        "UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ? AND totp_secret != '' AND NOT email_verified AND NOT is_admin AND NOT is_support
+         AND NOT EXISTS (SELECT 1 FROM invoices WHERE user_id = users.id)",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    if dropped.rows_affected() > 0 {
+        crate::log(&mut *tx, Some(user_id), &crate::logf("Two-factor login removed by a password reset: the address had never been confirmed", &[])).await?;
+    }
+    // The link proved the mailbox; from here on the second factor set up is the owner's and stays.
+    sqlx::query("UPDATE users SET email_verified = 1, verify_hash = '' WHERE id = ? AND NOT email_verified").bind(user_id).execute(&mut *tx).await?;
     // Whoever holds the mailbox is not guessing: the block from wrong tries before ends here,
     // or the owner could not log in with the password they just set.
     sqlx::query("DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id = ?)").bind(user_id).execute(&mut *tx).await?;
@@ -578,6 +592,15 @@ mod tests {
         let body: String = sqlx::query_scalar("SELECT body FROM emails").fetch_one(&app.db).await.unwrap();
         let token = body.split("/reset/").nth(1).unwrap().split_whitespace().next().unwrap();
         assert!(!reset_password(&app, "wrong-token", "new password 1").await.unwrap());
+        // Two-factor login of an account that is staff, or was invoiced, outlives the reset also
+        // with an address never confirmed; on an account that is nothing yet it does not.
+        sqlx::query("INSERT INTO users (email, name, password_hash, is_admin, totp_secret) VALUES ('boss@b.c', 'Boss', 'x', 1, 'S'), ('new@b.c', 'New', 'x', 0, 'S')").execute(&app.db).await.unwrap();
+        for email in ["boss@b.c", "new@b.c"] {
+            sqlx::query("INSERT INTO password_resets (user_id, token_hash, expires_at) SELECT id, ?, datetime('now', '+1 hour') FROM users WHERE email = ?").bind(sha256_hex(email)).bind(email).execute(&app.db).await.unwrap();
+            assert!(reset_password(&app, email, "new password 9").await.unwrap());
+        }
+        let kept: Vec<(String, String, bool)> = sqlx::query_as("SELECT email, totp_secret, email_verified FROM users WHERE email IN ('boss@b.c', 'new@b.c') ORDER BY email").fetch_all(&app.db).await.unwrap();
+        assert_eq!(kept, [("boss@b.c".into(), "S".into(), true), ("new@b.c".into(), String::new(), true)]);
         assert!(reset_password(&app, token, "new password 1").await.unwrap());
         assert!(!reset_password(&app, token, "new password 2").await.unwrap(), "token is single use");
         assert!(matches!(check_login(&app, "a@b.c", "new password 1", "").await.unwrap(), Login::Ok(1)));

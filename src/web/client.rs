@@ -1189,10 +1189,10 @@ async fn export(State(app): State<App>, user: User) -> Page {
         "account": sqlx::query_as::<_, (String, String, Option<String>)>("SELECT lang, pending_email, last_login_at FROM users WHERE id = ?")
             .bind(user.id).fetch_optional(&app.db).await?
             .map(|(language, pending_email, last_login)| serde_json::json!({ "language": language, "requested_new_email": pending_email, "last_login": last_login })),
-        "cancellation_statements": sqlx::query_as::<_, (String, String, String, bool, String, String, String)>(
-            "SELECT created_at, name, contract, extraordinary, reason, wanted, email FROM cancellations WHERE user_id = ? ORDER BY id")
+        "cancellation_statements": sqlx::query_as::<_, (String, String, String, bool, String, String, String, bool)>(
+            "SELECT created_at, name, contract, extraordinary, reason, wanted, email, withdrawal FROM cancellations WHERE user_id = ? ORDER BY id")
             .bind(user.id).fetch_all(&app.db).await?.into_iter()
-            .map(|(sent, name, contract, extraordinary, reason, wanted, email)| serde_json::json!({ "sent": sent, "name": name, "email": email, "contract": contract, "for_cause": extraordinary, "reason": reason, "wanted_date": wanted }))
+            .map(|(sent, name, contract, extraordinary, reason, wanted, email, withdrawal)| serde_json::json!({ "withdrawal": withdrawal, "sent": sent, "name": name, "email": email, "contract": contract, "for_cause": extraordinary, "reason": reason, "wanted_date": wanted }))
             .collect::<Vec<_>>(),
         "sepa_mandates": sqlx::query_as::<_, (String, String, String, Option<String>)>("SELECT iban, holder, signed_at, revoked_at FROM mandates WHERE user_id = ? ORDER BY id")
             .bind(user.id).fetch_all(&app.db).await?.into_iter()

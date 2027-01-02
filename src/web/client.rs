@@ -497,7 +497,8 @@ async fn pay_credit(State(app): State<App>, user: User, Path(id): Path<i64>) -> 
     if being_collected(&load_invoice(&app, &user, id).await?) {
         return redirect(&format!("/invoices/{id}"));
     }
-    if !billing::pay_from_credit(&app, id, Some(user.id)).await? {
+    let (task_app, user_id) = (app.clone(), user.id);
+    if !billing::finish(async move { billing::pay_from_credit(&task_app, id, Some(user_id)).await }).await? {
         return Err(bad(tr("The credit does not cover this invoice.")));
     }
     redirect(&format!("/invoices/{id}"))

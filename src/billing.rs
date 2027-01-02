@@ -304,7 +304,8 @@ pub async fn order_lines(app: &App, user_id: i64, lines: &[Line], today: &str, p
         mark_paid(app, invoice_id, "promo", None).await?;
     } else if settings::prepaid_only(&s) {
         // Prepaid only: an order is paid from credit on the spot if the credit covers it.
-        pay_from_credit(app, invoice_id, Some(user_id)).await?;
+        let app = app.clone();
+        finish(async move { pay_from_credit(&app, invoice_id, Some(user_id)).await }).await?;
     }
     Ok(invoice_id)
 }
@@ -498,7 +499,8 @@ pub async fn credit_balance(db: &SqlitePool, user_id: i64) -> Result<i64> {
 
 /// Pays an unpaid invoice from the client's credit if the balance covers all of it. Returns
 /// whether it did. One statement checks and books, and an invoice can be booked only once, so
-/// two clicks cannot spend the credit twice.
+/// two clicks cannot spend the credit twice. A caller inside a request runs this through
+/// `finish`: dropped between the two steps, the credit would be spent and the invoice still open.
 pub async fn pay_from_credit(app: &App, invoice_id: i64, actor: Option<i64>) -> Result<bool> {
     let s = settings::load(&app.db).await?;
     let booked = sqlx::query(

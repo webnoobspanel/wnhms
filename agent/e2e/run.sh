@@ -211,7 +211,11 @@ i=0; while [ ! -e /var/www/wn7/public/cron-ran ] && [ $i -lt 75 ]; do sleep 1; i
 expect "cron ran the task as the account" "$(stat -c %U /var/www/wn7/public/cron-ran 2>&1)" "wn7"
 expect "removed domain is gone" "$(plain shop.example.com /; cat /tmp/out)" "nginx"
 
+echo '* * * * * true' > /var/spool/cron/crontabs/wn7
 expect "terminate" "$(call terminate 7 '')" "200"
+getent group wn7 >/dev/null && fail "the group of the terminated account is still there"
+[ -e /var/spool/cron/crontabs/wn7 ] && fail "the crontab of the terminated account is still there"
+echo "ok: terminate takes the account's group and crontab along"
 id wn7 2>/dev/null && fail "user wn7 still exists"
 [ -e /var/www/wn7 ] && fail "home of wn7 still exists"
 expect "terminated site is gone" "$(plain example.org /; cat /tmp/out)" "nginx"

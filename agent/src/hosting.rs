@@ -700,6 +700,10 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 sys.check("pkill", &["-KILL", "-u", user])?;
                 sys.run("userdel", &["--remove", user], "")?;
             }
+            // userdel leaves both: the account's group, because the web server is a member of it,
+            // and a crontab the account made for itself (PHP can call crontab). Gone already is fine.
+            sys.check("groupdel", &[user])?;
+            sys.remove(&format!("/var/spool/cron/crontabs/{user}"))?;
             acct.sql(sys, &format!("DROP DATABASE IF EXISTS `{user}`;\nDROP USER IF EXISTS '{user}'@'localhost';\n"))?;
             Ok(None)
         }

@@ -161,7 +161,8 @@ async fn mandate_give(State(app): State<App>, user: User, Form(form): Form<Manda
         return Err(Error::NotFound);
     }
     let iban = iban(&form.iban).ok_or_else(|| bad(tr("This IBAN is not valid. Please check it.")))?;
-    if text(&form.holder, 70).is_empty() {
+    // The bank format takes 70 characters; more is not a name.
+    if text(&form.holder, 70).is_empty() || form.holder.trim().chars().count() > 70 {
         return Err(bad(tr("Please enter the account holder.")));
     }
     if form.accept.is_none() {

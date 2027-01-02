@@ -42,6 +42,28 @@ pub fn next_ok(address: &str) -> bool {
         && query.bytes().all(|b| b.is_ascii_alphanumeric() || b"=&_-.%+".contains(&b))
 }
 
+/// Whether a client may use this as their address: the bare address and nothing around it.
+/// Mail is sent to what the mail library reads out of the text, and it reads `x<kim@host>` as
+/// kim's; every spelling would count as another address for the limits and the unique index.
+/// `@invalid` is where closed accounts are parked.
+pub fn email_ok(email: &str) -> bool {
+    email.len() <= 254 && email.parse::<lettre::Address>().is_ok() && !email.to_ascii_lowercase().ends_with("@invalid")
+}
+
+#[cfg(test)]
+#[test]
+fn only_bare_addresses() {
+    // What the check is for: the mail would go to kim.
+    let read: lettre::message::Mailbox = "a1<kim@x.de>".parse().unwrap();
+    assert_eq!(read.email.to_string(), "kim@x.de");
+    for ok in ["kim@x.de", "Kim.Kunde+shop@sub.example.com", "kim@müller.de"] {
+        assert!(email_ok(ok), "{ok}");
+    }
+    for wrong in ["a1<kim@x.de>", "Kim <kim@x.de>", "kim @x.de", "kim@x.de, lea@x.de", "kim", "closed-7@invalid", "x@INVALID", ""] {
+        assert!(!email_ok(wrong), "{wrong}");
+    }
+}
+
 pub fn bad(msg: impl Into<String>) -> Error {
     Error::Bad(msg.into())
 }

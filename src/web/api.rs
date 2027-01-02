@@ -253,7 +253,7 @@ struct NewClient {
 /// also proves the address is theirs.
 async fn new_client(State(app): State<App>, Token(user): Token, Json(form): Json<NewClient>) -> Api {
     let (name, email) = (form.name.trim(), form.email.trim());
-    if !email.contains('@') || email.len() > 254 || email.chars().any(char::is_whitespace) || name.is_empty() {
+    if !super::email_ok(email) || name.is_empty() {
         return Err(super::bad("a client needs a name and an email address").into());
     }
     // The name is printed on invoices and in mail headers: the same limits as in the sign-up form.
@@ -390,7 +390,8 @@ async fn invoice_cancel(State(app): State<App>, Token(user): Token, Path(id): Pa
 }
 
 async fn invoice_refund(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {
-    billing::refund_invoice(&app, id, Some(user.id)).await?;
+    // A refusal (not paid, the gateway says no) is the caller's to read, not a fault of ours.
+    billing::refund_invoice(&app, id, Some(user.id)).await.map_err(|e| super::bad(format!("{e:#}")))?;
     invoice_status(&app, id).await
 }
 

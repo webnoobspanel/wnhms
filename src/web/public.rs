@@ -121,7 +121,7 @@ async fn cancel(State(app): State<App>, headers: HeaderMap, Form(form): Form<Can
     let user = auth::current_user(&app, &headers).await?;
     let short = |text: &str, max: usize| text.trim().chars().filter(|c| !c.is_control() || *c == '\n').take(max).collect::<String>();
     let (name, email, contract, reason) = (short(&form.name, 100).replace('\n', " "), form.email.trim(), short(&form.contract, 300), short(&form.reason, 1000));
-    if name.is_empty() || contract.is_empty() || !email.contains('@') || email.len() > 254 || email.chars().any(char::is_whitespace) {
+    if name.is_empty() || contract.is_empty() || !super::email_ok(email) {
         return Err(super::bad(tr("Please enter your name, a valid email address and the contract you want to cancel.")));
     }
     if !form.hp_note.is_empty() {
@@ -218,7 +218,7 @@ fn logged_in(cookie: String) -> Page {
 
 async fn register(State(app): State<App>, Form(form): Form<Credentials>) -> Page {
     let (email, name) = (form.email.trim(), form.name.trim());
-    if !email.contains('@') || !super::name_ok(name) {
+    if !super::email_ok(email) || !super::name_ok(name) {
         return auth_error(&app, true, &form, &tr("Please enter your name and a valid email address.")).await;
     }
     if form.password.chars().count() < MIN_PASSWORD_CHARS {

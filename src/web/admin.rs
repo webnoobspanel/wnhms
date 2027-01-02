@@ -859,7 +859,7 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
     // Closing removed the personal data; saving the form would write some back.
     open_account(&app, id).await?;
     let (name, email) = (form.name.trim(), form.email.trim());
-    if !super::name_ok(name) || !email.contains('@') {
+    if !super::name_ok(name) || !super::email_ok(email) {
         return Err(bad(tr("Please enter your name and a valid email address.")));
     }
     if email.len() > 254 || email.chars().any(char::is_whitespace) {

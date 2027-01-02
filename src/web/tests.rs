@@ -815,6 +815,8 @@ async fn full_journey() {
     let open: i64 = sqlx::query_scalar("SELECT id FROM invoices WHERE user_id = 2 AND status = 'unpaid' AND total_cents > 0").fetch_one(&app.db).await.unwrap();
     assert!(client.page(&format!("/invoices/{open}")).await.contains("href=\"/profile\">Mandat im Profil erteilen"));
     assert!(!admin.page(&format!("/invoices/{open}")).await.contains("Mandat im Profil erteilen"));
+    let long = format!("holder={}&iban=DE89370400440532013000&accept=1", "K".repeat(71));
+    assert_eq!(client.send("POST", "/profile/sepa", &long, None).await.status, StatusCode::BAD_REQUEST, "no room for that in a bank file");
     client.post("/profile/sepa", "holder=Kim+M%C3%BCller&iban=de89+3704+0044+0532+0130+00&accept=1").await;
     assert!(!client.page(&format!("/invoices/{open}")).await.contains("Mandat im Profil erteilen"), "with a mandate the invoice is collected");
     assert!(client.page("/profile").await.contains("DE89 … 3000"));
@@ -1694,4 +1696,27 @@ async fn top_ups_are_not_revenue_and_hold_no_account() {
     let mut new = Browser::new(&app);
     new.post("/register", "name=Neu&email=neu%40x.de&password=supersecret1").await;
     assert_eq!(new.send("POST", "/credit/topup", "amount=20", None).await.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn addresses_are_bare_and_messages_have_a_limit() {
+    let app = crate::test_app().await;
+    let mut kim = Browser::new(&app);
+    // The mail library would send these to kim@x.de, each spelling as a new account; @invalid is where closed accounts go.
+    for wrong in ["a1%3Ckim%40x.de%3E", "Kim+%3Ckim%40x.de%3E", "closed-7%40invalid"] {
+        kim.send("POST", "/register", &format!("name=Kim&email={wrong}&password=supersecret1"), None).await;
+    }
+    let users: i64 = sqlx::query_scalar("SELECT count(*) FROM users").fetch_one(&app.db).await.unwrap();
+    assert_eq!(users, 0);
+    kim.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    assert!(kim.send("POST", "/profile/email", "email=b%3Clea%40x.de%3E&current=supersecret1", None).await.body.contains("gültige E-Mail-Adresse"));
+    let pending: String = sqlx::query_scalar("SELECT pending_email FROM users").fetch_one(&app.db).await.unwrap();
+    assert_eq!(pending, "");
+    // 30 messages an hour, over all tickets; then the client waits.
+    let ticket = kim.post("/tickets", "subject=Frage&body=Hallo").await;
+    for _ in 0..29 {
+        kim.post(&ticket, "body=noch+was").await;
+    }
+    assert_eq!(kim.send("POST", &ticket, "body=zu+viel", None).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(kim.send("POST", "/tickets", "subject=Neu&body=auch+zu+viel", None).await.status, StatusCode::BAD_REQUEST);
 }

@@ -1264,11 +1264,15 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     // And once more three days before, while paying still saves the data. The log line is the
     // memory that it was said: the run comes every hour.
     if terminate_days > LAST_WARNING_DAYS {
-        let soon: Vec<(i64, i64, String, String)> = sqlx::query_as(
+        // Only for what step 4 would delete: not a held service, a promised wait, or a debit to come.
+        // shortcut: the day has to match exactly, a run that was down that day sends no last warning; compare with <= and the log line when that matters.
+        let candidates = abandoned_sql.replace("?2", "'+0 days'");
+        let soon: Vec<(i64, i64, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT s.id, s.user_id, p.name, date(min(v.due_date), ?2) FROM services s JOIN products p ON p.id = s.product_id
              JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id AND v.status = 'unpaid'
-             WHERE s.status = 'suspended' GROUP BY s.id HAVING date(min(v.due_date), ?2) = date(?1, ?3)",
-        )
+             WHERE s.status = 'suspended' AND s.id IN (SELECT id FROM ({candidates}))
+             GROUP BY s.id HAVING date(min(v.due_date), ?2) = date(?1, ?3)"
+        )))
         .bind(today)
         .bind(format!("+{} days", terminate_days + 1))
         .bind(format!("+{LAST_WARNING_DAYS} days"))
@@ -1560,6 +1564,22 @@ mod tests {
         sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'A')").execute(&app.db).await.unwrap();
         run(&app, "2026-03-20").await.unwrap();
         assert_eq!(service(&app).await.0, "suspended", "the wait for the debit file is ours, not the client's");
+    }
+
+    #[tokio::test]
+    async fn no_last_warning_for_data_that_is_not_going_to_be_deleted() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('terminate_days', '30')").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        run(&app, "2026-01-20").await.unwrap();
+        run(&app, "2026-02-09").await.unwrap(); // suspended, deletion announced for 03-04
+        // The team holds the service (a dispute): the timer does not delete it, so no mail says it will.
+        sqlx::query("UPDATE services SET held = 1").execute(&app.db).await.unwrap();
+        run(&app, "2026-03-01").await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE subject LIKE '%in 3 days%'").await, 0);
+        run(&app, "2026-03-04").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended");
     }
 
     #[tokio::test]

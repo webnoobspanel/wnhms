@@ -520,7 +520,9 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
     .bind(service_id)
     .fetch_one(&app.db)
     .await?;
-    let amount_cents = (new_price - old_price) * days_left.min(days_total) / days_total.max(1);
+    // Not capped at one period: a service paid further ahead (two terms, months given by the
+    // team) gets the new plan for all of that time, and the invoice line names all of it.
+    let amount_cents = (new_price - old_price) * days_left / days_total.max(1);
     if amount_cents <= 0 {
         apply_plan(app, service_id, product_id, actor).await?;
         return Ok(None);
@@ -1052,6 +1054,21 @@ mod tests {
 
         mark_paid(&app, 2, "bank", None).await.unwrap();
         assert_eq!(service(&app).await, ("active".into(), Some("2026-03-28".into())));
+    }
+
+    #[tokio::test]
+    async fn an_upgrade_is_billed_for_all_the_time_paid_ahead() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO products (name, price_cents, cycle, module) SELECT 'Big', price_cents + 900, cycle, module FROM products WHERE id = 1")
+            .execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        // Paid two months ahead: the line says 01-01 to 03-31, so the price is for that, not for one month.
+        sqlx::query("UPDATE services SET next_due = '2026-04-01'").execute(&app.db).await.unwrap();
+        let big = count(&app, "SELECT max(id) FROM products").await;
+        let upgrade = change_plan(&app, 1, big, "2026-01-01", None).await.unwrap().unwrap();
+        // 90 days ahead, the month before 04-01 has 31: 900 * 90 / 31.
+        assert_eq!(count(&app, &format!("SELECT total_cents FROM invoices WHERE id = {upgrade}")).await, 900 * 90 / 31);
     }
 
     #[tokio::test]

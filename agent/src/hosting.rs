@@ -318,6 +318,9 @@ tar -czf "backups/.$name.part" --exclude=./backups . || [ $? -eq 1 ]
 mv "backups/.$name.part" "backups/$name"; rm -f database.sql database-*.sql
 ls -1 backups | grep -E '^site-[0-9]{8}-[0-9]{6}\.tar\.gz$' | sort -r | tail -n +4 | while read -r old; do rm -f "backups/$old"; done"#;
 
+/// Removes what a failed backup or restore left of its working files, as the account itself.
+const TIDY: &str = "cd \"$1\" && rm -f database.sql database-*.sql backups/.site-*.part";
+
 /// Backup and restore put the database dump at `database.sql` in the home directory and remove
 /// it afterwards. A file the client keeps under that name would be lost, so they are asked to
 /// move it. Only ordinary files count: anything else there is nothing to lose.
@@ -808,8 +811,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 // Whatever stopped it (a full account, a database that is gone, the deadline, which
                 // gives the script no chance to tidy up): no dump and no half archive stay behind.
                 // They would fill the account, and a dump left lying refuses every later backup.
-                let tidy = "cd \"$1\" && rm -f database.sql database-*.sql backups/.site-*.part";
-                let _ = sys.run("runuser", &["-u", user, "--", "sh", "-c", tidy, "sh", &acct.home], "");
+                let _ = sys.run("runuser", &["-u", user, "--", "sh", "-c", TIDY, "sh", &acct.home], "");
             }
             made?;
             let mut data = if svc.data.is_object() { svc.data.clone() } else { json!({}) };
@@ -826,6 +828,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // Unpacked by the account's own user, over what is there: files made since stay.
             // Not the SSH keys: who may log in is decided now, not by an archive from before a key was taken away.
             let unpack = "set -e; cd \"$1\"; rm -f database.sql database-*.sql; tar -xzf \"backups/$2\" --exclude=./.ssh";
+            let restored = (|| -> Result<()> {
             sys.run("runuser", &["-u", user, "--", "sh", "-c", unpack, "sh", &acct.home, name], "").context("unpacking the backup")?;
             // The dump comes from the client's own files, so it must not run with more rights than
             // the client's database user has. The password travels on stdin, not in the process list.
@@ -842,6 +845,14 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 );
                 sys.run("runuser", &["-u", user, "--", "sh", "-c", &import, "sh", &acct.home, user], &format!("{db_password}\n")).context("restoring the database")?;
             }
+            Ok(())
+            })();
+            if restored.is_err() {
+                // A full account, a refused import, the deadline: the unpacked dump must not stay.
+                // It would refuse every later backup and restore, for a file the client never made.
+                let _ = sys.run("runuser", &["-u", user, "--", "sh", "-c", TIDY, "sh", &acct.home], "");
+            }
+            restored?;
             Ok(None)
         }
         Action::Custom if svc.custom_action == "usage" => {

@@ -289,6 +289,13 @@ CI='site-20260101-000000.tar.gz; id'
 expect "a name that is no backup name is refused" "$(DATA='{}' call custom 7 example.org)" "There is no backup named"
 CI=$BACKUP; DATA='{"Database password":"not-the-password"}'
 case "$(call custom 7 example.org)" in *200) fail "a restore whose database import was refused reported success" ;; *) echo "ok: a refused database import fails the restore" ;; esac
+# A restore whose import fails must not leave the unpacked dump: it would refuse every later one.
+mkdir /tmp/bad && echo 'THIS IS NOT SQL;' > /tmp/bad/database.sql && tar -czf /var/www/wn7/backups/site-20000101-000000.tar.gz -C /tmp/bad database.sql && chown wn7: /var/www/wn7/backups/site-20000101-000000.tar.gz
+CI=site-20000101-000000.tar.gz; DATA="{\"Database password\":\"$NEWPW\"}"
+case "$(call custom 7 example.org)" in *200) fail "a dump that is no SQL was restored";; esac
+[ -e /var/www/wn7/database.sql ] && fail "a failed restore left its dump in the home directory"
+rm -f /var/www/wn7/backups/site-20000101-000000.tar.gz
+echo "ok: a failed restore leaves no dump behind"
 CI=$BACKUP; DATA="{\"Database password\":\"$NEWPW\"}"
 expect "restore" "$(call custom 7 example.org)" "200"
 DATA=

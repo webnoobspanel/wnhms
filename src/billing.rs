@@ -806,17 +806,23 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     // 5b. On the due date, charge the payment method the client saved at a gateway. Once per
     //     invoice: if it fails, the client pays by hand like everyone else.
     let chargeable: Vec<(i64, i64)> = sqlx::query_as(
-        "UPDATE invoices AS v SET charge_tried = 1
+        "SELECT v.id, v.user_id FROM invoices v
          WHERE v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND v.due_date <= ?1
            AND (SELECT pay_customer FROM users WHERE id = v.user_id) != ''
            AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))
-         RETURNING id, user_id",
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))",
     )
     .bind(today)
     .fetch_all(&app.db)
     .await?;
     for (invoice_id, user_id) in chargeable {
+        // Marked as tried one at a time, right before its charge: a run that stops half-way
+        // (the database is busy, say) leaves the rest for the next run instead of never charging
+        // them. Paid by hand or charged by another run meanwhile: not charged a second time.
+        let mine = sqlx::query("UPDATE invoices SET charge_tried = 1 WHERE id = ? AND status = 'unpaid' AND NOT charge_tried").bind(invoice_id).execute(&app.db).await?;
+        if mine.rows_affected() == 0 {
+            continue;
+        }
         let ctx = invoice_ctx(app, &s, invoice_id, mail::user_lang(&app.db, user_id).await?).await?;
         let Some(gateway) = app.plugins.gateway(&ctx.pay_gateway).filter(|g| g.enabled(&s)) else { continue };
         match gateway.charge(&s, &ctx).await {

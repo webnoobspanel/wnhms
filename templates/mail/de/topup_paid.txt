@@ -1,0 +1,9 @@
+Ihr Guthaben wurde aufgeladen
+
+Guten Tag,
+
+vielen Dank, Ihre Zahlung für die Aufladung {{ number }} ist eingegangen und jetzt Guthaben.
+
+Ihr Guthaben: {{ base_url }}/dashboard
+
+{{ site }}

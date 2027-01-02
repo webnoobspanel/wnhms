@@ -8,6 +8,8 @@ invoice {{ number }} for {{ total_cents|money }} has been created for you. It is
 
 View: {{ base_url }}/invoices/{{ id }}{% elif saved_method %}We charge the amount to your saved payment method on the due date. You do not need to do anything.
 
+View: {{ base_url }}/invoices/{{ id }}{% elif from_credit %}It is paid from your credit as soon as the credit covers it.
+
 View: {{ base_url }}/invoices/{{ id }}{% else %}View and pay: {{ base_url }}/invoices/{{ id }}{% endif %}
 
 {{ site }}

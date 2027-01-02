@@ -701,6 +701,14 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // The domain comes from our own vhost, not from the request: a repeated terminate must
             // not delete a certificate that by now belongs to the domain's next account.
             let served = sys.read(&acct.vhost).and_then(|conf| served_domain(&conf).map(str::to_owned));
+            // As on create: if the account on this server is another site's than billing says
+            // (its numbers come from a restored backup), deleting it would destroy a stranger's
+            // site, mail and databases. Without a domain in the request nothing can be compared.
+            if let (Some(existing), Ok(wanted)) = (&served, valid_domain(&svc.label))
+                && *existing != wanted
+            {
+                bail!("the account {user} on this server serves {existing}, not {wanted}; nothing was deleted");
+            }
             acct.schedule(sys, None)?;
             mail::forget(sys, cfg, user)?;
             acct.publish(sys, None, false)?;
@@ -829,6 +837,9 @@ pub mod tests {
         // The same number for another site is not a retry: the old site is not handed over.
         let taken = apply(&mut sys, &cfg, Action::Create, &svc(7, "newcomer.org")).unwrap_err().to_string();
         assert!(taken.contains("wn7 exists on this server already, for example.org"), "{taken}");
+        // The same mismatch must not delete that account either.
+        let kept = apply(&mut sys, &cfg, Action::Terminate, &svc(7, "other.org")).unwrap_err().to_string();
+        assert!(kept.contains("serves example.org, not other.org") && sys.files.contains_key(VHOST), "{kept}");
         assert!(sys.files[VHOST].contains("server_name example.org"));
         let err = apply(&mut sys, &cfg, Action::Create, &svc(8, "example.org")).unwrap_err();
         assert!(err.to_string().contains("already in use"), "{err}");

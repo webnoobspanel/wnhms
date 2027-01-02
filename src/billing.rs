@@ -1303,7 +1303,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     // 5b. On the due date, charge the payment method the client saved at a gateway. Once per
     //     invoice: if it fails, the client pays by hand like everyone else.
     let chargeable: Vec<(i64, i64)> = sqlx::query_as(
-        "UPDATE invoices AS v SET charge_tried = 1
+        "SELECT v.id, v.user_id FROM invoices v
          WHERE v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND v.due_date <= ?1
            AND (SELECT pay_customer FROM users WHERE id = v.user_id) != ''
            -- a top-up is paid by the client's own hand; prepaid only: services are paid from credit
@@ -1314,15 +1314,17 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
                 (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != '') AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')))
            -- Not for a term the client has cancelled (the service ends instead, or is held by the team).
            AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services sv ON sv.id = i.service_id
-                           WHERE i.invoice_id = v.id AND sv.cancel_at_period_end AND sv.status IN ('active', 'suspended'))
-         RETURNING id, user_id",
+                           WHERE i.invoice_id = v.id AND sv.cancel_at_period_end AND sv.status IN ('active', 'suspended'))",
     )
     .bind(today)
     .fetch_all(&app.db)
     .await?;
     for (invoice_id, user_id) in chargeable {
-        // Paid by hand while the charges before this one ran: not charged a second time.
-        if !sqlx::query_scalar::<_, bool>("SELECT status = 'unpaid' FROM invoices WHERE id = ?").bind(invoice_id).fetch_one(&app.db).await? {
+        // Marked as tried one at a time, right before its charge: a run that stops half-way
+        // (the database is busy, say) leaves the rest for the next run instead of never charging
+        // them. Paid by hand or charged by another run meanwhile: not charged a second time.
+        let mine = sqlx::query("UPDATE invoices SET charge_tried = 1 WHERE id = ? AND status = 'unpaid' AND NOT charge_tried").bind(invoice_id).execute(&app.db).await?;
+        if mine.rows_affected() == 0 {
             continue;
         }
         let ctx = invoice_ctx(app, &s, invoice_id, mail::user_lang(&app.db, user_id).await?).await?;

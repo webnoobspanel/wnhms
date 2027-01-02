@@ -1248,6 +1248,30 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
             mail::send(&app.db, app, &s, To::User(user_id), &lang, "invoice_reminder", ctx).await?;
         }
     }
+
+    // 7. Prepaid: tell clients whose credit fell below the host's mark, once. Only those who pay
+    //    from credit (they had some before) and have a service it has to pay for. Back above the
+    //    mark, the next fall is told again.
+    if let Some(mark) = crate::parse_cents(&s["credit_low"]).filter(|mark| *mark > 0) {
+        sqlx::query("UPDATE users SET credit_warned = 0 WHERE credit_warned AND (SELECT coalesce(sum(amount_cents), 0) FROM credits c WHERE c.user_id = users.id) >= ?")
+            .bind(mark)
+            .execute(&app.db)
+            .await?;
+        let low: Vec<(i64, i64)> = sqlx::query_as(
+            "UPDATE users SET credit_warned = 1
+             WHERE NOT credit_warned AND (SELECT coalesce(sum(amount_cents), 0) FROM credits c WHERE c.user_id = users.id) < ?1
+               AND EXISTS (SELECT 1 FROM credits c WHERE c.user_id = users.id)
+               AND EXISTS (SELECT 1 FROM services sv WHERE sv.user_id = users.id AND sv.status IN ('active', 'suspended') AND NOT sv.cancel_at_period_end)
+             RETURNING id, (SELECT coalesce(sum(amount_cents), 0) FROM credits c WHERE c.user_id = users.id)",
+        )
+        .bind(mark)
+        .fetch_all(&app.db)
+        .await?;
+        for (user_id, credit_cents) in low {
+            let lang = mail::user_lang(&app.db, user_id).await?;
+            mail::send(&app.db, app, &s, To::User(user_id), &lang, "credit_low", context! { credit_cents }).await?;
+        }
+    }
     Ok(())
 }
 
@@ -1844,6 +1868,30 @@ mod tests {
         let second = order(&app, 1, 1, "", "2026-01-27", "", &[]).await.unwrap();
         assert!(status(second).await);
         assert_eq!(balance().await, 1430);
+    }
+
+    #[tokio::test]
+    async fn low_credit_is_told_once() {
+        let app = app_with_client().await;
+        let warnings = || async { count(&app, "SELECT count(*) FROM emails WHERE body LIKE '%/dashboard%'").await };
+        sqlx::query("INSERT INTO settings VALUES ('credit_low', '10')").execute(&app.db).await.unwrap();
+        // No credit ever, or no service: nobody is told.
+        run(&app, "2026-01-01").await.unwrap();
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 2500, 'gift')").execute(&app.db).await.unwrap();
+        order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        pay_from_credit(&app, 1, Some(1)).await.unwrap();
+        run(&app, "2026-01-02").await.unwrap();
+        assert_eq!(warnings().await, 0, "13.10 is above the mark");
+        // The renewal takes it to 1.20: one mail, not one per day.
+        run(&app, "2026-01-25").await.unwrap();
+        run(&app, "2026-01-26").await.unwrap();
+        assert_eq!((credit_balance(&app.db, 1).await.unwrap(), warnings().await), (120, 1));
+        // Topped up and fallen again: told again.
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 1500, 'gift')").execute(&app.db).await.unwrap();
+        run(&app, "2026-01-27").await.unwrap();
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, -1000, 'fix')").execute(&app.db).await.unwrap();
+        run(&app, "2026-01-28").await.unwrap();
+        assert_eq!(warnings().await, 2);
     }
 
     #[tokio::test]

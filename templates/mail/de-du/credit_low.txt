@@ -1,0 +1,9 @@
+Dein Guthaben geht zur Neige
+
+Hallo,
+
+dein Guthaben beträgt noch {{ credit_cents|money }}. Deine Dienste werden daraus bezahlt; reicht es für eine Rechnung nicht mehr, bleibt diese offen, bis du sie bezahlst oder Guthaben auflädst.
+
+{{ base_url }}/dashboard
+
+{{ site }}

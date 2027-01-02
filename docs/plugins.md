@@ -106,7 +106,7 @@ VM, change a PHP version. It offers them under the reserved key `_actions` in it
 
 Each entry becomes a button on the page of an active service, with a text field if `ask` is
 set. Pressing it sends the module the action `custom` with `service.custom_action` (the name)
-and `service.custom_input` (what the client typed, at most 253 characters, never trusted: check
+and `service.custom_input` (what the client typed, at most 2000 characters, never trusted: check
 it). Answer as for any action: new `data` to store (include `_actions` again), or status
 `400` with a message the client gets to read (any other error status is shown to the team only). Keys starting with `_` are not shown to the
 client. Only names the stored `_actions` list offers are ever sent.

@@ -462,6 +462,7 @@
  "Service #{} ({}) of {}: {}. Its module does nothing by itself, so this is yours to do.": "Dienst #{} ({}) von {}: {}. Das Modul tut selbst nichts, das ist also von Hand zu erledigen.",
  "Service #{} ({}): {}": "Dienst #{} ({}): {}",
  "Service #{} changed while this was running. Please look at it again.": "Dienst #{} hat sich geändert, während das lief. Bitte noch einmal ansehen.",
+ "Service #{} ended with its refunded invoice, but its module could not clean up ({}). Look for leftovers on the server.": "Dienst #{} wurde mit seiner erstatteten Rechnung beendet, aber sein Modul konnte nicht aufräumen ({}). Bitte auf dem Server nach Resten sehen.",
  "Service #{} handed to module {}": "Dienst #{} an Modul {} übergeben",
  "Service #{} is {}, so this action is not possible.": "Dienst #{} ist {}, daher ist diese Aktion nicht möglich.",
  "Service #{}: no suspension for an unpaid invoice until {}": "Dienst #{}: keine Sperrung wegen unbezahlter Rechnung bis {}",

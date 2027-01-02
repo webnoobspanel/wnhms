@@ -917,6 +917,12 @@ async fn full_journey() {
     let told: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%SEPA%#1%' AND (text LIKE '%twice%' OR text LIKE '%doppelt%')").fetch_one(&app.db).await.unwrap();
     assert_eq!(told, 1);
     assert!(client.page(&debit).await.contains("bezahlt"));
+    // Confirmed: done. Until then the confirmation stays on offer also with nothing left open
+    // (all of it paid another way or cancelled): only it reports what the bank collected twice.
+    assert!(!admin.page("/admin/sepa").await.contains("action=\"/admin/sepa/1/paid\""));
+    sqlx::query("UPDATE sepa_files SET confirmed_at = NULL").execute(&app.db).await.unwrap();
+    assert!(admin.page("/admin/sepa").await.contains("action=\"/admin/sepa/1/paid\"><button class=\"quiet\">Geld eingegangen</button>"));
+    admin.post("/admin/sepa/1/paid", "").await;
     client.post("/profile/sepa/revoke", "").await;
     assert!(!client.page("/profile").await.contains("DE89 … 3000"));
 

@@ -210,8 +210,8 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     let waiting: Vec<(i64, String, String, i64, String)> =
         waiting.into_iter().map(|(id, name, total, due)| (id, settings::invoice_number(&s, id), name, total, due)).collect();
     // Per file: how much it collects and how many of its invoices are still unpaid.
-    let files: Vec<(i64, String, String, i64, i64, i64)> = sqlx::query_as(
-        "SELECT f.id, f.collect_on, date(f.created_at), count(v.id), coalesce(sum(v.total_cents), 0), coalesce(sum(v.status = 'unpaid'), 0)
+    let files: Vec<(i64, String, String, i64, i64, i64, bool)> = sqlx::query_as(
+        "SELECT f.id, f.collect_on, date(f.created_at), count(v.id), coalesce(sum(v.total_cents), 0), coalesce(sum(v.status = 'unpaid'), 0), f.confirmed_at IS NOT NULL
          FROM sepa_files f LEFT JOIN invoices v ON v.sepa_file_id = f.id GROUP BY f.id ORDER BY f.id DESC LIMIT 24",
     )
     .fetch_all(&app.db)
@@ -312,6 +312,7 @@ async fn file_paid(State(app): State<App>, Admin(user): Admin, Path(file): Path<
             crate::log(&app.db, Some(user.id), &note).await?;
         }
     }
+    sqlx::query("UPDATE sepa_files SET confirmed_at = coalesce(confirmed_at, datetime('now', 'localtime')) WHERE id = ?").bind(file).execute(&app.db).await?;
     redirect("/admin/sepa")
 }
 

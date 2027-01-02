@@ -23,11 +23,11 @@
 <h2>{{ _("Collection files") }}</h2>
 <table>
   <tr><th>{{ _("File") }}</th><th>{{ _("Collection date") }}</th><th>{{ _("Direct debits") }}</th><th class="num">{{ _("Total") }}</th><th></th></tr>
-  {% for id, collect_on, created, count, sum, open in files %}
+  {% for id, collect_on, created, count, sum, open, confirmed in files %}
   <tr>
     <td><a href="/admin/sepa/{{ id }}.xml">sepa-{{ id }}.xml</a> <span class="muted">{{ created|date }}</span></td>
     <td>{{ collect_on|date }}</td><td>{{ count }}</td><td class="num">{{ sum|money }}</td>
-    <td>{% if open %}<form class="inline" method="post" action="/admin/sepa/{{ id }}/paid"><button class="quiet">{{ _("Money arrived: mark {} as paid", open) }}</button></form>{% else %}{{ _("done") }}{% endif %}</td>
+    <td>{% if open or not confirmed %}<form class="inline" method="post" action="/admin/sepa/{{ id }}/paid"><button class="quiet">{{ _("Money arrived: mark {} as paid", open) if open else _("Money arrived") }}</button></form>{% else %}{{ _("done") }}{% endif %}</td>
   </tr>
   {% endfor %}
 </table>

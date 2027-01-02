@@ -560,6 +560,7 @@ async fn full_journey() {
     // What a module keeps under a "_" key is not the client's to read, in the export either.
     sqlx::query("UPDATE services SET data = '{\"Login\":\"kim\",\"_internal\":\"s3cret-id\"}' WHERE id = 1").execute(&app.db).await.unwrap();
     let export: serde_json::Value = serde_json::from_str(&client.page("/profile/export").await).unwrap();
+    assert!(export["account"]["language"].is_string() && export["cancellation_statements"].is_array(), "{export}");
     assert!(export["services"].to_string().contains("kim") && !export.to_string().contains("s3cret-id"), "{}", export["services"]);
     assert_eq!(export["profile"]["email"], "kim@x.de");
     assert_eq!(export["invoices"].as_array().unwrap().len(), 6);

@@ -1,0 +1,11 @@
+Ihre Guthabenaufladung {{ number }}
+
+Guten Tag,
+
+so zahlen Sie die {{ total_cents|money }} ein, um die Sie Ihr Guthaben aufladen möchten. Sobald die Zahlung eingeht, ist der Betrag Guthaben und bezahlt Ihre Rechnungen und Verlängerungen.
+
+{% if sepa %}Wir ziehen den Betrag per SEPA-Lastschrift von Ihrem Konto ein, frühestens am {{ due_date|date }} (Mandatsreferenz {{ sepa }}, Gläubiger-Identifikationsnummer {{ creditor_id }}). Sie müssen nichts weiter tun.
+
+Ansehen: {{ base_url }}/invoices/{{ id }}{% else %}Bezahlen: {{ base_url }}/invoices/{{ id }}{% endif %}
+
+{{ site }}

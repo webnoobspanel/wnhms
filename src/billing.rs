@@ -130,7 +130,9 @@ async fn insert_invoice_as(
         .await?;
     }
     // With a direct debit mandate the mail announces the debit (the bank rules ask for that).
-    let sepa: Option<String> = if crate::sepa::enabled(s) && total > 0 {
+    // Prepaid only: an invoice for services is paid from credit and collected by nobody.
+    let from_credit = settings::prepaid_only(s) && !topup;
+    let sepa: Option<String> = if crate::sepa::enabled(s) && total > 0 && !from_credit {
         let mandate: Option<i64> = sqlx::query_scalar("SELECT id FROM mandates WHERE user_id = ? AND revoked_at IS NULL").bind(user_id).fetch_optional(&mut *conn).await?;
         mandate.map(crate::sepa::reference)
     } else {
@@ -138,6 +140,7 @@ async fn insert_invoice_as(
     };
     let saved_method: bool = sepa.is_none()
         && total > 0
+        && !from_credit
         && sqlx::query_scalar("SELECT pay_customer != '' FROM users WHERE id = ?").bind(user_id).fetch_one(&mut *conn).await?;
     mail::send(
         &mut *conn,
@@ -145,8 +148,8 @@ async fn insert_invoice_as(
         s,
         To::User(user_id),
         lang,
-        "invoice_new",
-        context! { id, attach_invoice => id, number => settings::invoice_number(s, id), total_cents => total, due_date, sepa, creditor_id => s["sepa_creditor_id"].trim(), saved_method },
+        if topup { "topup_new" } else { "invoice_new" },
+        context! { id, attach_invoice => id, number => settings::invoice_number(s, id), total_cents => total, due_date, sepa, creditor_id => s["sepa_creditor_id"].trim(), saved_method, from_credit },
     )
     .await?;
     Ok(id)
@@ -524,7 +527,8 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
     let number = settings::invoice_number(&s, invoice_id);
     let lang = mail::user_lang(&mut *tx, user_id).await?;
     let ctx = context! { id => invoice_id, attach_invoice => invoice_id, number => number.as_str() };
-    mail::send(&mut *tx, app, &s, To::User(user_id), &lang, "invoice_paid", ctx).await?;
+    let topup: bool = sqlx::query_scalar("SELECT topup FROM invoices WHERE id = ?").bind(invoice_id).fetch_one(&mut *tx).await?;
+    mail::send(&mut *tx, app, &s, To::User(user_id), &lang, if topup { "topup_paid" } else { "invoice_paid" }, ctx).await?;
     crate::log(&mut *tx, actor, &logf("Invoice {} paid ({})", &[&number, gateway])).await?;
     tx.commit().await?;
 
@@ -895,7 +899,8 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
             document_number => settings::invoice_number(&s, document),
             refund => from == "paid",
         };
-        mail::send(&mut *tx, app, &s, To::User(user_id), &lang, "invoice_cancelled", ctx).await?;
+        let topup: bool = sqlx::query_scalar("SELECT topup FROM invoices WHERE id = ?").bind(invoice_id).fetch_one(&mut *tx).await?;
+        mail::send(&mut *tx, app, &s, To::User(user_id), &lang, if topup { "topup_cancelled" } else { "invoice_cancelled" }, ctx).await?;
         // An order that never started gives its piece of the stock back. (A service that ran and
         // ended does not: whether its place is free again is the admin's call.)
         sqlx::query(
@@ -1839,7 +1844,7 @@ mod tests {
         let app = app_with_client().await;
         let balance = || async { credit_balance(&app.db, 1).await.unwrap() };
         let status = |id: i64| { let app = app.clone(); async move { count(&app, &format!("SELECT status = 'paid' FROM invoices WHERE id = {id}")).await == 1 } };
-        sqlx::query("INSERT INTO settings VALUES ('prepaid_only', '1')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO settings VALUES ('prepaid_only', '1'), ('sepa_creditor_id', 'DE98ZZZ09999999999'), ('sepa_iban', 'DE89370400440532013000')").execute(&app.db).await.unwrap();
         sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'Kim')").execute(&app.db).await.unwrap();
         let collectable = format!("SELECT count(*) FROM invoices v WHERE {}", crate::sepa::COLLECTABLE);
 
@@ -1852,6 +1857,12 @@ mod tests {
         assert_eq!(count(&app, &collectable).await, 1);
         mark_paid(&app, topup, "bank", None).await.unwrap();
         assert!(status(first).await);
+        // The mails name things as they are: no debit announced for the order, a top-up is no invoice.
+        let mails: Vec<(String, String)> = sqlx::query_as("SELECT subject, body FROM emails ORDER BY id").fetch_all(&app.db).await.unwrap();
+        let find = |subject: &str| mails.iter().find(|m| m.0.contains(subject)).unwrap_or_else(|| panic!("{subject}: {mails:?}")).1.clone();
+        assert!(find("New invoice").contains("paid from your credit") && !find("New invoice").contains("SEPA"));
+        assert!(find("Your credit top-up").contains("SEPA"));
+        assert!(find("Your credit was topped up").contains("/dashboard"));
         assert_eq!((service(&app).await.0.as_str(), balance().await), ("active", 810));
 
         // A renewal the credit does not cover stays open until the next top-up.

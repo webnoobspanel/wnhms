@@ -261,6 +261,9 @@ pub async fn order_lines(app: &App, user_id: i64, lines: &[Line], today: &str, p
     if free {
         // Nothing to pay (a 100 % code): no gateway takes a payment of zero, so it counts as paid.
         mark_paid(app, invoice_id, "promo", None).await?;
+    } else if settings::prepaid_only(&s) {
+        // Prepaid only: an order is paid from credit on the spot if the credit covers it.
+        pay_from_credit(app, invoice_id, Some(user_id)).await?;
     }
     Ok(invoice_id)
 }
@@ -497,6 +500,22 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
         if let Err(e) = apply_plan(app, service_id, product_id, None).await {
             eprintln!("plan change failed: {e:#}");
             crate::log(&app.db, None, &logf("Provisioning failed: {}", &[&format!("{e:#}")])).await?;
+        }
+    }
+    // Fresh credit pays what is open, oldest first: that is what the client topped up for.
+    // Not what a direct debit is collecting, or it would be paid twice.
+    let waiting: Vec<i64> = sqlx::query_scalar(
+        "SELECT v.id FROM invoices v WHERE v.user_id = ?1 AND v.status = 'unpaid' AND NOT v.topup AND v.total_cents > 0 AND coalesce(v.sepa_file_id, 0) = 0
+           AND EXISTS (SELECT 1 FROM invoices t WHERE t.id = ?2 AND t.topup) ORDER BY v.id",
+    )
+    .bind(user_id)
+    .bind(invoice_id)
+    .fetch_all(&app.db)
+    .await?;
+    for open in waiting {
+        // The top-up stands whatever happens here; the client can still pay with the button.
+        if let Err(e) = Box::pin(pay_from_credit(app, open, None)).await {
+            eprintln!("paying from credit failed: {e:#}");
         }
     }
     Ok(())
@@ -881,6 +900,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         "UPDATE invoices AS v SET charge_tried = 1
          WHERE v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND v.due_date <= ?1
            AND (SELECT pay_customer FROM users WHERE id = v.user_id) != ''
+           AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')) -- prepaid only: services are paid from credit
            AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
                 (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))
          RETURNING id, user_id",
@@ -1197,6 +1217,42 @@ mod tests {
         run(&app, "2026-03-30").await.unwrap();
         assert_eq!(count(&app, &format!("SELECT count(*) FROM invoices WHERE id = {open} AND status = 'cancelled'")).await, 1);
         assert_eq!(balance().await, 0);
+    }
+
+    #[tokio::test]
+    async fn prepaid_only_pays_services_from_credit() {
+        let app = app_with_client().await;
+        let balance = || async { credit_balance(&app.db, 1).await.unwrap() };
+        let status = |id: i64| { let app = app.clone(); async move { count(&app, &format!("SELECT status = 'paid' FROM invoices WHERE id = {id}")).await == 1 } };
+        sqlx::query("INSERT INTO settings VALUES ('prepaid_only', '1')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'Kim')").execute(&app.db).await.unwrap();
+        let collectable = format!("SELECT count(*) FROM invoices v WHERE {}", crate::sepa::COLLECTABLE);
+
+        // No credit yet: the order waits, and no direct debit collects it.
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        assert!(!status(first).await);
+        assert_eq!(count(&app, &collectable).await, 0);
+        // The top-up itself may be collected; once it is paid, it pays the order.
+        let topup = topup_invoice(&app, 1, 2000, "2026-01-01").await.unwrap();
+        assert_eq!(count(&app, &collectable).await, 1);
+        mark_paid(&app, topup, "bank", None).await.unwrap();
+        assert!(status(first).await);
+        assert_eq!((service(&app).await.0.as_str(), balance().await), ("active", 810));
+
+        // A renewal the credit does not cover stays open until the next top-up.
+        run(&app, "2026-01-25").await.unwrap();
+        let renewal = count(&app, "SELECT max(id) FROM invoices").await;
+        assert!(!status(renewal).await);
+        let more = topup_invoice(&app, 1, 1000, "2026-01-26").await.unwrap();
+        mark_paid(&app, more, "bank", None).await.unwrap();
+        assert!(status(renewal).await);
+        assert_eq!(balance().await, 620);
+
+        // With enough credit an order is paid on the spot.
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 2000, 'gift')").execute(&app.db).await.unwrap();
+        let second = order(&app, 1, 1, "", "2026-01-27", "", &[]).await.unwrap();
+        assert!(status(second).await);
+        assert_eq!(balance().await, 1430);
     }
 
     #[tokio::test]

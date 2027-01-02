@@ -881,3 +881,23 @@ async fn clients_top_up_their_credit() {
     crate::billing::mark_paid(&app, 1, "bank", None).await.unwrap();
     assert!(kim.page("/dashboard").await.contains("Guthaben: 20,00 €"));
 }
+
+#[tokio::test]
+async fn prepaid_only_offers_no_other_way_to_pay_for_services() {
+    let app = crate::test_app().await;
+    sqlx::query("INSERT INTO settings VALUES ('prepaid_only', '1'), ('topup_min', '5'), ('bank_details', 'IBAN DE00'), ('stripe_secret_key', 'sk_test'), ('stripe_webhook_secret', 'whsec_test')").execute(&app.db).await.unwrap();
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    let invoice = crate::billing::manual_invoice(&app, 1, "Setup", 1500, "2026-01-01").await.unwrap();
+    let page = kim.page(&format!("/invoices/{invoice}")).await;
+    assert!(page.contains("wird aus Ihrem Guthaben bezahlt") && page.contains("Guthaben aufladen") && !page.contains("IBAN DE00") && !page.contains("/pay/stripe"), "{page}");
+    assert_eq!(kim.status("POST", &format!("/invoices/{invoice}/pay/stripe")).await, StatusCode::NOT_FOUND);
+    // The top-up is where the money comes in: it has the payment methods.
+    let topup = kim.post("/credit/topup", "amount=20").await;
+    let page = kim.page(&topup).await;
+    assert!(page.contains("IBAN DE00") && page.contains("/pay/stripe") && !page.contains("wird aus Ihrem Guthaben bezahlt"), "{page}");
+    crate::billing::mark_paid(&app, 2, "bank", None).await.unwrap();
+    let paid: String = sqlx::query_scalar("SELECT status FROM invoices WHERE id = ?").bind(invoice).fetch_one(&app.db).await.unwrap();
+    assert_eq!(paid, "paid", "the fresh credit paid the open invoice");
+    assert!(kim.page("/dashboard").await.contains("Guthaben: 5,00 €"));
+}

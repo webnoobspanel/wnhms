@@ -60,7 +60,8 @@ impl System for Real {
     }
 
     fn read(&mut self, path: &str) -> Option<String> {
-        std::fs::read_to_string(path).ok()
+        // Not only UTF-8: an operator's nginx file with a Latin-1 comment must still be read.
+        std::fs::read(path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn list(&mut self, dir: &str) -> Vec<String> {

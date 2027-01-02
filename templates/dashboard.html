@@ -2,7 +2,13 @@
 {% from "_macros.html" import st, pager %}
 {% block main %}
 <h1>{{ _("Client area") }}</h1>
-{% if credit_cents %}<p>{{ _("Your credit: {}", credit_cents|money) }}</p>{% endif %}
+{% if credit_cents or topup_min %}<p>{{ _("Your credit: {}", credit_cents|money) }}</p>{% endif %}
+{% if topup_min %}
+<form method="post" action="/credit/topup">
+  <p class="actions"><label>{{ _("Top up credit, at least {}", topup_min|money) }} <input name="amount" inputmode="decimal" required size="8"></label> <button class="quiet">{{ _("Top up") }}</button></p>
+  <p class="muted">{{ _("Credit pays your invoices and renewals by itself for as long as it lasts.") }}</p>
+</form>
+{% endif %}
 {% if news %}<p class="note">{{ _("News") }}: <a href="/news">{{ news }}</a></p>{% endif %}
 {% if must_verify %}
 <form class="note" method="post" action="/verify">

@@ -161,7 +161,7 @@ async fn cancel(State(app): State<App>, headers: HeaderMap, Form(form): Form<Can
     let for_team = format!("{contract}\n\n{reason}\n\n{}/admin/cancellations", app.base_url);
     let ctx = context! { name, contract, extraordinary, reason, wanted, received, email, withdrawal };
     let (strangers, same): (i64, i64) = sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE user_id IS NULL), count(*) FILTER (WHERE email = ?) FROM cancellations WHERE created_at > datetime('now', '-1 hour')",
+        "SELECT count(*) FILTER (WHERE user_id IS NULL), count(*) FILTER (WHERE lower(email) = lower(?)) FROM cancellations WHERE created_at > datetime('now', '-1 hour')",
     )
     .bind(email)
     .fetch_one(&mut *tx)

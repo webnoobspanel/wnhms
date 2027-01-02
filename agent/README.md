@@ -53,7 +53,7 @@ create a product with module `http:panel` and the order question `Domain`.
 | `CERT_DIR` | `/etc/letsencrypt/live` | Where certbot keeps certificates |
 | `MAIL_DIR` | empty | Where the mailbox tables for Postfix and Dovecot are kept: `/etc/webnoobs-mail` after `mail/setup.sh`. Empty: no mailboxes |
 | `MAIL_UPDATE` | empty | Shell command run after the tables changed: `postmap /etc/webnoobs-mail/mailboxes /etc/webnoobs-mail/domains /etc/webnoobs-mail/forwards` |
-| `TXT_LOOKUP` | `dig +short TXT` | Shell command that prints a name's DNS TXT records (name appended); `dig` is in the package `dnsutils` (Debian 12) or `bind9-dnsutils` (Debian 13). Used for the proof of a domain, see Mailboxes. Empty: domains are taken on trust |
+| `TXT_LOOKUP` | `dig +short +time=3 +tries=1 TXT` | Shell command that prints a name's DNS TXT records (name appended); `dig` is in the package `dnsutils` (Debian 12) or `bind9-dnsutils` (Debian 13). Used for the proof of a domain, see Mailboxes. Empty: domains are taken on trust |
 
 ### HTTPS
 

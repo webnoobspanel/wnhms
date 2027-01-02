@@ -87,7 +87,21 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
 }
 
 async fn verify_resend(State(app): State<App>, user: User) -> Page {
-    if auth::must_verify(&app, &user).await? {
+    // One link in five minutes: the address is unproven, it may be a stranger's, and every mail
+    // sent here also holds up the ones other clients wait for.
+    let just_sent: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM emails WHERE to_addr = ? AND body LIKE '%/verify/%' AND created_at > datetime('now', '-5 minutes'))",
+    )
+    .bind(&user.email)
+    .fetch_one(&app.db)
+    .await?;
+    // With a change of address under way the link belongs to the new address: a new one to
+    // this address would end the change without a word. The profile shows what is pending.
+    let changing: bool = sqlx::query_scalar("SELECT pending_email != '' FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+    if changing {
+        return redirect("/profile");
+    }
+    if !just_sent && auth::must_verify(&app, &user).await? {
         auth::send_verification(&app, user.id).await?;
     }
     redirect("/dashboard")

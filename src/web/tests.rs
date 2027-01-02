@@ -1758,3 +1758,21 @@ async fn an_address_change_needs_the_account_itself() {
     let email: String = sqlx::query_scalar("SELECT email FROM users").fetch_one(&app.db).await.unwrap();
     assert_eq!(email, "kin@x.de");
 }
+
+#[tokio::test]
+async fn the_confirmation_mail_is_not_sent_over_and_over() {
+    let app = crate::test_app().await;
+    sqlx::query("INSERT INTO settings VALUES ('smtp_url', 'smtp://localhost'), ('mail_from', 'a@b.c')").execute(&app.db).await.unwrap();
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=victim%40x.de&password=supersecret1").await;
+    for _ in 0..5 {
+        assert_eq!(kim.post("/verify", "").await, "/dashboard");
+    }
+    let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE to_addr = 'victim@x.de'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(mails, 1, "the welcome mail, and no more within five minutes");
+    // Later it works again.
+    sqlx::query("UPDATE emails SET created_at = datetime('now', '-6 minutes')").execute(&app.db).await.unwrap();
+    kim.post("/verify", "").await;
+    let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE to_addr = 'victim@x.de'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(mails, 2);
+}

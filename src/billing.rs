@@ -728,7 +728,11 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
             })
             .collect();
         let mut tx = app.tx().await?;
-        let invoice_id = insert_invoice(&mut tx, app, &s, user_id, &lang, next_due, &items).await?;
+        // A term that began in the past (the client paid the one before late, the team released a
+        // hold, an import) is not written as overdue already: the client would be suspended again
+        // within the hour, for an invoice they had no day to pay. It falls due today instead.
+        let pay_by = next_due.as_str().max(today);
+        let invoice_id = insert_invoice(&mut tx, app, &s, user_id, &lang, pay_by, &items).await?;
         tx.commit().await?;
         if items.iter().map(|i| i.amount_cents).sum::<i64>() == 0 {
             // A service the admin made free: nobody can pay zero, so it counts as paid (and is
@@ -1055,6 +1059,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paying_late_does_not_suspend_again_at_once() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap(); // paid up to 02-01
+        run(&app, "2026-03-20").await.unwrap(); // the renewal for 02-01, written late
+        let renewal = count(&app, "SELECT max(id) FROM invoices").await;
+        sqlx::query("UPDATE services SET status = 'suspended'").execute(&app.db).await.unwrap();
+        mark_paid(&app, renewal, "bank", None).await.unwrap(); // next term began 03-01: in the past
+        assert_eq!(service(&app).await.0, "active");
+        run(&app, "2026-03-20").await.unwrap();
+        let due: String = sqlx::query_scalar("SELECT due_date FROM invoices ORDER BY id DESC LIMIT 1").fetch_one(&app.db).await.unwrap();
+        assert_eq!((service(&app).await.0.as_str(), due.as_str()), ("active", "2026-03-20"), "a day to pay, not suspended with the invoice");
+        assert_eq!(count(&app, "SELECT coalesce(sum(reminders), 0) FROM invoices WHERE status = 'unpaid'").await, 0);
+    }
+
+    #[tokio::test]
     async fn direct_debit_invoices_are_not_chased() {
         let app = app_with_client().await;
         let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();
@@ -1070,9 +1090,9 @@ mod tests {
         sqlx::query("UPDATE mandates SET revoked_at = datetime('now')").execute(&app.db).await.unwrap();
         run(&app, "2026-03-20").await.unwrap();
         assert_eq!((service(&app).await.0.as_str(), chased().await), ("active", 0));
-        // The debit came back: now it is an ordinary overdue invoice.
+        // The debit came back: now it is an ordinary overdue invoice (it fell due on the day it was written).
         sqlx::query("UPDATE invoices SET sepa_file_id = 0 WHERE status = 'unpaid'").execute(&app.db).await.unwrap();
-        run(&app, "2026-03-20").await.unwrap();
+        run(&app, "2026-04-20").await.unwrap();
         assert_eq!(service(&app).await.0, "suspended");
         assert!(chased().await > 0);
     }

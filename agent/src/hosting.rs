@@ -670,11 +670,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             let password = password()?;
             sys.run("chpasswd", &[], &format!("{user}:{password}\n")).context("setting the password")?;
             let public = format!("{}/public", acct.home);
-            sys.run("mkdir", &["-p", &public], "")?;
-            let index = format!("{public}/index.html");
-            if sys.read(&index).is_none() && sys.read(&format!("{public}/index.php")).is_none() {
-                sys.write(&index, &format!("<!doctype html><meta charset=\"utf-8\"><title>{domain}</title><h1>{domain}</h1><p>A new website is coming soon.</p>\n"))?;
-            }
+            // As the account itself: on a repeated create the home directory is the client's
+            // already, and root must not create or write where a link of theirs may point.
+            let first_page = "mkdir -p \"$1\" && cd \"$1\" && { [ -e index.html ] || [ -e index.php ] || cat > index.html; }";
+            let page = format!("<!doctype html><meta charset=\"utf-8\"><title>{domain}</title><h1>{domain}</h1><p>A new website is coming soon.</p>\n");
+            sys.run("runuser", &["-u", user, "--", "sh", "-c", first_page, "sh", &public], &page)?;
             sys.run("chown", &["-R", &format!("{user}:{user}"), &acct.home], "")?;
             sys.run("chmod", &["750", &acct.home], "")?;
             // nginx may read this account's files through its group; other accounts may not.
@@ -1107,7 +1107,7 @@ pub mod tests {
                 "groupadd --force webnoobs",
                 "useradd --create-home --home-dir /var/www/wn7 --shell /usr/sbin/nologin --groups webnoobs wn7",
                 "chpasswd ",
-                "mkdir -p /var/www/wn7/public",
+                "runuser -u wn7 -- sh -c mkdir -p \"$1\" && cd \"$1\" && { [ -e index.html ] || [ -e index.php ] || cat > index.html; } sh /var/www/wn7/public",
                 "chown -R wn7:wn7 /var/www/wn7",
                 "chmod 750 /var/www/wn7",
                 "usermod --append --groups wn7 www-data",
@@ -1127,7 +1127,7 @@ pub mod tests {
         let pool = &sys.files[POOL];
         assert!(pool.contains("user = wn7") && pool.contains("open_basedir] = /var/www/wn7:/tmp"));
         assert!(pool.contains("php_admin_value[error_log] = /var/www/wn7/php-error.log\n"));
-        assert!(sys.files.contains_key("/var/www/wn7/public/index.html"));
+        assert!(sys.log.iter().any(|l| l.starts_with("runuser -u wn7 -- sh -c mkdir -p") && l.ends_with("/var/www/wn7/public")), "the first page is written as the account");
 
         // Repeating create is harmless: no second useradd.
         sys.log.clear();

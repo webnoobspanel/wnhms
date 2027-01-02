@@ -807,6 +807,10 @@ async fn full_journey() {
     assert!(service.contains("Web XS (5,00"), "{service}");
     assert_eq!(stranger.send("POST", "/services/1/plan", &format!("product_id={xs}"), None).await.status, StatusCode::NOT_FOUND);
     assert_eq!(client.send("POST", "/services/1/plan", "product_id=999", None).await.status, StatusCode::BAD_REQUEST);
+    let paid_plan: i64 = sqlx::query_scalar("SELECT product_id FROM services WHERE id = 1").fetch_one(&app.db).await.unwrap();
+    assert_eq!(client.post("/services/1/plan", &format!("product_id={xs}")).await, "/services/1");
+    // Back to the plan this term was paid at costs nothing: it is not billed a second time.
+    assert_eq!(client.post("/services/1/plan", &format!("product_id={paid_plan}")).await, "/services/1");
     assert_eq!(client.post("/services/1/plan", &format!("product_id={xs}")).await, "/services/1");
     assert!(client.page("/services/1").await.contains("<h1>Web XS"));
 

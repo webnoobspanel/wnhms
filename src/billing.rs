@@ -735,10 +735,14 @@ async fn apply_plan(app: &App, service_id: i64, product_id: i64, actor: Option<i
 
 async fn apply_plan_now(app: &App, service_id: i64, product_id: i64, actor: Option<i64>) -> Result<()> {
     let old: (i64, i64) = sqlx::query_as("SELECT product_id, price_cents FROM services WHERE id = ?").bind(service_id).fetch_one(&app.db).await?;
-    // The booked options move along at their prices.
+    // The booked options move along at their prices. The highest plan price of the running term
+    // is kept (an UPDATE reads the row as it was): that one is paid, whatever the plan is now.
     sqlx::query(
         "UPDATE services SET product_id = ?1, price_cents = (SELECT price_cents FROM products WHERE id = ?1)
-            + (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(services.options)) WHERE id = ?2",
+            + (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(services.options)),
+            term_price_cents = max(price_cents - (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(services.options)),
+                CASE WHEN term_price_due = coalesce(next_due, '') THEN term_price_cents ELSE 0 END),
+            term_price_due = coalesce(next_due, '') WHERE id = ?2",
     )
         .bind(product_id)
         .bind(service_id)
@@ -798,9 +802,10 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
     // Share of the paid period that is still ahead, in whole days.
     let (user_id, old_name, old_price, next_due, days_left, days_total): (i64, String, i64, String, i64, i64) = sqlx::query_as(
         "SELECT s.user_id, p.name,
-                s.price_cents - (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(s.options)), s.next_due,
+                max(s.price_cents - (SELECT coalesce(sum(json_extract(value, '$.price')), 0) FROM json_each(s.options)),
+                    CASE WHEN s.term_price_due = s.next_due THEN s.term_price_cents ELSE 0 END), s.next_due,
                 max(0, CAST(julianday(s.next_due) - julianday(?1) AS INTEGER)),
-                CAST(julianday(s.next_due) - julianday(date(s.next_due, CASE p.cycle WHEN 'yearly' THEN '-1 year' WHEN 'half-yearly' THEN '-6 months' WHEN 'quarterly' THEN '-3 months' ELSE '-1 month' END)) AS INTEGER)
+                CAST(julianday(s.next_due) - julianday(date(s.next_due, CASE p.cycle WHEN 'yearly' THEN '-1 year' WHEN 'half-yearly' THEN '-6 months' WHEN 'quarterly' THEN '-3 months' ELSE '-1 month' END, 'floor')) AS INTEGER)
          FROM services s JOIN products p ON p.id = s.product_id WHERE s.id = ?2",
     )
     .bind(today)

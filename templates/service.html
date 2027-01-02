@@ -32,7 +32,7 @@
 <h2>{{ _("Change plan") }}</h2>
 <form class="stack" method="post" action="/services/{{ service.id }}/plan">
   <label>{{ _("New plan") }}
-    <select name="product_id">{% for id, name, price in plans %}<option value="{{ id }}">{{ name }} ({{ price|money }})</option>{% endfor %}</select>
+    <select name="product_id" required><option value="" disabled selected>{{ _("Please choose") }}</option>{% for id, name, price in plans %}<option value="{{ id }}">{{ name }} ({{ price|money }})</option>{% endfor %}</select>
   </label>
   <button class="quiet">{{ _("Change plan") }}</button>
 </form>

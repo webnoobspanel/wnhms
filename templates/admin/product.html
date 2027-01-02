@@ -12,7 +12,7 @@
 <table>
   {% for id, name, cents, active in options %}
   <tr><td>{{ name }} <span class="muted">#{{ id }}</span></td><td class="num">{{ cents|money }}</td>
-    <td><form class="inline" method="post" action="/admin/products/{{ product.id }}/options/{{ id }}/toggle"><button class="quiet">{{ _("Switch off") if active else _("Switch on") }}</button></form></td></tr>
+    <td><form class="inline" method="post" action="/admin/products/{{ product.id }}/options/{{ id }}/toggle">{% if not active %}<input type="hidden" name="on" value="1">{% endif %}<button class="quiet">{{ _("Switch off") if active else _("Switch on") }}</button></form></td></tr>
   {% endfor %}
 </table>
 {% endif %}

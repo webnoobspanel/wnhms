@@ -505,7 +505,11 @@ async fn full_journey() {
     assert!(unknown.status == StatusCode::BAD_REQUEST && unknown.body.contains("nicht gültig"));
     admin.post("/admin/promos/HALLO10/toggle", "").await;
     assert_eq!(client.send("POST", "/order/1", "promo=hallo10", None).await.status, StatusCode::BAD_REQUEST, "switched off");
+    // The button sets what it says: "Switch off" a second time (a page left open) leaves it off.
     admin.post("/admin/promos/HALLO10/toggle", "").await;
+    assert_eq!(client.send("POST", "/order/1", "promo=hallo10", None).await.status, StatusCode::BAD_REQUEST, "still off");
+    assert!(admin.page("/admin/promos").await.contains("name=\"on\""));
+    admin.post("/admin/promos/HALLO10/toggle", "on=1").await;
 
     // Refund: a paid invoice gets its cancellation document too and drops out of the income.
     assert_eq!(client.status("POST", "/admin/invoices/4/refund").await, StatusCode::FORBIDDEN);
@@ -981,7 +985,7 @@ async fn full_journey() {
     assert!(admin.page("/admin/cancellations").await.contains("<strong>Widerruf</strong>"));
     let list = admin.page("/admin/cancellations").await;
     assert!(list.contains("Web S example.org") && list.contains("/admin/clients/2"), "{list}");
-    admin.post("/admin/cancellations/1/done", "").await;
+    admin.post("/admin/cancellations/1/done", "on=1").await;
     assert!(admin.page("/admin/cancellations").await.contains("Wieder öffnen"));
     assert_eq!(client.send("GET", "/admin/cancellations", "", None).await.status, StatusCode::FORBIDDEN);
 

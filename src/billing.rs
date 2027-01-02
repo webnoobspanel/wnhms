@@ -604,6 +604,7 @@ pub async fn refund_invoice(app: &App, invoice_id: i64, actor: Option<i64>) -> R
 
 async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> Result<()> {
     let s = settings::load(&app.db).await?;
+    let mut half_made: Vec<i64> = vec![];
     let mut tx = app.tx().await?;
     let user_id: Option<i64> =
         sqlx::query_scalar("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = ? AND cancels IS NULL RETURNING user_id")
@@ -650,12 +651,21 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
             refund => from == "paid",
         };
         mail::send(&mut *tx, app, &s, To::User(user_id), &lang, "invoice_cancelled", ctx).await?;
-        // Pending services have nothing provisioned, so no module call is needed.
+        // Pending and never paid: nothing was provisioned, so no module call is needed.
+        // Pending although paid: setting it up was tried and may have got half-way (an account
+        // without its database, say). Those go through the module below, which cleans up.
+        if from == "paid" {
+            half_made = sqlx::query_scalar("SELECT id FROM services WHERE status = 'pending' AND id IN (SELECT service_id FROM invoice_items WHERE invoice_id = ?)")
+                .bind(invoice_id)
+                .fetch_all(&mut *tx)
+                .await?;
+        }
         sqlx::query(
-            "UPDATE services SET status = 'cancelled' WHERE status = 'pending'
-             AND id IN (SELECT service_id FROM invoice_items WHERE invoice_id = ?)",
+            "UPDATE services SET status = 'cancelled' WHERE status = 'pending' AND ?2 != 'paid'
+             AND id IN (SELECT service_id FROM invoice_items WHERE invoice_id = ?1)",
         )
         .bind(invoice_id)
+        .bind(from)
         .execute(&mut *tx)
         .await?;
         // An invoice nobody paid gives its billing periods back: a service that keeps running is
@@ -669,6 +679,15 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
         crate::log(&mut *tx, actor, &line).await?;
     }
     tx.commit().await?;
+    for service_id in half_made {
+        if let Err(e) = service_action(app, service_id, Action::Terminate, actor).await {
+            // The order is over either way; what is left on the server is for the team to remove.
+            let note = logf("Service #{} ended with its refunded invoice, but its module could not clean up ({}). Look for leftovers on the server.", &[&service_id.to_string(), &format!("{e:#}")]);
+            eprintln!("{note}");
+            crate::log(&app.db, actor, &note).await?;
+            sqlx::query("UPDATE services SET status = 'cancelled' WHERE id = ? AND status = 'pending'").bind(service_id).execute(&app.db).await?;
+        }
+    }
     Ok(())
 }
 
@@ -1052,6 +1071,23 @@ mod tests {
 
         mark_paid(&app, 2, "bank", None).await.unwrap();
         assert_eq!(service(&app).await, ("active".into(), Some("2026-03-28".into())));
+    }
+
+    #[tokio::test]
+    async fn a_refund_cleans_up_a_service_that_was_being_set_up() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        // Setting it up failed half-way: paid, still pending.
+        sqlx::query("UPDATE services SET status = 'pending'").execute(&app.db).await.unwrap();
+        refund_invoice(&app, first, None).await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
+        assert_eq!(count(&app, "SELECT count(*) FROM activity WHERE text LIKE 'Service #1 (manual): terminate'").await, 1, "the module was asked to clean up");
+        // An order nobody paid was never set up: no module call.
+        let second = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        cancel_invoice(&app, second, None).await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM activity WHERE text LIKE 'Service #2 (manual): terminate'").await, 0);
+        assert_eq!(count(&app, "SELECT count(*) FROM services WHERE status = 'cancelled'").await, 2);
     }
 
     #[tokio::test]

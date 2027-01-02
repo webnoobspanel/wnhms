@@ -189,7 +189,8 @@ expect "it is gone" "$(mariadb -N -e "SHOW DATABASES LIKE 'wn7\\_shop'" | wc -l)
 # The backup still holds that database's dump: restoring it brings back the rest and skips the dump.
 mariadb wn7 -e "UPDATE t SET v = 'v3'"
 CA=restore-backup; CI=$BACKUP; DATA="{\"Database password\":\"$NEWPW\"}"
-expect "restore after a database was removed" "$(call custom 7 example.org)" "200"
+# (The status is the last thing in the answer; an error text may hold "200" anywhere.)
+case "$(call custom 7 example.org)" in *200) echo "ok: restore after a database was removed" ;; *) fail "a restore stopped at the dump of a database that was removed" ;; esac
 DATA=
 expect "the main database is restored" "$(mariadb -N wn7 -e 'SELECT v FROM t')" "v1"
 expect "the removed database stays removed" "$(mariadb -N -e "SHOW DATABASES LIKE 'wn7\\_shop'" | wc -l)" "0"

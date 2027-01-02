@@ -88,15 +88,21 @@ expect "a domain that points elsewhere is refused" "$(call custom 7 example.org)
 expect "and is not served" "$(plain nodns.example.com /; cat /tmp/out)" "nginx"
 
 runuser -u wn7 -- setsid sleep 600 >/dev/null 2>&1 &
+# And a program that keeps starting its successor: each one lives for a moment only.
+printf '#!/bin/sh\nsetsid sh "$0" >/dev/null 2>&1 &\nsleep 0.01\n' > /var/www/wn7/chain.sh; chown wn7: /var/www/wn7/chain.sh
+runuser -u wn7 -- setsid sh /var/www/wn7/chain.sh >/dev/null 2>&1 &
 sleep 1
 pgrep -u wn7 sleep >/dev/null || fail "the test's own process did not start"
 expect "suspend" "$(call suspend 7 example.org)" "200"
 expect "suspended site answers 503" "$(site example.org /)" "503"
-pgrep -u wn7 >/dev/null && fail "a suspended account still has processes running: $(pgrep -u wn7 -a)"
+sleep 1
+pgrep -u wn7 >/dev/null && fail "a suspended account still has processes running: $(pgrep -u wn7 -a | head -3)"
 echo "ok: suspension ends what the account left running"
 # An action of the client that arrives after the suspension must not bring the site back.
 CA=add-domain; CI=late.example.com
 expect "a suspended account takes no client actions" "$(call custom 7 example.org)" "suspended"
+CA=set-cron; CI='* * * * * true'
+expect "nor a scheduled task" "$(call custom 7 example.org)" "suspended"
 expect "and stays suspended" "$(site example.org /)" "503"
 expect "suspended database is locked" "$(db wn7 "$DBPW" wn7)" "db-denied"
 expect "other account unaffected" "$(site other.org /)" "200"

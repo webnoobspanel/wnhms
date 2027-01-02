@@ -68,6 +68,13 @@ pub fn bad(msg: impl Into<String>) -> Error {
     Error::Bad(msg.into())
 }
 
+/// What is printed on every invoice besides the name: one line each (the address a few), and no
+/// novel. The same for the profile form, the API and the import.
+pub fn details_ok(company: &str, address: &str, vat_id: &str) -> bool {
+    let one_line = |text: &str, max: usize| text.chars().count() <= max && !text.chars().any(char::is_control);
+    one_line(company, 200) && one_line(vat_id, 30) && address.chars().count() <= 500 && address.lines().count() <= 8 && !address.chars().any(|c| c.is_control() && c != '\n' && c != '\r')
+}
+
 /// A person's name as typed and trimmed: something, on one line, of a length that fits a letterhead.
 /// Names go into mails, invoices and lists; line breaks and other control characters have no place there.
 pub fn name_ok(name: &str) -> bool {

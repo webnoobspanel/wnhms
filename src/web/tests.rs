@@ -617,6 +617,7 @@ async fn full_journey() {
         assert!(refused.status == StatusCode::BAD_REQUEST && refused.body.contains("one line"), "{name}");
     }
     assert_eq!(script.send("POST", "/api/v1/clients", &format!(r#"{{"name": "L", "email": "{}@x.de"}}"#, "l".repeat(250)), None).await.status, StatusCode::BAD_REQUEST, "an address longer than mail allows");
+    assert_eq!(script.send("POST", "/api/v1/clients", &format!(r#"{{"name": "V", "email": "v@x.de", "vat_id": "{}"}}"#, "1".repeat(31)), None).await.status, StatusCode::BAD_REQUEST, "as the profile form");
     assert!(matches!(crate::auth::check_login(&app, "ada@x.de", "api", "").await.unwrap(), crate::auth::Login::Wrong));
     let too_much = script.send("POST", "/api/v1/invoices/5/refund-part", r#"{"cents": 1191, "reason": "Outage"}"#, None).await;
     assert!(too_much.status == StatusCode::BAD_REQUEST && too_much.body.contains("error"), "{}", too_much.body);

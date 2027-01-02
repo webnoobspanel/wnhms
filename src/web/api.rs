@@ -261,6 +261,9 @@ async fn new_client(State(app): State<App>, Token(user): Token, Json(form): Json
     if name.chars().count() > 100 || name.chars().any(char::is_control) {
         return Err(super::bad("the name must be one line of at most 100 characters").into());
     }
+    if !super::details_ok(form.company.trim(), form.address.trim(), form.vat_id.trim()) {
+        return Err(super::bad("company, address or VAT ID are too long or have characters that are not allowed").into());
+    }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| super::bad("the country must be a two-letter code such as AT"))?;
     if !form.lang.is_empty() && !crate::i18n::supported(&form.lang) {
         return Err(super::bad("unknown language").into());

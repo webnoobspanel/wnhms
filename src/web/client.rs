@@ -1106,11 +1106,9 @@ async fn profile_save(State(app): State<App>, user: User, Form(form): Form<Profi
         return Err(bad(tr("The name must not be empty.")));
     }
     // These lines are printed on every invoice: one line each (the address a few), and no novel.
-    let one_line = |text: &str, max: usize| text.chars().count() <= max && !text.chars().any(char::is_control);
     let address = form.address.trim();
-    if !one_line(form.company.trim(), 200) || !one_line(form.vat_id.trim(), 30) || !one_line(form.buyer_reference.trim(), 200)
-        || address.chars().count() > 500 || address.lines().count() > 8 || address.chars().any(|c| c.is_control() && c != '\n' && c != '\r')
-    {
+    let reference = form.buyer_reference.trim();
+    if !super::details_ok(form.company.trim(), address, form.vat_id.trim()) || reference.chars().count() > 200 || reference.chars().any(char::is_control) {
         return Err(bad(tr("Company, address or tax details are too long or have characters that are not allowed.")));
     }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;

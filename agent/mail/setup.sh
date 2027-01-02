@@ -11,6 +11,15 @@ mkdir -p "$D/private"
 chgrp dovecot "$D/private"
 chmod 750 "$D/private"
 for f in private/passwd users mailboxes domains forwards; do [ -e "$D/$f" ] || : > "$D/$f"; done
+# Who has which address and where mail is forwarded to is nobody's business on a server full of
+# hosting accounts: Postfix reads its three tables, Dovecot the list of mailboxes, and that is all.
+# (The agent rewrites the files in place, and postmap gives its .db files the same owner and mode.)
+chgrp postfix "$D/mailboxes" "$D/domains" "$D/forwards"
+chgrp dovecot "$D/users"
+chmod 640 "$D/mailboxes" "$D/domains" "$D/forwards" "$D/users"
+# On a server set up before: postmap keeps the owner and mode of a .db file that exists, so the
+# old world-readable ones go first.
+rm -f "$D/mailboxes.db" "$D/domains.db" "$D/forwards.db"
 postmap "$D/mailboxes" "$D/domains" "$D/forwards"
 
 # Port 25: take mail for the mailboxes' domains, refuse addresses that do not exist, store through Dovecot.

@@ -189,10 +189,13 @@ pub fn suspend(sys: &mut impl System, cfg: &Config, user: &str, suspended: bool)
     let (boxes, _) = load(sys, cfg, user);
     // Also when the account's file says so already: a first try may have written it and then
     // failed to tell the mail servers, and they would go on with the old tables.
-    if cfg.mail_dir.is_empty() || boxes.is_empty() {
+    if cfg.mail_dir.is_empty() {
         return Ok(());
     }
-    store(sys, cfg, user, &boxes, suspended)?;
+    if !boxes.is_empty() {
+        store(sys, cfg, user, &boxes, suspended)?;
+    }
+    // Also without a mailbox left: one removed a minute ago may still have its session open.
     if suspended {
         end_sending(sys);
     }

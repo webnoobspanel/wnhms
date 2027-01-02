@@ -1792,7 +1792,9 @@ async fn clients_top_up_their_credit() {
         assert_eq!(kim.send("POST", "/credit/topup", &format!("amount={wrong}"), None).await.status, StatusCode::BAD_REQUEST, "{wrong}");
     }
     assert_eq!(kim.post("/credit/topup", "amount=20").await, "/invoices/1");
-    assert_eq!(kim.post("/credit/topup", "amount=50").await, "/invoices/1", "one open request at a time");
+    assert_eq!(kim.post("/credit/topup", "amount=20").await, "/invoices/1", "one open request at a time");
+    let other = kim.send("POST", "/credit/topup", "amount=50", None).await;
+    assert!(other.status == StatusCode::BAD_REQUEST && other.body.contains("offene Aufladung \u{fc}ber einen anderen Betrag"), "{}", other.body);
     let page = kim.page("/invoices/1").await;
     assert!(page.contains("Guthabenaufladung RE-00001") && page.contains("20,00 €") && page.contains("keine Rechnung") && !page.contains("Umsatzsteuer 19"), "{page}");
     assert!(!page.contains("/invoices/1/xml"));

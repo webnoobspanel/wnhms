@@ -545,7 +545,15 @@ async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> P
         bad(trf("Please enter an amount between {} and {}.", &[&i18n::money(&lang, min), &i18n::money(&lang, billing::TOPUP_MAX_CENTS)]))
     })?;
     // One open request at a time: nobody needs a stack of them, and each one sends a mail.
-    let open: Option<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE user_id = ? AND topup AND status = 'unpaid'").bind(user.id).fetch_optional(&app.db).await?;
+    let open: Option<(i64, i64)> = sqlx::query_as("SELECT v.id, (SELECT sum(amount_cents) FROM invoice_items WHERE invoice_id = v.id) FROM invoices v WHERE v.user_id = ? AND v.topup AND v.status = 'unpaid'")
+        .bind(user.id)
+        .fetch_optional(&app.db)
+        .await?;
+    // Another amount than the open request: opening that one without a word reads as if the new amount had been taken.
+    if open.is_some_and(|(_, cents)| cents != amount) {
+        return Err(bad(tr("You already have an open top-up request over another amount. Pay that one, or withdraw it on its invoice page and ask again.")));
+    }
+    let open = open.map(|(id, _)| id);
     // Withdrawn ones count: asking and withdrawing in a loop would send mails (also to the second
     // invoice address, which nobody confirmed) and use up document numbers without end.
     let today: i64 = sqlx::query_scalar("SELECT count(*) FROM invoices WHERE user_id = ? AND topup AND cancels IS NULL AND created_at > datetime('now', 'localtime', '-1 day')")

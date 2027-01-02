@@ -49,6 +49,7 @@
  "We have received your withdrawal": "Dein Widerruf ist bei uns eingegangen",
  "We sent a link to {}. The new address counts once you open it.": "Wir haben einen Link an {} geschickt. Die neue Adresse gilt, sobald du ihn öffnest.",
  "Writes the cancellation document and tells the client. Send the money back yourself and end the services if they should stop.": "Erstellt die Stornorechnung und informiert den Kunden. Das Geld überweist du selbst zurück; Dienste beendest du, falls sie enden sollen.",
+ "You already have an open top-up request over another amount. Pay that one, or withdraw it on its invoice page and ask again.": "Es gibt bereits eine offene Aufladung über einen anderen Betrag. Bezahle diese, oder ziehe sie auf ihrer Rechnungsseite zurück und frage neu an.",
  "You can cancel here without logging in. We confirm receipt by email right away.": "Hier kannst du ohne Anmeldung kündigen. Den Eingang bestätigen wir sofort per E-Mail.",
  "You can print this page or save it as a PDF. A confirmation by email is on its way as well, unless several have gone to this address in the last hour.": "Du kannst diese Seite drucken oder als PDF speichern. Eine Bestätigung per E-Mail ist ebenfalls unterwegs, sofern an diese Adresse in der letzten Stunde nicht schon mehrere gegangen sind.",
  "You have asked for several top-ups today. Please try again tomorrow, or write to us.": "Du hast heute schon mehrere Aufladungen angefordert. Bitte versuch es morgen wieder oder schreib uns.",

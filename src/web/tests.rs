@@ -237,8 +237,11 @@ async fn full_journey() {
     admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=&address=").await;
     let resets = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM password_resets WHERE user_id = 2").fetch_one(&app.db).await.unwrap() };
     assert_eq!(resets().await, 1, "saving without a new address ends nothing");
+    sqlx::query("UPDATE users SET verify_hash = 'welcome' WHERE id = 2").execute(&app.db).await.unwrap();
     admin.post("/admin/clients/2", "name=Kim&email=kim2%40x.de&company=&address=").await;
     assert_eq!(resets().await, 0, "a corrected address ends the reset links that went to the old one");
+    let link: String = sqlx::query_scalar("SELECT verify_hash FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
+    assert_eq!(link, "", "and the welcome link that went there");
     admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=&address=").await;
     let taken = admin.send("POST", "/admin/clients/2", "name=Kim&email=eve%40x.de&company=&address=", None).await;
     assert_eq!(taken.status, StatusCode::BAD_REQUEST);

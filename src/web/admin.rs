@@ -548,7 +548,9 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
     };
     if before.is_some_and(|before| before != email) {
         sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(id).execute(&app.db).await?;
-        sqlx::query("UPDATE users SET pending_email = '', verify_hash = '' WHERE id = ? AND pending_email != ''").bind(id).execute(&app.db).await?;
+        // Also without a pending change: the welcome link went to the old (mistyped) address and
+        // would confirm the new one for whoever got that mail.
+        sqlx::query("UPDATE users SET pending_email = '', verify_hash = '' WHERE id = ?").bind(id).execute(&app.db).await?;
     }
     crate::log(&app.db, Some(user.id), &logf("Client #{} edited", &[&id.to_string()])).await?;
     redirect(&format!("/admin/clients/{id}"))

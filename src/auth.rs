@@ -316,12 +316,16 @@ pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
     if sqlx::query_scalar(BLOCKED).bind(user_id).fetch_one(&app.db).await? {
         return Ok(false);
     }
+    let (key, customer): (String, String) = sqlx::query_as("SELECT pay_gateway, pay_customer FROM users WHERE id = ?").bind(user_id).fetch_one(&app.db).await?;
+    // The payment provider not answering is said, not an "internal error"; nothing is changed yet.
+    if let Err(e) = forget_payment_method(app, &s, &key, &customer).await {
+        crate::log(&app.db, Some(user_id), &format!("Closing the account: the saved payment method could not be removed: {e:#}")).await?;
+        return Err(webnoobs_module::ForClient(crate::i18n::tr("The saved payment method could not be removed just now, so the account was not closed. Please try again later.")).into());
+    }
     // Only now that the account really goes: a refused closure must leave the top-up payable.
     for id in topups {
         crate::billing::cancel_invoice(app, id, None).await?;
     }
-    let (key, customer): (String, String) = sqlx::query_as("SELECT pay_gateway, pay_customer FROM users WHERE id = ?").bind(user_id).fetch_one(&app.db).await?;
-    forget_payment_method(app, &s, &key, &customer).await?;
     // It is gone there whether or not the closure goes through below: no charge is tried on it.
     sqlx::query("UPDATE users SET pay_gateway = '', pay_customer = '' WHERE id = ?").bind(user_id).execute(&app.db).await?;
     let mut tx = app.tx().await?;

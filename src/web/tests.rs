@@ -312,7 +312,18 @@ async fn full_journey() {
     sqlx::query("UPDATE services SET next_due = date('now', 'localtime', '-1 day') WHERE id = 1").execute(&app.db).await.unwrap();
     let late = client.send("POST", "/services/1/cancel", "", None).await;
     assert!(late.status == StatusCode::BAD_REQUEST && late.body.contains("Periode hat begonnen"), "{}", late.body);
+    let page = client.page("/services/1").await;
+    assert!(page.contains("Periode hat begonnen") && !page.contains("action=\"/services/1/cancel\""), "a sentence, not a button that is refused");
     sqlx::query("UPDATE services SET next_due = date('now', 'localtime', '+1 month') WHERE id = 1").execute(&app.db).await.unwrap();
+    // Nor while the bank is collecting the next term: it is paid for and will run.
+    // (The first invoice stands in for that renewal; it is put back as it was.)
+    let was: (String, Option<String>) = sqlx::query_as("SELECT v.status, i.period FROM invoices v JOIN invoice_items i ON i.invoice_id = v.id WHERE v.id = 1 AND i.service_id = 1").fetch_one(&app.db).await.unwrap();
+    sqlx::query("UPDATE invoice_items SET period = (SELECT next_due FROM services WHERE id = 1) WHERE invoice_id = 1 AND service_id = 1").execute(&app.db).await.unwrap();
+    sqlx::query("UPDATE invoices SET status = 'unpaid', sepa_file_id = 5 WHERE id = 1").execute(&app.db).await.unwrap();
+    let busy = client.send("POST", "/services/1/cancel", "", None).await;
+    assert!(busy.status == StatusCode::BAD_REQUEST && busy.body.contains("bereits per Lastschrift eingezogen"), "{}", busy.body);
+    sqlx::query("UPDATE invoices SET status = ?, sepa_file_id = NULL WHERE id = 1").bind(&was.0).execute(&app.db).await.unwrap();
+    sqlx::query("UPDATE invoice_items SET period = ? WHERE invoice_id = 1 AND service_id = 1").bind(&was.1).execute(&app.db).await.unwrap();
     client.post("/services/1/cancel", "").await;
     assert!(client.page("/services/1").await.contains("Gekündigt zum"));
     let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE event = 'service.cancel_requested'").fetch_one(&app.db).await.unwrap();

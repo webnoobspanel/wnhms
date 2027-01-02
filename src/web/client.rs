@@ -667,6 +667,18 @@ async fn service_cancel(State(app): State<App>, user: User, Path(id): Path<i64>,
     if form.withdraw.is_none() && !service.cancel_at_period_end && service.next_due.as_deref().is_some_and(|due| due <= today.as_str()) {
         return Err(bad(tr("The current term has begun and its invoice is still open. Once it is paid, you can cancel to the end of this term.")));
     }
+    // The bank is collecting the next term already: it is paid for and runs, so "cancelled to"
+    // the date before it would be a promise nobody keeps.
+    let collecting: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id JOIN services sv ON sv.id = i.service_id
+                        WHERE sv.id = ? AND i.period = sv.next_due AND v.status = 'unpaid' AND coalesce(v.sepa_file_id, 0) > 0)",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await?;
+    if form.withdraw.is_none() && collecting {
+        return Err(bad(tr("The next term is already being collected by direct debit. Once that has gone through, you can cancel to the end of that term.")));
+    }
     sqlx::query("UPDATE services SET cancel_at_period_end = ? WHERE id = ?")
         .bind(form.withdraw.is_none())
         .bind(id)
@@ -1267,7 +1279,11 @@ async fn account_close(State(app): State<App>, user: User, Form(form): Form<Clos
     if let Some(why) = auth::wrong_password(&app, user.id, &form.current, &hash).await? {
         return profile_page(&app, &user, &why).await;
     }
-    if !auth::close_account(&app, user.id).await? {
+    let closed = match auth::close_account(&app, user.id).await {
+        Err(e) => return Err(e.downcast_ref::<webnoobs_module::ForClient>().map(|m| bad(m.0.clone())).unwrap_or_else(|| e.into())),
+        Ok(closed) => closed,
+    };
+    if !closed {
         return profile_page(&app, &user, &tr("Your account cannot be closed yet: it still has running services, open invoices or credit. Cancel or settle those first, or write to us.")).await;
     }
     redirect("/")

@@ -99,13 +99,17 @@ pub enum Login {
 // shortcut: throttling is per email only, so an attacker can lock a known address out for 15 minutes
 // at a time; add per-IP limits at the reverse proxy.
 pub async fn check_login(app: &App, email: &str, password: &str, code: &str) -> Result<Login> {
-    let failures: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM login_failures WHERE email = ? AND at > datetime('now', ?)")
-            .bind(email)
-            .bind(FAILURE_WINDOW)
-            .fetch_one(&app.db)
-            .await?;
-    if failures >= MAX_FAILURES {
+    // The attempt is counted as a failure before the password is looked at, in one statement with
+    // the limit: attempts sent side by side would otherwise all pass a count made beforehand.
+    let counted = sqlx::query(
+        "INSERT INTO login_failures (email) SELECT ?1 WHERE (SELECT count(*) FROM login_failures WHERE email = ?1 AND at > datetime('now', ?2)) < ?3",
+    )
+    .bind(email)
+    .bind(FAILURE_WINDOW)
+    .bind(MAX_FAILURES)
+    .execute(&app.db)
+    .await?;
+    if counted.rows_affected() == 0 {
         return Ok(Login::Throttled);
     }
     let found: Option<(i64, String, String, i64)> =
@@ -115,25 +119,32 @@ pub async fn check_login(app: &App, email: &str, password: &str, code: &str) -> 
             .await?;
     let password_ok = found.as_ref().is_some_and(|(_, hash, ..)| verify_password(password, hash));
     match found {
-        Some((_, _, secret, _)) if password_ok && !secret.is_empty() && code.trim().is_empty() => Ok(Login::NeedCode),
+        Some((_, _, secret, _)) if password_ok && !secret.is_empty() && code.trim().is_empty() => {
+            // Right password, the code is asked for next: that was no failure.
+            sqlx::query("DELETE FROM login_failures WHERE rowid = ?").bind(counted.last_insert_rowid()).execute(&app.db).await?;
+            Ok(Login::NeedCode)
+        }
         Some((id, _, secret, last_step)) if password_ok => {
             if !secret.is_empty() {
                 let Some(step) = crate::totp::verify(&secret, code, now_unix()?, last_step as u64) else {
                     // Wrong codes count like wrong passwords, or the six digits could be guessed.
-                    sqlx::query("INSERT INTO login_failures (email) VALUES (?)").bind(email).execute(&app.db).await?;
                     return Ok(Login::NeedCode);
                 };
-                sqlx::query("UPDATE users SET totp_last_step = ? WHERE id = ?")
+                // Only if nobody has used this step meanwhile: the same code sent twice at the
+                // same moment would otherwise pass both times (both read the old step above).
+                let used = sqlx::query("UPDATE users SET totp_last_step = ?1 WHERE id = ?2 AND totp_last_step < ?1")
                     .bind(step as i64)
                     .bind(id)
                     .execute(&app.db)
                     .await?;
+                if used.rows_affected() == 0 {
+                    return Ok(Login::NeedCode);
+                }
             }
             sqlx::query("DELETE FROM login_failures WHERE email = ?").bind(email).execute(&app.db).await?;
             Ok(Login::Ok(id))
         }
         _ => {
-            sqlx::query("INSERT INTO login_failures (email) VALUES (?)").bind(email).execute(&app.db).await?;
             sqlx::query("DELETE FROM login_failures WHERE at < datetime('now', '-1 day')").execute(&app.db).await?;
             Ok(Login::Wrong)
         }
@@ -384,6 +395,14 @@ mod tests {
         }
         assert!(matches!(check_login(&app, "a@b.c", "old password", "").await.unwrap(), Login::Throttled));
         sqlx::query("DELETE FROM login_failures").execute(&app.db).await.unwrap();
+        // Guesses sent side by side get no more tries than guesses sent one after another.
+        let guesses: Vec<_> = (0..MAX_FAILURES * 4).map(|_| { let app = app.clone(); tokio::spawn(async move { check_login(&app, "a@b.c", "guess", "").await.unwrap() }) }).collect();
+        let mut looked_at = 0;
+        for guess in guesses {
+            looked_at += matches!(guess.await.unwrap(), Login::Wrong) as i64;
+        }
+        assert_eq!(looked_at, MAX_FAILURES);
+        sqlx::query("DELETE FROM login_failures").execute(&app.db).await.unwrap();
 
         request_reset(&app, "nobody@b.c").await.unwrap();
         request_reset(&app, "a@b.c").await.unwrap();
@@ -404,7 +423,9 @@ mod tests {
         assert!(matches!(login("000000".into()).await, Login::NeedCode));
         assert!(matches!(check_login(&app, "a@b.c", "wrong", "123456").await.unwrap(), Login::Wrong));
         let code = crate::totp::current("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", now_unix().unwrap());
-        assert!(matches!(login(code.clone()).await, Login::Ok(1)));
+        // The same code at the same moment from two places: one of them gets in.
+        let both = tokio::join!(tokio::spawn(login(code.clone())), tokio::spawn(login(code.clone())));
+        assert_eq!(matches!(both.0.unwrap(), Login::Ok(1)) as u8 + matches!(both.1.unwrap(), Login::Ok(1)) as u8, 1);
         assert!(matches!(login(code).await, Login::NeedCode), "replayed code");
     }
 }

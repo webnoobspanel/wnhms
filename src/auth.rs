@@ -99,6 +99,11 @@ pub enum Login {
 // shortcut: throttling is per email only, so an attacker can lock a known address out for 15 minutes
 // at a time; add per-IP limits at the reverse proxy.
 pub async fn check_login(app: &App, email: &str, password: &str, code: &str) -> Result<Login> {
+    // No address is longer than 254 characters. Failed attempts are stored under what was typed,
+    // so without this anyone could fill the database with megabytes per request.
+    if email.len() > 254 {
+        return Ok(Login::Wrong);
+    }
     let failures: i64 =
         sqlx::query_scalar("SELECT count(*) FROM login_failures WHERE email = ? AND at > datetime('now', ?)")
             .bind(email)
@@ -379,6 +384,9 @@ mod tests {
             .execute(&app.db).await.unwrap();
 
         assert!(matches!(check_login(&app, "A@B.C", "old password", "").await.unwrap(), Login::Ok(1)));
+        assert!(matches!(check_login(&app, &"a".repeat(255), "guess", "").await.unwrap(), Login::Wrong));
+        let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM login_failures").fetch_one(&app.db).await.unwrap();
+        assert_eq!(stored, 0, "an overlong address is not stored");
         for _ in 0..MAX_FAILURES {
             assert!(matches!(check_login(&app, "a@b.c", "guess", "").await.unwrap(), Login::Wrong));
         }

@@ -202,6 +202,9 @@ async fn full_journey() {
     assert!(settings.contains("Acme Hosting") && settings.contains("IBAN DE00"));
     assert!(!settings.contains("topsecret"));
     assert_eq!(admin.send("POST", "/admin/settings", "tax_rate=viel", None).await.status, StatusCode::BAD_REQUEST);
+    for wrong in ["terminate_days=30+Tage", "topup_min=f%C3%BCnf", "admin_email=a%40x.de%2C+b%40x.de"] {
+        assert_eq!(admin.send("POST", "/admin/settings", wrong, None).await.status, StatusCode::BAD_REQUEST, "{wrong}");
+    }
     // A theme changes what it overrides (here the page frame and one style sheet), the rest stays.
     assert!(!admin.page("/admin").await.contains("theme.css") && admin.status("GET", "/static/theme.css").await == StatusCode::NOT_FOUND);
     assert!(admin.page("/admin/settings").await.contains("<option >forest</option>"));

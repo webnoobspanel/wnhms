@@ -246,9 +246,14 @@ async fn bank_book(State(app): State<App>, Admin(user): Admin, Form(form): Form<
         // One line pays one invoice.
         let hit = (0..lines.len()).find(|&n| !used[n] && pays(lines[n], &number, cents));
         if let Some(n) = hit {
-            used[n] = true;
             billing::mark_paid(&app, id, "bank", Some(user.id)).await?;
-            booked.push((id, number, cents));
+            // Paid another way since the list was read (from the credit an earlier line of this
+            // statement brought in, by card): this line's money is then not booked, and the
+            // line stays with the unmatched ones for the team to look at.
+            if sqlx::query_scalar("SELECT status = 'paid' AND gateway = 'bank' FROM invoices WHERE id = ?").bind(id).fetch_one(&app.db).await? {
+                used[n] = true;
+                booked.push((id, number, cents));
+            }
         }
     }
     let unmatched: Vec<&str> = lines.iter().zip(&used).filter(|(_, used)| !**used).map(|(line, _)| *line).collect();
@@ -1322,6 +1327,19 @@ async fn settings_save(State(app): State<App>, Admin(user): Admin, Form(form): F
     // A mistyped account would switch direct debit off without a word.
     if form.get("sepa_iban").is_some_and(|iban| !iban.trim().is_empty() && crate::sepa::iban(iban).is_none()) {
         return Err(bad(tr("The IBAN of the account that collects is not valid. Please check it.")));
+    }
+    // "30 Tage" or "5 €" would be saved, shown back, and read as "off" without a word.
+    for (keys, money) in [(["terminate_days", "ticket_close_days", "mail_keep_days"].as_slice(), false), (["topup_min", "credit_low"].as_slice(), true)] {
+        for value in keys.iter().filter_map(|key| form.get(*key)).map(|value| value.trim()).filter(|value| !value.is_empty()) {
+            let fine = if money { parse_cents(value).is_some() } else { value.parse::<u32>().is_ok() };
+            if !fine {
+                return Err(bad(crate::i18n::trf("{} is not a number. Please enter the number alone, without a unit.", &[value])));
+            }
+        }
+    }
+    // One address: a list would make every mail to the team fail.
+    if form.get("admin_email").is_some_and(|to| !to.trim().is_empty() && to.trim().parse::<lettre::Address>().is_err()) {
+        return Err(bad(tr("The team's address is not one valid email address.")));
     }
     settings::save(&app.db, &form).await?;
     crate::i18n::set_theme(crate::theme_dir(settings::load(&app.db).await?["theme"].trim()));

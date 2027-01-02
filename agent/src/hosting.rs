@@ -329,6 +329,11 @@ impl Account<'_> {
             return Err(say("A scheduled task is five time fields and a command, like: */15 * * * * php public/cron.php (digits, * / , - in the time fields; no % in the command)", &[]));
         }
         let task = format!("{} {command}", times.join(" "));
+        // For root only, before the command is in it: commands carry tokens and passwords, and
+        // /etc/cron.d is readable by every account.
+        // A new file each time, never readable by others even while empty: an account that
+        // opened the file in such a moment would read the command through it later.
+        sys.run("install", &["-m", "600", "/dev/null", &file], "")?;
         sys.write(
             &file,
             &format!(

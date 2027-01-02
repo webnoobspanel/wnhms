@@ -105,7 +105,19 @@ CA=set-cron; CI='* * * * * touch public/cron-ran'
 expect "set a scheduled task" "$(call custom 7 example.org)" '"Scheduled task":"* * * * * touch public/cron-ran"'
 CI='* * * * * root id'
 call custom 8 other.org >/dev/null
+expect "the task file is for root's eyes only" "$(stat -c '%U %a' /etc/cron.d/webnoobs-wn8)" "root 600"
 grep -q ' wn8 cd /var/www/wn8 && root id' /etc/cron.d/webnoobs-wn8 || fail "a task must run as its account, whatever it says"
+# An account that had the file open while others could read it learns nothing from it later.
+chmod 644 /etc/cron.d/webnoobs-wn8
+runuser -u wn8 -- sh -c 'exec 3</etc/cron.d/webnoobs-wn8; sleep 3; cat <&3 >/tmp/cron-peek' &
+PEEK=$!
+sleep 1
+CI='* * * * * curl -H token-S3CRET https://example.org/'
+call custom 8 other.org >/dev/null
+wait $PEEK
+grep -q S3CRET /etc/cron.d/webnoobs-wn8 || fail "the new task was not stored"
+grep -q S3CRET /tmp/cron-peek && fail "an account read a task's command through a file it had opened before"
+echo "ok: a task file opened earlier shows nothing new"
 CI='@reboot touch /tmp/x'
 expect "a task that is no schedule is refused" "$(call custom 7 example.org)" "five time fields"
 
@@ -184,6 +196,11 @@ expect "and arrives where it points" "$(arrived /var/www/wn8/mail/other.org/post
 CA=remove-mailbox; CI=sales@example.org
 expect "remove the forwarding address" "$(call custom 7 example.org)" "200"
 expect "then its mail is refused" "$(smtp 25 someone@elsewhere.test sales@example.org)" "exit 55"
+runuser -u wn7 -- sh -c 'echo "|/usr/bin/touch /var/www/wn7/ran-by-mail" > /var/www/wn7/.forward'
+sendmail wn7 < /tmp/mail.txt; sleep 3
+[ -e /var/www/wn7/ran-by-mail ] && fail "mail to the system user started a program from the account's .forward"
+echo "ok: a .forward in the account's home starts no program"
+rm -f /var/www/wn7/.forward
 CA=add-forward; CI='*@example.org post@other.org'
 expect "add a catch-all" "$(call custom 7 example.org)" '@example.org":"→ post@other.org"'
 expect "any address of the domain is taken now" "$(smtp 25 someone@elsewhere.test whoever@example.org)" "exit 0"

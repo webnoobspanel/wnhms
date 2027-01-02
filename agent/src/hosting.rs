@@ -385,6 +385,12 @@ impl Account<'_> {
             return Err(say("A scheduled task is five time fields and a command, like: */15 * * * * php public/cron.php (digits, * / , - in the time fields; no % in the command)", &[]));
         }
         let task = format!("{} {command}", times.join(" "));
+        // For root only, before the command is in it: commands carry tokens and passwords, and
+        // /etc/cron.d is readable by every account.
+        if sys.read(&file).is_none() {
+            sys.write(&file, "")?;
+        }
+        sys.run("chmod", &["600", &file], "")?;
         sys.write(
             &file,
             &format!(

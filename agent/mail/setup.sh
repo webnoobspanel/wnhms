@@ -16,6 +16,9 @@ postmap "$D/mailboxes" "$D/domains" "$D/forwards"
 # Port 25: take mail for the mailboxes' domains, refuse addresses that do not exist, store through Dovecot.
 postconf -e "virtual_mailbox_domains = hash:$D/domains" "virtual_mailbox_maps = hash:$D/mailboxes" "virtual_alias_maps = hash:$D/forwards" \
     "virtual_transport = lmtp:unix:private/dovecot-lmtp" "smtpd_sasl_type = dovecot" "smtpd_sasl_path = private/auth"
+# A ~/.forward in an account's home must not start programs or write files when mail for the
+# system user arrives: that would run a client's code outside PHP and cron, suspended or not.
+postconf -e "allow_mail_to_commands = alias" "allow_mail_to_files = alias"
 # Port 587: mailbox owners send from their mail programs. Encrypted, logged in, and only under
 # their own address.
 postconf -M "submission/inet=submission inet n - y - - smtpd"

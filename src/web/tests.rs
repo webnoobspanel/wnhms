@@ -514,6 +514,7 @@ async fn full_journey() {
     admin.post("/admin/invoices/4/refund", "").await;
     let refunded = client.page("/invoices/4").await;
     assert!(refunded.contains("Storniert durch") && refunded.contains("die Zahlung wird erstattet"));
+    assert!(!refunded.contains("storniert</span> am "), "the day of the payment is not the day of the cancellation");
     let received: i64 = sqlx::query_scalar("SELECT sum(total_cents) FROM invoices WHERE status = 'paid'").fetch_one(&app.db).await.unwrap();
     assert_eq!(received, 1190, "only invoice 1 still counts as paid");
 

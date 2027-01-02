@@ -27,7 +27,7 @@
   {% else %}
   {{ _("Date: {}", invoice.created_at[:10]|date) if invoice.topup else _("Invoice date: {}", invoice.created_at[:10]|date) }}<br>
   {{ _("Due on {}", invoice.due_date|date) }}<br>
-  {{ st(invoice.status) }}{% if invoice.paid_at %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
+  {{ st(invoice.status) }}{% if invoice.paid_at and invoice.status == "paid" %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
   {% if refs.cancelled_by %}<br>{{ _("Cancelled by") }} <a href="/invoices/{{ refs.cancelled_by }}">{{ refs.cancelled_by_number }}</a>{% if invoice.paid_at %} ({{ _("the payment is refunded") }}){% endif %}{% endif %}
   {% for c in refs.corrections %}<br>{{ _("Refunded in part by") }} <a href="/invoices/{{ c[0] }}">{{ c[1] }}</a> ({{ c[2]|money }}){% endfor %}
   {% endif %}

@@ -26,7 +26,7 @@ _
 # {{ _("Credit top-up {}", invoice.number) if invoice.topup else _("Invoice {}", invoice.number) }}
 . {{ _("Date: {}", invoice.created_at[:10]|date) if invoice.topup else _("Invoice date: {}", invoice.created_at[:10]|date) }}
 . {{ _("Due on {}", invoice.due_date|date) }}
-{% if invoice.status != "unpaid" %}. {{ invoice.status|label|capitalize }}{% if invoice.paid_at %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
+{% if invoice.status != "unpaid" %}. {{ invoice.status|label|capitalize }}{% if invoice.paid_at and invoice.status == "paid" %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
 {% endif %}
 {% if refs.cancelled_by %}. {{ _("Cancelled by") }} {{ refs.cancelled_by_number }}{% if invoice.paid_at %} ({{ _("the payment is refunded") }}){% endif %}
 {% endif %}

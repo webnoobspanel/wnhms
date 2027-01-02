@@ -475,6 +475,13 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
 
 /// Moves a service to another product and tells its module. If the module refuses, nothing changes.
 async fn apply_plan(app: &App, service_id: i64, product_id: i64, actor: Option<i64>) -> Result<()> {
+    // As a whole: dropped between the module's refusal and the step back, the service would
+    // keep a plan and a price the server never got.
+    let app = app.clone();
+    finish(async move { apply_plan_now(&app, service_id, product_id, actor).await }).await
+}
+
+async fn apply_plan_now(app: &App, service_id: i64, product_id: i64, actor: Option<i64>) -> Result<()> {
     let old: (i64, i64) = sqlx::query_as("SELECT product_id, price_cents FROM services WHERE id = ?").bind(service_id).fetch_one(&app.db).await?;
     // The booked options move along at their prices.
     sqlx::query(

@@ -232,6 +232,16 @@ async fn full_journey() {
     assert_eq!(admin.post("/admin/clients/2/order", "product_id=2&label=example.org").await, "/invoices/4");
     let invoice = client.page("/invoices/4").await;
     assert!(invoice.contains("Domain .de – example.org") && invoice.contains("Einrichtungsgebühr"));
+    // A reset link asked for before the admin corrects the address must not work afterwards.
+    sqlx::query("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ('h', 2, datetime('now', '+1 hour'))").execute(&app.db).await.unwrap();
+    admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=&address=").await;
+    let resets = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM password_resets WHERE user_id = 2").fetch_one(&app.db).await.unwrap() };
+    assert_eq!(resets().await, 1, "saving without a new address ends nothing");
+    sqlx::query("UPDATE users SET verify_hash = 'welcome' WHERE id = 2").execute(&app.db).await.unwrap();
+    admin.post("/admin/clients/2", "name=Kim&email=kim2%40x.de&company=&address=").await;
+    assert_eq!(resets().await, 0, "a corrected address ends the reset links that went to the old one");
+    let link: String = sqlx::query_scalar("SELECT verify_hash FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
+    assert_eq!(link, "", "and the welcome link that went there");
     admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=&address=").await;
     let taken = admin.send("POST", "/admin/clients/2", "name=Kim&email=eve%40x.de&company=&address=", None).await;
     assert_eq!(taken.status, StatusCode::BAD_REQUEST);
@@ -281,7 +291,10 @@ async fn full_journey() {
     assert!(csv.contains("-49,00;\"storniert\";\"\";\"\";\"RE-00002\""), "{csv}");
     assert_eq!(client.status("GET", &format!("/admin/reports/{month}.csv")).await, StatusCode::FORBIDDEN);
     assert_eq!(super::admin::csv_cell("=1+1 \"x\""), "\"'=1+1 \"\"x\"\"\"");
+    // What a module keeps under a "_" key is not the client's to read, in the export either.
+    sqlx::query("UPDATE services SET data = '{\"Login\":\"kim\",\"_internal\":\"s3cret-id\"}' WHERE id = 1").execute(&app.db).await.unwrap();
     let export: serde_json::Value = serde_json::from_str(&client.page("/profile/export").await).unwrap();
+    assert!(export["services"].to_string().contains("kim") && !export.to_string().contains("s3cret-id"), "{}", export["services"]);
     assert_eq!(export["profile"]["email"], "kim@x.de");
     assert_eq!(export["invoices"].as_array().unwrap().len(), 6);
     assert!(export["my_ticket_messages"].to_string().contains("Geht nicht") && !export.to_string().contains("Schon erledigt"));

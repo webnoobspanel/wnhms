@@ -729,6 +729,13 @@ async fn export(State(app): State<App>, user: User) -> Page {
     .bind(user.id)
     .fetch_all(&app.db)
     .await?;
+    // What a module keeps under "_" keys is its own (the service page hides it too).
+    for service in &mut services {
+        if let Ok(mut stored) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&service.data) {
+            stored.retain(|key, _| !key.starts_with('_'));
+            service.data = serde_json::Value::Object(stored).to_string();
+        }
+    }
     let data = serde_json::json!({
         "profile": { "name": profile.0, "email": profile.1, "company": profile.2, "address": profile.3, "registered": profile.4, "vat_id": profile.5, "invoice_reference": profile.7, "country": profile.8, "notes_about_you": profile.6 },
         "sepa_mandates": sqlx::query_as::<_, (String, String, String, Option<String>)>("SELECT iban, holder, signed_at, revoked_at FROM mandates WHERE user_id = ? ORDER BY id")

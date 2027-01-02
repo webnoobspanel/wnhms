@@ -123,7 +123,10 @@ that already handles mail.
   the mail this server sends there. Addresses that exist already stay as they are.
 - Postfix takes mail for the mailboxes' domains on port 25, refuses addresses that do not exist
   and hands the rest to Dovecot. Owners send on port 587: encrypted, logged in, and only under
-  their own address.
+  their own address. That rule is for port 587 only: a site's PHP `mail()` hands its mail
+  to the server directly and can name any sender, another client's domain included. Where that
+  matters, limit local submission in Postfix (`authorized_submit_users`) and have sites send
+  through port 587 with a mailbox.
 - Dovecot stores the mail in the account's home (`mail/<domain>/<name>/Maildir`), as the
   account's user. So mail counts towards the disk quota, is part of the account's backups and
   goes when the account is terminated. Clients read it over IMAP (port 993).

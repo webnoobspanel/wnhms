@@ -1348,6 +1348,9 @@ async fn full_journey() {
     let lines: Vec<String> = sqlx::query_scalar("SELECT s.label FROM invoice_items i JOIN services s ON s.id = i.service_id WHERE i.invoice_id = ? ORDER BY i.id")
         .bind(cart_invoice).fetch_all(&app.db).await.unwrap();
     assert_eq!(lines, ["cart-b.de", ""]);
+    // Ending one of the two alone would void the invoice, and with it the other.
+    let one: i64 = sqlx::query_scalar("SELECT service_id FROM invoice_items WHERE invoice_id = ? ORDER BY id").bind(cart_invoice).fetch_one(&app.db).await.unwrap();
+    assert_eq!(admin.send("POST", &format!("/admin/services/{one}/terminate"), "", Some("http://test")).await.status, StatusCode::BAD_REQUEST);
     assert!(client.page("/cart").await.contains("Warenkorb ist leer") && client.page(&ordered).await.contains("cart-b.de"));
     assert_eq!(client.send("POST", "/cart", "", None).await.status, StatusCode::BAD_REQUEST, "an empty cart orders nothing");
     // A second click that read the cart before the first one emptied it orders nothing either.

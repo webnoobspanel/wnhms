@@ -49,7 +49,10 @@ async fn handle<S: System + Send + 'static>(
     eprintln!("{:?} service {} ({})", req.action, req.service.service_id, req.service.label);
     // Shelling out blocks, so keep it off the async workers.
     let arrived = std::time::Instant::now();
+    // Failures are logged in there: when billing has hung up by the time a long action fails,
+    // nothing after the await below runs any more.
     let result = tokio::task::spawn_blocking(move || {
+        (|| {
         let mut system = agent.system.blocking_lock();
         // Billing waits two minutes for an answer and then decides without us: the client pays
         // and is not to be suspended ten minutes later by a request from before, a withdrawn
@@ -57,9 +60,9 @@ async fn handle<S: System + Send + 'static>(
         if arrived.elapsed() > GIVE_UP {
             anyhow::bail!("the server was busy for too long; billing has stopped waiting, so nothing was done");
         }
-        // Logged here: when billing has hung up by the time a long action fails, nothing after
-        // the await below runs any more.
-        hosting::apply(&mut *system, &agent.config, req.action, &req.service).inspect_err(|e| eprintln!("failed: {e:#}"))
+        hosting::apply(&mut *system, &agent.config, req.action, &req.service)
+        })()
+        .inspect_err(|e| eprintln!("failed: {e:#}"))
     })
     .await;
     match result {

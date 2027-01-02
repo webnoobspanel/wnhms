@@ -172,6 +172,10 @@ runuser -u wn7 -- setsid sh /var/www/wn7/chain.sh >/dev/null 2>&1 &
 # And one that stops everything of the account over and over, the agent's helper included.
 printf '#!/bin/sh\nwhile :; do kill -s STOP -1 2>/dev/null; done\n' > /var/www/wn7/stop.sh; chown wn7: /var/www/wn7/stop.sh
 for n in $(seq 40); do runuser -u wn7 -- setsid sh /var/www/wn7/stop.sh >/dev/null 2>&1 & done
+# And both in one: each one stops all it can, starts its successor and ends. A helper the account
+# may signal never gets to its kill here.
+printf '#!/bin/sh\nkill -s STOP -1 2>/dev/null\nsetsid sh "$0" >/dev/null 2>&1 &\n' > /var/www/wn7/both.sh; chown wn7: /var/www/wn7/both.sh
+runuser -u wn7 -- setsid sh /var/www/wn7/both.sh >/dev/null 2>&1 &
 # A database session that is open when the suspension comes must not go on working.
 mariadb -u wn7 -p"$DBPW" wn7 -e 'SELECT SLEEP(300)' >/dev/null 2>&1 &
 sleep 1

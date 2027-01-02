@@ -464,6 +464,9 @@ pub fn retry_certificate(sys: &mut impl System, cfg: &Config, name: &str) -> Res
     let id = name.strip_prefix("webnoobs-wn").and_then(|n| n.strip_suffix(".conf")).and_then(|n| n.parse().ok());
     let (Some(id), Some(conf)) = (id, sys.read(&format!("{}/{name}", cfg.nginx_dir))) else { return Ok(()) };
     let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { return Ok(()) };
+    if !sys.check("id", &["-u", &acct.user])? {
+        return Ok(());
+    }
     if conf.contains("listen 443") && !conf.contains(ACME_ROOT) {
         // A certificate from before the checks moved to ACME_ROOT: certbot remembers the folder
         // per certificate and would renew into the account's, which nginx no longer asks. Point
@@ -503,6 +506,12 @@ pub fn refresh_sites(sys: &mut impl System, cfg: &Config) -> Result<()> {
         let id = name.strip_prefix("webnoobs-wn").and_then(|n| n.strip_suffix(".conf")).and_then(|n| n.parse().ok());
         let (Some(id), Some(conf)) = (id, sys.read(&format!("{}/{name}", cfg.nginx_dir))) else { continue };
         let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { continue };
+        // A vhost left from an account removed by hand: a pool written for a user that is gone
+        // stops PHP for every site.
+        if !sys.check("id", &["-u", &acct.user])? {
+            eprintln!("{name} is left from an account that is gone; remove it");
+            continue;
+        }
         let suspended = conf.contains("return 503");
         // The PHP pool is part of a running site: an update that changes only the pool must reach it too.
         let pool_current = suspended || !acct.php() || sys.read(&acct.pool).as_deref() == Some(acct.pool_conf().as_str());
@@ -535,7 +544,9 @@ fn domain_owner(sys: &mut impl System, acct: &Account, domain: &str) -> Option<S
         return Some(host);
     }
     let own = acct.vhost.rsplit('/').next().unwrap_or_default().to_owned();
-    sys.list(&acct.cfg.nginx_dir).into_iter().filter(|name| *name != own).find(|name| {
+    // Not hidden files: nginx does not read them, and one left from a write that was cut off
+    // would keep its names taken for good.
+    sys.list(&acct.cfg.nginx_dir).into_iter().filter(|name| *name != own && !name.starts_with('.')).find(|name| {
         let conf = sys.read(&format!("{}/{name}", acct.cfg.nginx_dir)).unwrap_or_default();
         // Every server block of the file: the operator's files are not written by us.
         // shortcut: reads the files in NGINX_DIR only, not conf.d or includes; list those too when an operator keeps sites there.
@@ -715,6 +726,17 @@ const PROCESS_LIMIT_BEFORE: &str = "# Written by webnoobs-agent when missing; ch
 /// everybody by default; without a limit one site (or one script in a loop) takes them all.
 // shortcut: one number for every plan; make it a product setting when a plan needs more.
 const DB_CONNECTIONS: u32 = 25;
+/// Ends everything an account runs, in one pass of the kernel ("all I may signal"), which also
+/// gets a program that keeps starting its successor. Only the effective user is the account's:
+/// with the real one too (setpriv, runuser) the helper would be the account's to signal, and a
+/// program that stops everything it can in a loop stopped the helper before its kill. The real
+/// user is one nothing runs as. perl because it changes users without starting a program anew
+/// (that would make the account the saved user, which counts for signals as well). If the users
+/// are not exactly as asked it does nothing: as root, that kill would end the whole server.
+const END_ALL: &str = r#"$< = $ARGV[1]; $> = $ARGV[0]; die "uid\n" unless $< == $ARGV[1] && $> == $ARGV[0] && $> > 0; kill "KILL", -1"#;
+/// The shell line around it: $1 the account, $2 END_ALL. Its environment is empty (the agent's
+/// own holds the database admin command). Ten seconds at most, then root's sweep follows.
+const END_ALL_SH: &str = "uid=$(id -u \"$1\") && env -i PATH=\"$PATH\" timeout -s KILL 10 perl -e \"$2\" \"$uid\" 1999999 2>/dev/null";
 /// Root's part of ending an account's programs: until a pass finds none. The account can stop the
 /// helper that runs as itself, and a program that keeps starting its successor can slip through
 /// one pass; "done" must mean that nothing is left running. What has ended and only waits for its
@@ -775,6 +797,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 #[rustfmt::skip]
                 sys.run("useradd", &["--uid", &uid, "--gid", user, "--no-log-init", "--create-home", "--home-dir", &acct.home, "--shell", "/usr/sbin/nologin", "--groups", "webnoobs", user], "")?;
             }
+            // useradd enters the user before it makes the home: where that failed (disk full), a
+            // retry finds the user and would never get a home.
+            sys.run("sh", &["-c", "[ -d \"$2\" ] || install -d -m 750 -o \"$1\" -g \"$1\" \"$2\"", "sh", user, &acct.home], "")?;
             let disk = set_quota(sys, cfg, user, svc)?;
             // Always a fresh password, so a retried create still ends with one the client was told.
             let password = password()?;
@@ -837,15 +862,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             mail::suspend(sys, cfg, user, true)?;
             // Last, when nothing can start new ones: what the account left running (a mailer, a
             // miner, open SFTP and mail sessions) ends with the suspension. None running is fine.
-            // First as the account itself, "everything I may signal": one pass of the kernel, which
-            // also gets a program that keeps starting its successor and slips through pkill's list.
-            // setpriv, not runuser: the account is locked by now and PAM would turn runuser away.
-            // That helper runs as the account, so the account can stop it (kill -STOP -1 in a
-            // loop): it gets ten seconds, then root's pkill follows. Its environment is empty
-            // (the agent's own holds the database admin command). No pkill before it: at
-            // terminate that order ended in "Cannot fork" for the agent in the container test.
-            let end = "env -i PATH=\"$PATH\" timeout -s KILL 10 setpriv --reuid \"$1\" --regid \"$1\" --clear-groups kill -KILL -1 2>/dev/null; ";
-            sys.run("sh", &["-c", &format!("{end}{SWEEP}"), "sh", user], "")?;
+            // First END_ALL, then root's sweep. No pkill before it: at terminate that order ended
+            // in "Cannot fork" for the agent in the container test.
+            sys.run("sh", &["-c", &format!("{END_ALL_SH}; {SWEEP}"), "sh", user, END_ALL], "")?;
             Ok(None)
         }
         // A renewal is sent for a service billing takes for running. If a suspension got half-way
@@ -1201,9 +1220,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 // No login from here on: one that arrives between the kill and userdel would make
                 // userdel refuse, with the site and the mail gone already.
                 sys.run("usermod", &["--lock", "--expiredate", "1", user], "")?;
-                // setpriv, not runuser: PAM refuses runuser for the account just locked.
-                #[rustfmt::skip]
-                sys.check("env", &["-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "timeout", "-s", "KILL", "10", "setpriv", "--reuid", user, "--regid", user, "--clear-groups", "kill", "-KILL", "-1"])?;
+                sys.check("sh", &["-c", END_ALL_SH, "sh", user, END_ALL])?;
                 sys.run("sh", &["-c", SWEEP, "sh", user], "")?;
                 sys.run("userdel", &["--remove", user], "")?;
             }
@@ -1330,6 +1347,7 @@ pub mod tests {
                 "groupadd --force webnoobs",
                 "groupadd --force --gid 2000007 wn7",
                 "useradd --uid 2000007 --gid wn7 --no-log-init --create-home --home-dir /var/www/wn7 --shell /usr/sbin/nologin --groups webnoobs wn7",
+                "sh -c [ -d \"$2\" ] || install -d -m 750 -o \"$1\" -g \"$1\" \"$2\" sh wn7 /var/www/wn7",
                 "chpasswd ",
                 "runuser -u wn7 -- sh -c umask 022; mkdir -p \"$1\" && cd \"$1\" && { [ -e index.html ] || [ -e index.php ] || cat > index.html; } sh /var/www/wn7/public",
                 "chown -R wn7:wn7 /var/www/wn7",

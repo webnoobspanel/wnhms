@@ -2,7 +2,7 @@
 {% block main %}
 <h1>{{ _("Profile") }}</h1>
 {#- Admins are never held up for an unconfirmed address, so they are not asked either. -#}
-{% if pending_email %}<p class="note">{{ _("Your change of address to {} waits for its confirmation: open the link in the mail we sent there. If it does not arrive, enter the address again below.", pending_email) }}</p>
+{% if pending_email %}<form method="post" action="/profile/email/keep"><p class="note">{{ _("Your change of address to {} waits for its confirmation: open the link in the mail we sent there.", pending_email) }} <button class="quiet">{{ _("Keep my current address") }}</button></p></form>
 {% elif user.unconfirmed and not user.is_admin %}<form method="post" action="/profile/confirm"><p class="note">{{ _("Your email address is not confirmed yet. The link is in our welcome mail.") }} <button class="quiet">{{ _("Send the link again") }}</button></p></form>{% endif %}
 {% if message %}<p class="note" role="alert">{{ message }}</p>{% endif %}
 <form class="stack" method="post" action="/profile">

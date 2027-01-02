@@ -73,7 +73,7 @@ async fn queue_user(ex: impl SqliteExecutor<'_>, user_id: i64, subject: &str, bo
     // A mail about an invoice goes to the client's address for invoices as well, if they named one.
     sqlx::query(
         "INSERT INTO emails (to_addr, subject, body, invoice_id)
-         SELECT email, ?1, ?2, ?3 FROM users WHERE id = ?4
+         SELECT email, ?1, ?2, ?3 FROM users WHERE id = ?4 AND password_hash != '' -- a closed account has no address
          UNION ALL
          SELECT invoice_email, ?1, ?2, ?3 FROM users WHERE id = ?4 AND ?3 IS NOT NULL AND invoice_email NOT IN ('', email)",
     )

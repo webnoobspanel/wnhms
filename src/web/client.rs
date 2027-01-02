@@ -40,6 +40,7 @@ pub fn routes() -> Router<App> {
         .route("/profile/payment-method/remove", post(payment_method_remove))
         .route("/profile/email", post(email_change))
         .route("/profile/confirm", post(confirm_again))
+        .route("/profile/email/keep", post(email_keep))
         .route("/profile/export", get(export))
         .route("/profile/close", post(account_close))
         .route("/profile/2fa/{step}", post(two_factor))
@@ -1063,6 +1064,13 @@ async fn profile_page(app: &App, user: &User, message: &str) -> Page {
 
 async fn profile(State(app): State<App>, user: User) -> Page {
     profile_page(&app, &user, "").await
+}
+
+/// Gives up a change of address that waits for its confirmation (a typo, a change of mind): the
+/// link mailed there stops working, and the account is as it was before the change was asked for.
+async fn email_keep(State(app): State<App>, user: User) -> Page {
+    sqlx::query("UPDATE users SET pending_email = '', verify_hash = '' WHERE id = ? AND pending_email != ''").bind(user.id).execute(&app.db).await?;
+    redirect("/profile")
 }
 
 /// Mails the link that confirms the address once more: the welcome mail got lost or was deleted.

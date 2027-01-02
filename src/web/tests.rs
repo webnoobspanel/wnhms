@@ -736,6 +736,12 @@ async fn full_journey() {
     // Right away again, for somebody else's address: refused, and no mail goes there.
     assert!(buddy.send("POST", "/profile/email", "email=victim%40x.de&current=supersecret1", None).await.body.contains("gerade erst einen Link"));
     assert!(buddy.page("/profile").await.contains("Adresse auf jo2@x.de wartet auf die Best\u{e4}tigung"), "the profile says what is pending");
+    // A change can be given up (a typo): nothing is pending then. Put back for what follows.
+    let pending: (String, String) = sqlx::query_as("SELECT pending_email, verify_hash FROM users WHERE email = 'jo@x.de'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(buddy.post("/profile/email/keep", "").await, "/profile");
+    assert!(!buddy.page("/profile").await.contains("wartet auf die Best\u{e4}tigung"));
+    assert_eq!(sqlx::query_scalar::<_, String>("SELECT pending_email || verify_hash FROM users WHERE email = 'jo@x.de'").fetch_one(&app.db).await.unwrap(), "");
+    sqlx::query("UPDATE users SET pending_email = ?, verify_hash = ? WHERE email = 'jo@x.de'").bind(&pending.0).bind(&pending.1).execute(&app.db).await.unwrap();
     let to_victim: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE to_addr = 'victim@x.de'").fetch_one(&app.db).await.unwrap();
     assert_eq!(to_victim, 0);
     let mail: String = sqlx::query_scalar("SELECT body FROM emails WHERE to_addr = 'jo2@x.de'").fetch_one(&app.db).await.unwrap();

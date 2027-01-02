@@ -366,6 +366,12 @@ async fn invoice(State(app): State<App>, _: Token, Path(id): Path<i64>) -> Api {
 
 async fn invoice_paid(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {
     billing::mark_paid(&app, id, "api", Some(user.id)).await?;
+    // Twice is harmless; "paid" for an invoice that was cancelled meanwhile booked nothing, and
+    // the caller has money nobody knows of.
+    let status: Option<String> = sqlx::query_scalar("SELECT status FROM invoices WHERE id = ? AND cancels IS NULL").bind(id).fetch_optional(&app.db).await?;
+    if status.ok_or(Error::NotFound)? != "paid" {
+        return Err(ApiError(StatusCode::BAD_REQUEST, crate::i18n::tr("This invoice is cancelled; the payment was not booked.")));
+    }
     invoice_status(&app, id).await
 }
 

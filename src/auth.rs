@@ -257,7 +257,8 @@ pub async fn change_email(app: &App, user: &User, new: &str) -> Result<EmailChan
     }
     let s = crate::settings::load(&app.db).await?;
     if s["smtp_url"].is_empty() || s["mail_from"].is_empty() {
-        sqlx::query("UPDATE users SET email = ? WHERE id = ?").bind(new).bind(user.id).execute(&app.db).await?;
+        // A change asked for while mail was still on goes with it: its link must not move the address later.
+        sqlx::query("UPDATE users SET email = ?, verify_hash = CASE WHEN pending_email != '' THEN '' ELSE verify_hash END, pending_email = '' WHERE id = ?").bind(new).bind(user.id).execute(&app.db).await?;
         sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(user.id).execute(&app.db).await?;
         return Ok(EmailChange::Done);
     }
@@ -432,6 +433,9 @@ pub async fn reset_password(app: &App, token: &str, password: &str) -> Result<bo
     .await?;
     let Some(user_id) = user_id else { return Ok(false) };
     set_password(&mut tx, user_id, password).await?;
+    // Two-factor login set up before the address was ever confirmed is not the mailbox owner's:
+    // somebody who registered their address first would lock them out with it.
+    sqlx::query("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ? AND NOT email_verified").bind(user_id).execute(&mut *tx).await?;
     // Whoever holds the mailbox is not guessing: the block from wrong tries before ends here,
     // or the owner could not log in with the password they just set.
     sqlx::query("DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id = ?)").bind(user_id).execute(&mut *tx).await?;

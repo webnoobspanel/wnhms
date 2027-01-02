@@ -87,10 +87,11 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
         "SELECT
            (SELECT count(*) FROM invoices WHERE status = 'unpaid'),
            (SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE status = 'unpaid'),
+           -- as the report counts its newest month (see `months`): payments of the month, less its refunds
            (SELECT coalesce(sum(total_cents), 0) FROM invoices
-              WHERE status = 'paid' AND NOT topup AND paid_at >= date('now', 'localtime', 'start of month'))
-           + (SELECT coalesce(sum(total_cents), 0) FROM invoices
-              WHERE partial = 1 AND created_at >= date('now', 'localtime', 'start of month')),
+              WHERE paid_at IS NOT NULL AND cancels IS NULL AND NOT topup AND substr(paid_at, 1, 7) = strftime('%Y-%m', 'now'))
+           + (SELECT coalesce(sum(c.total_cents), 0) FROM invoices c JOIN invoices o ON o.id = c.cancels
+              WHERE o.paid_at IS NOT NULL AND NOT o.topup AND substr(c.created_at, 1, 7) = strftime('%Y-%m', 'now')),
            (SELECT count(*) FROM services WHERE status = 'active'),
            (SELECT count(*) FROM services WHERE status = 'pending'),
            (SELECT count(*) FROM tickets WHERE status = 'open'),

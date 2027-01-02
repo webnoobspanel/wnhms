@@ -388,6 +388,7 @@
  "Terminate now and delete data": "Sofort beenden und Daten löschen",
  "Terminate suspended services after this many days overdue (0 = never)": "Gesperrte Dienste nach so vielen Tagen Verzug beenden (0 = nie)",
  "That code is not right. Please try the current one.": "Der Code stimmt nicht. Bitte den aktuellen Code verwenden.",
+ "That is a lot of messages in a short time. Please wait a little before writing again.": "Das sind viele Nachrichten in kurzer Zeit. Bitte warten Sie einen Moment, bevor Sie wieder schreiben.",
  "That is enough files for today. Please send further ones tomorrow.": "Das sind genug Dateien für heute. Weitere bitte morgen senden.",
  "The CSV file lists every document of the month, for your bookkeeping or tax advisor.": "Die CSV-Datei listet alle Belege des Monats auf – für die Buchhaltung oder den Steuerberater.",
  "The SMTP URL is not valid. Write it like smtps://user:password@mail.example.com:465.": "Die SMTP-URL ist nicht gültig. Schreibweise: smtps://user:password@mail.example.com:465.",

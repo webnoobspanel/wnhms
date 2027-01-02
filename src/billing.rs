@@ -108,7 +108,21 @@ async fn insert_invoice(
         .await?;
     }
     // With a direct debit mandate the mail announces the debit (the bank rules ask for that).
-    let sepa: Option<String> = if crate::sepa::enabled(s) && total > 0 {
+    // Not for a renewal the client's credit pays in the same breath (see the run): the mail
+    // would announce a debit, or a charge to the saved card, that never comes.
+    // A renewal is told from a new order (whose items carry a period too, and which credit
+    // does not pay by itself) by its service: that one is running already.
+    let renewed: Option<i64> = items.iter().find(|i| i.period.is_some()).and_then(|i| i.service_id);
+    let covered: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM services WHERE id = ?1 AND status = 'active')
+                AND (SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = ?3) >= ?2",
+    )
+    .bind(renewed)
+    .bind(total)
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let sepa: Option<String> = if crate::sepa::enabled(s) && total > 0 && !covered {
         let mandate: Option<i64> = sqlx::query_scalar("SELECT id FROM mandates WHERE user_id = ? AND revoked_at IS NULL").bind(user_id).fetch_optional(&mut *conn).await?;
         mandate.map(crate::sepa::reference)
     } else {
@@ -116,6 +130,7 @@ async fn insert_invoice(
     };
     let saved_method: bool = sepa.is_none()
         && total > 0
+        && !covered
         && sqlx::query_scalar("SELECT pay_customer != '' FROM users WHERE id = ?").bind(user_id).fetch_one(&mut *conn).await?;
     mail::send(
         &mut *conn,
@@ -1052,6 +1067,23 @@ mod tests {
 
         mark_paid(&app, 2, "bank", None).await.unwrap();
         assert_eq!(service(&app).await, ("active".into(), Some("2026-03-28".into())));
+    }
+
+    #[tokio::test]
+    async fn a_renewal_paid_from_credit_announces_no_charge() {
+        let app = app_with_client().await;
+        sqlx::query("UPDATE users SET pay_gateway = 'stripe', pay_customer = 'cus_1'").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        let announced = || async { count(&app, "SELECT count(*) FROM emails WHERE body LIKE '%saved payment method%'").await };
+        let before = announced().await;
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 100000, 'gift')").execute(&app.db).await.unwrap();
+        run(&app, "2026-02-01").await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM invoices WHERE status = 'paid' AND gateway = 'credit'").await, 1);
+        assert_eq!(announced().await, before, "the credit paid it; no charge is coming");
+        // A new order is not paid from credit by itself: its mail still says the card is charged.
+        order(&app, 1, 1, "", "2026-02-01", "", &[]).await.unwrap();
+        assert_eq!(announced().await, before + 1);
     }
 
     #[tokio::test]

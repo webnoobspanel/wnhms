@@ -557,6 +557,7 @@
  "This input is too long or has characters that are not allowed.": "Die Eingabe ist zu lang oder enthält unzulässige Zeichen.",
  "This invoice changed meanwhile. Please look at it again.": "Diese Rechnung hat sich inzwischen geändert. Bitte noch einmal ansehen.",
  "This invoice is paid from your credit. Your credit: {}": "Diese Rechnung wird aus Ihrem Guthaben bezahlt. Ihr Guthaben: {}",
+ "This invoice was paid through {}, which is switched off now. Switch it on again so the money can be sent back.": "Diese Rechnung wurde über {} bezahlt, das inzwischen abgeschaltet ist. Bitte wieder einschalten, damit das Geld zurückgeschickt werden kann.",
  "This is a request for payment, not an invoice. The amount becomes credit; VAT is shown on the invoices that are paid from it.": "Dies ist eine Zahlungsaufforderung, keine Rechnung. Der Betrag wird als Guthaben gutgeschrieben; die Umsatzsteuer steht auf den Rechnungen, die daraus bezahlt werden.",
  "This link is invalid or has expired.": "Dieser Link ist ungültig oder abgelaufen.",
  "This link is invalid or has expired. A link that changes your address works while you are logged in: log in, then open it again.": "Dieser Link ist ungültig oder abgelaufen. Ein Link, der Ihre Adresse ändert, funktioniert, während Sie angemeldet sind: melden Sie sich an und öffnen Sie ihn dann noch einmal.",

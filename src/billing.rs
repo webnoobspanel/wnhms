@@ -797,6 +797,13 @@ pub async fn refund_invoice(app: &App, invoice_id: i64, actor: Option<i64>) -> R
             .await?;
     // The money first: if the gateway refuses, nothing has changed and the admin sees why.
     // Asking twice is harmless, the gateway knows the invoice.
+    // Paid through a gateway that is switched off by now: nothing could be sent, while the page
+    // says the money goes back through it. The admin decides, and is not left believing it went.
+    if let Some((key, _)) = &paid
+        && app.plugins.gateway(key).filter(|g| g.enabled(&s)).is_none()
+    {
+        bail!("{}", i18n::trf("This invoice was paid through {}, which is switched off now. Switch it on again so the money can be sent back.", &[key]));
+    }
     if let Some((key, reference)) = paid
         && let Some(gateway) = app.plugins.gateway(&key).filter(|g| g.enabled(&s))
         && gateway.refund(&s, &reference, invoice_id).await?
@@ -1781,6 +1788,18 @@ mod tests {
         let upgrade = change_plan(&app, 1, big, "2026-01-01", None).await.unwrap().unwrap();
         // 90 days ahead, the month before 04-01 has 31: 900 * 90 / 31.
         assert_eq!(count(&app, &format!("SELECT total_cents FROM invoices WHERE id = {upgrade}")).await, 900 * 90 / 31);
+    }
+
+    #[tokio::test]
+    async fn a_refund_is_not_claimed_when_its_gateway_is_off() {
+        let app = app_with_client().await;
+        let id = manual_invoice(&app, 1, "A", 500, "2026-01-01").await.unwrap();
+        mark_paid(&app, id, "stripe", None).await.unwrap();
+        sqlx::query("UPDATE invoices SET payment_ref = 'pi_1'").execute(&app.db).await.unwrap();
+        // No Stripe keys (any more): the money cannot go back, so nothing is cancelled either.
+        let refused = refund_invoice(&app, id, None).await.unwrap_err().to_string();
+        assert!(refused.contains("switched off"), "{refused}");
+        assert_eq!(count(&app, "SELECT count(*) FROM invoices WHERE status = 'paid'").await, 1);
     }
 
     #[tokio::test]

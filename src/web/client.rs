@@ -1055,7 +1055,7 @@ async fn profile_save(State(app): State<App>, user: User, Form(form): Form<Profi
     // A new VAT ID has not been checked yet, so reverse charge is off until the admin looks at it.
     sqlx::query(
         "UPDATE users SET name = ?1, company = ?2, address = ?3, vat_id = ?4,
-                reverse_charge = reverse_charge AND vat_id = ?4, buyer_reference = ?6, country = ?7, invoice_email = ?8 WHERE id = ?5",
+                reverse_charge = reverse_charge AND vat_id = ?4 AND country = ?7, buyer_reference = ?6, country = ?7, invoice_email = ?8 WHERE id = ?5",
     )
         .bind(form.name.trim())
         .bind(form.company.trim())

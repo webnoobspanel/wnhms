@@ -31,6 +31,7 @@
  "We sent a link to {}. The new address counts once you open it.": "Wir haben einen Link an {} geschickt. Die neue Adresse gilt, sobald du ihn öffnest.",
  "Writes the cancellation document and tells the client. Send the money back yourself and end the services if they should stop.": "Erstellt die Stornorechnung und informiert den Kunden. Das Geld überweist du selbst zurück; Dienste beendest du, falls sie enden sollen.",
  "You can cancel here without logging in. We confirm receipt by email right away.": "Hier kannst du ohne Anmeldung kündigen. Den Eingang bestätigen wir sofort per E-Mail.",
+ "You have asked for several top-ups today. Please try again tomorrow, or write to us.": "Du hast heute schon mehrere Aufladungen angefordert. Bitte versuch es morgen wieder oder schreib uns.",
  "You have no services yet.": "Du hast noch keine Dienste.",
  "Your account cannot be closed yet: it still has running services, open invoices or credit. Cancel or settle those first, or write to us.": "Dein Konto kann noch nicht geschlossen werden: Es gibt noch laufende Dienste, offene Rechnungen oder Guthaben. Bitte kündige bzw. begleiche diese zuerst oder schreib uns.",
  "Your admin account is protected by its password alone. Whoever gets it controls every client account.": "Dein Admin-Konto ist nur durch das Passwort geschützt. Wer es kennt, kontrolliert alle Kundenkonten.",

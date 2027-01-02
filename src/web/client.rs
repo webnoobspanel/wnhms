@@ -354,6 +354,8 @@ struct Topup {
     amount: String,
 }
 
+const TOPUPS_PER_DAY: i64 = 5;
+
 /// Prepaid: the client asks to pay money in. They get a request for payment over the amount,
 /// with every payment method an invoice has; once it is paid, the amount is their credit.
 async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> Page {
@@ -368,6 +370,15 @@ async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> P
     })?;
     // One open request at a time: nobody needs a stack of them, and each one sends a mail.
     let open: Option<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE user_id = ? AND topup AND status = 'unpaid'").bind(user.id).fetch_optional(&app.db).await?;
+    // Withdrawn ones count: asking and withdrawing in a loop would send mails (also to the second
+    // invoice address, which nobody confirmed) and use up document numbers without end.
+    let today: i64 = sqlx::query_scalar("SELECT count(*) FROM invoices WHERE user_id = ? AND topup AND cancels IS NULL AND created_at > datetime('now', 'localtime', '-1 day')")
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
+    if open.is_none() && today >= TOPUPS_PER_DAY {
+        return Err(bad(tr("You have asked for several top-ups today. Please try again tomorrow, or write to us.")));
+    }
     let id = match open {
         Some(id) => id,
         None => billing::topup_invoice(&app, user.id, amount, &billing::today(&app.db).await?).await?,

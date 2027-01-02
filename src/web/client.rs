@@ -688,7 +688,7 @@ async fn service_custom(State(app): State<App>, user: User, Path((id, name)): Pa
     module_actions(&stored).find(|(offered, ..)| *offered == name).ok_or(Error::NotFound)?;
     let input = form.input.trim();
     // Room for a public SSH key (an RSA one is some 400 to 750 characters); modules check what they get.
-    if input.len() > 2000 || input.chars().any(char::is_control) {
+    if input.chars().count() > 2000 || input.chars().any(char::is_control) { // characters, as the form's maxlength counts
         return Err(bad(tr("This input is too long or has characters that are not allowed.")));
     }
     if let Err(e) = billing::service_custom(&app, id, &name, input, Some(user.id)).await {

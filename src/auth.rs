@@ -371,6 +371,8 @@ pub async fn set_password(conn: &mut sqlx::SqliteConnection, user_id: i64, passw
         .execute(&mut *conn)
         .await?;
     sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(user_id).execute(&mut *conn).await?;
+    // Reset links mailed before are spent too: one lying in a mailbox would undo this password.
+    sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(user_id).execute(&mut *conn).await?;
     Ok(())
 }
 
@@ -437,6 +439,14 @@ mod tests {
         set_password(&mut conn, 1, "new password 1").await.unwrap();
         drop(conn);
         assert!(!verify_email(&app, "link").await.unwrap());
+        // A reset link from before the new password is spent as well.
+        request_reset(&app, "a@b.c").await.unwrap();
+        let body: String = sqlx::query_scalar("SELECT body FROM emails").fetch_one(&app.db).await.unwrap();
+        let token = body.split("/reset/").nth(1).unwrap().split_whitespace().next().unwrap();
+        let mut conn = app.db.acquire().await.unwrap();
+        set_password(&mut conn, 1, "new password 2").await.unwrap();
+        drop(conn);
+        assert!(!reset_password(&app, token, "intruder's password").await.unwrap());
         let email: String = sqlx::query_scalar("SELECT email FROM users").fetch_one(&app.db).await.unwrap();
         assert_eq!(email, "a@b.c");
     }

@@ -93,7 +93,7 @@ impl<'a> Account<'a> {
     }
 
     /// Asks Let's Encrypt for a certificate unless there is one. Returns whether there is one now.
-    /// Failing is normal while the domain does not point at this server yet; `retry_certificates`
+    /// Failing is normal while the domain does not point at this server yet; `retry_certificate`
     /// tries again later.
     /// `reissue` asks again although there is one, because the set of domains changed.
     fn certificate(&self, sys: &mut impl System, domain: &str, aliases: &[String], reissue: bool) -> Result<bool> {
@@ -346,19 +346,19 @@ fn conf_has_tls(sys: &mut impl System, acct: &Account) -> bool {
     sys.read(&acct.vhost).is_some_and(|conf| conf.contains("listen 443"))
 }
 
-/// Tries again for every running site that has no certificate yet (its domain may point here by now).
-pub fn retry_certificates(sys: &mut impl System, cfg: &Config) -> Result<()> {
-    for name in sys.list(&cfg.nginx_dir) {
-        let id = name.strip_prefix("webnoobs-wn").and_then(|n| n.strip_suffix(".conf")).and_then(|n| n.parse().ok());
-        let (Some(id), Some(conf)) = (id, sys.read(&format!("{}/{name}", cfg.nginx_dir))) else { continue };
-        if conf.contains("listen 443") || conf.contains("return 503") {
-            continue;
-        }
-        let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { continue };
-        let aliases = acct.aliases(sys, domain);
-        if acct.certificate(sys, domain, &aliases, false)? {
-            acct.publish_site(sys, domain, false)?;
-        }
+/// Tries again for one running site (`name` is its file in the nginx directory) if it has no
+/// certificate yet: its domain may point here by now. One site per call, so the caller can let
+/// clients' actions in between and one site's failure does not keep the rest waiting.
+pub fn retry_certificate(sys: &mut impl System, cfg: &Config, name: &str) -> Result<()> {
+    let id = name.strip_prefix("webnoobs-wn").and_then(|n| n.strip_suffix(".conf")).and_then(|n| n.parse().ok());
+    let (Some(id), Some(conf)) = (id, sys.read(&format!("{}/{name}", cfg.nginx_dir))) else { return Ok(()) };
+    if conf.contains("listen 443") || conf.contains("return 503") {
+        return Ok(());
+    }
+    let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { return Ok(()) };
+    let aliases = acct.aliases(sys, domain);
+    if acct.certificate(sys, domain, &aliases, false)? {
+        acct.publish_site(sys, domain, false)?;
     }
     Ok(())
 }
@@ -945,13 +945,17 @@ pub mod tests {
 
         // Later it does, and the hourly retry switches the site to HTTPS.
         sys.certbot_ok = true;
-        retry_certificates(&mut sys, &cfg).unwrap();
+        for name in sys.list(&cfg.nginx_dir) {
+            retry_certificate(&mut sys, &cfg, &name).unwrap();
+        }
         let vhost = &sys.files[VHOST];
         assert!(vhost.contains("listen 443 ssl;") && vhost.contains("ssl_certificate /etc/letsencrypt/live/example.org/fullchain.pem;"));
         assert!(vhost.contains("return 301 https://$host$request_uri;") && vhost.contains("location /.well-known/acme-challenge/ { root /var/www/wn7/public; }"));
         assert_eq!(vhost.matches("server_name example.org www.example.org;").count(), 2);
         let before = sys.log.len();
-        retry_certificates(&mut sys, &cfg).unwrap();
+        for name in sys.list(&cfg.nginx_dir) {
+            retry_certificate(&mut sys, &cfg, &name).unwrap();
+        }
         assert_eq!(sys.log.len(), before, "nothing to do once every site has its certificate");
 
         apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap();

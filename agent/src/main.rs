@@ -98,13 +98,17 @@ async fn main() -> anyhow::Result<()> {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 let agent = agent.clone();
-                let result = tokio::task::spawn_blocking(move || {
-                    hosting::retry_certificates(&mut *agent.system.blocking_lock(), &agent.config)
+                // The lock is taken per site: certbot can take a minute for each, and clients'
+                // actions must get their turn in between. One site's failure stops only that site.
+                let _ = tokio::task::spawn_blocking(move || {
+                    let names = agent.system.blocking_lock().list(&agent.config.nginx_dir);
+                    for name in names {
+                        if let Err(e) = hosting::retry_certificate(&mut *agent.system.blocking_lock(), &agent.config, &name) {
+                            eprintln!("certificate retry for {name} failed: {e:#}");
+                        }
+                    }
                 })
                 .await;
-                if let Ok(Err(e)) = result {
-                    eprintln!("certificate retry failed: {e:#}");
-                }
             }
         });
     }

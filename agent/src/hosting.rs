@@ -257,8 +257,11 @@ fn set_quota(sys: &mut impl System, cfg: &Config, user: &str, svc: &ServiceCtx) 
 
 /// Run as the account's user in its home directory ($1): packs everything but the backups
 /// themselves and keeps the three newest. tar's exit status 1 only means a file changed meanwhile.
+/// A backup that fails (the account is at its quota) leaves no half archive and no dump behind:
+/// they would keep the account full, and uploads and mail delivery with it.
 const BACKUP: &str = r#"set -e; umask 077; cd "$1"; mkdir -p backups
 name="site-$(date +%Y%m%d-%H%M%S).tar.gz"
+trap 'rm -f "backups/.$name.part" database.sql' EXIT
 tar -czf "backups/.$name.part" --exclude=./backups . || [ $? -eq 1 ]
 mv "backups/.$name.part" "backups/$name"; rm -f database.sql
 ls -1 backups | grep -E '^site-[0-9]{8}-[0-9]{6}\.tar\.gz$' | sort -r | tail -n +4 | while read -r old; do rm -f "backups/$old"; done"#;
@@ -382,6 +385,7 @@ thread_local! {
 /// The messages a client may get to read, in German; worded without "Sie" or "du" so they fit
 /// formal and informal German alike. Everything else stays English, for the admin.
 const GERMAN: &[(&str, &str)] = &[
+    ("This account is suspended.", "Dieses Konto ist gesperrt."),
     ("\"{}\" is not a valid domain (expected e.g. example.org)", "„{}“ ist keine gültige Domain (erwartet wird z. B. example.org)"),
     ("The domain {} is already in use on this server ({})", "Die Domain {} wird auf diesem Server bereits verwendet ({})"),
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
@@ -428,6 +432,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
     LANGUAGE.with(|l| l.replace(svc.language.clone()));
     let acct = Account::new(cfg, svc.service_id)?;
     let user = acct.user.as_str();
+    // Billing offers clients no actions on a suspended service, but a request that was on its way
+    // when the suspension came arrives after it. A mailbox, a scheduled task, an SSH key or a
+    // rewritten site then would bring the account back to life. Measuring disk usage changes nothing.
+    if matches!(action, Action::Custom) && svc.custom_action != "usage" && sys.read(&acct.vhost).is_some_and(|conf| conf.contains("return 503")) {
+        return Err(say("This account is suspended.", &[]));
+    }
     match action {
         Action::Create => {
             let domain = valid_domain(&svc.label)?;
@@ -500,6 +510,17 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             acct.publish_site(sys, &domain, true)?;
             acct.sql(sys, &format!("ALTER USER IF EXISTS '{user}'@'localhost' ACCOUNT LOCK;\n"))?;
             mail::suspend(sys, cfg, user, true)?;
+            // Last, when nothing can start new ones: what the account left running (a mailer, a
+            // miner, open SFTP and mail sessions) ends with the suspension. None running is fine.
+            // First as the account itself, "everything I may signal": one pass of the kernel, which
+            // also gets a program that keeps starting its successor and slips through pkill's list.
+            // setpriv, not runuser: the account is locked by now and PAM would turn runuser away.
+            // That helper runs as the account, so the account can stop it (kill -STOP -1 in a
+            // loop): it gets ten seconds, then root's pkill follows. Its environment is empty
+            // (the agent's own holds the database admin command). No pkill before it: at
+            // terminate that order ended in "Cannot fork" for the agent in the container test.
+            let end = "env -i PATH=\"$PATH\" timeout -s KILL 10 setpriv --reuid \"$1\" --regid \"$1\" --clear-groups kill -KILL -1 2>/dev/null; pkill -KILL -u \"$1\" || true";
+            sys.run("sh", &["-c", end, "sh", user], "")?;
             Ok(None)
         }
         Action::Unsuspend => {
@@ -558,7 +579,8 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 return Err(say("There is no backup named \"{}\". The names are listed on the service page.", &[name]));
             }
             // Unpacked by the account's own user, over what is there: files made since stay.
-            let unpack = "set -e; cd \"$1\"; rm -f database.sql; tar -xzf \"backups/$2\"";
+            // Not the SSH keys: who may log in is decided now, not by an archive from before a key was taken away.
+            let unpack = "set -e; cd \"$1\"; rm -f database.sql; tar -xzf \"backups/$2\" --exclude=./.ssh";
             sys.run("runuser", &["-u", user, "--", "sh", "-c", unpack, "sh", &acct.home, name], "").context("unpacking the backup")?;
             // The dump comes from the client's own files, so it must not run with more rights than
             // the client's database user has. The password travels on stdin, not in the process list.
@@ -821,6 +843,18 @@ pub mod tests {
 
         apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap();
         assert!(sys.files[VHOST].contains("return 503") && !sys.files[VHOST].contains("root "));
+        assert!(sys.log.last().unwrap().contains("pkill -KILL -u"), "what the account left running ends: {:?}", sys.log.last());
+        // A client's action that arrives after the suspension does not bring the site back.
+        let mut late = svc(7, "example.org");
+        (late.custom_action, late.custom_input) = ("add-domain".into(), "late.example.com".into());
+        let refused = apply(&mut sys, &cfg, Action::Custom, &late).unwrap_err();
+        for action in ["backup", "set-cron", "add-mailbox", "new-database-password"] {
+            late.custom_action = action.into();
+            let err = apply(&mut sys, &cfg, Action::Custom, &late).unwrap_err();
+            assert!(err.to_string().contains("suspended"), "{action}: {err}");
+        }
+        let late = refused;
+        assert!(late.to_string().contains("suspended") && sys.files[VHOST].contains("return 503"), "{late}");
         assert!(!sys.files.contains_key(POOL), "no PHP while suspended");
         assert!(sys.log.contains(&"usermod --lock --expiredate 1 wn7".to_string()));
 

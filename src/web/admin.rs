@@ -60,7 +60,7 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
            (SELECT count(*) FROM invoices WHERE status = 'unpaid'),
            (SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE status = 'unpaid'),
            (SELECT coalesce(sum(total_cents), 0) FROM invoices
-              WHERE status = 'paid' AND paid_at >= date('now', 'localtime', 'start of month')),
+              WHERE status = 'paid' AND NOT topup AND paid_at >= date('now', 'localtime', 'start of month')),
            (SELECT count(*) FROM services WHERE status = 'active'),
            (SELECT count(*) FROM services WHERE status = 'pending'),
            (SELECT count(*) FROM tickets WHERE status = 'open'),
@@ -342,14 +342,15 @@ async fn promo_toggle(State(app): State<App>, Admin(_): Admin, Path(code): Path<
 // ---- reports --------------------------------------------------------------------------------
 
 /// Per month: what was invoiced (cancellation documents count negative, so cancelled invoices
-/// drop out) and what was received.
+/// drop out) and what was received. Without credit top-ups: that money counts when the credit
+/// pays an invoice, or it would be in here twice.
 async fn reports(State(app): State<App>, Admin(user): Admin) -> Page {
     let months: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
         "SELECT month, sum(documents), sum(invoiced), sum(tax), sum(received) FROM (
             SELECT substr(created_at, 1, 7) AS month, 1 AS documents, total_cents AS invoiced, tax_cents AS tax, 0 AS received
-              FROM invoices
+              FROM invoices WHERE NOT topup
             UNION ALL
-            SELECT substr(paid_at, 1, 7), 0, 0, 0, total_cents FROM invoices WHERE status = 'paid'
+            SELECT substr(paid_at, 1, 7), 0, 0, 0, total_cents FROM invoices WHERE status = 'paid' AND NOT topup
          ) GROUP BY month ORDER BY month DESC LIMIT 36",
     )
     .fetch_all(&app.db)
@@ -371,9 +372,9 @@ async fn invoices_csv(State(app): State<App>, Admin(_): Admin, Path(month): Path
         .filter(|m| m.len() == 7 && m.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
         .ok_or(Error::NotFound)?;
     let s = settings::load(&app.db).await?;
-    let rows: Vec<(i64, String, String, String, i64, i64, i64, String, Option<String>, Option<String>, Option<i64>)> = sqlx::query_as(
+    let rows: Vec<(i64, String, String, String, i64, i64, i64, String, Option<String>, Option<String>, Option<i64>, bool)> = sqlx::query_as(
         "SELECT v.id, substr(v.created_at, 1, 10), u.name, u.company, v.total_cents, v.tax_cents, v.tax_rate_bp,
-                v.status, substr(v.paid_at, 1, 10), v.gateway, v.cancels
+                v.status, substr(v.paid_at, 1, 10), v.gateway, v.cancels, v.topup
          FROM invoices v JOIN users u ON u.id = v.user_id WHERE substr(v.created_at, 1, 7) = ? ORDER BY v.id",
     )
     .bind(month)
@@ -382,10 +383,10 @@ async fn invoices_csv(State(app): State<App>, Admin(_): Admin, Path(month): Path
     // German spreadsheets expect semicolons and decimal commas, the rest of the world commas and points.
     let (sep, point) = if crate::i18n::current() == "de" { (";", ",") } else { (",", ".") };
     let amount = |cents: i64| format!("{}{}{point}{:02}", if cents < 0 { "-" } else { "" }, cents.abs() / 100, cents.abs() % 100);
-    let head = ["Number", "Date", "Client", "Company", "Net", "VAT rate %", "VAT", "Gross", "Status", "Paid on", "Paid with", "Cancels"];
+    let head = ["Number", "Date", "Client", "Company", "Net", "VAT rate %", "VAT", "Gross", "Status", "Paid on", "Paid with", "Cancels", "Credit top-up"];
     // The BOM makes Excel read the file as UTF-8.
     let mut csv = format!("\u{feff}{}\r\n", head.map(|h| csv_cell(&tr(h))).join(sep));
-    for (id, date, name, company, total, tax, rate, status, paid_at, gateway, cancels) in rows {
+    for (id, date, name, company, total, tax, rate, status, paid_at, gateway, cancels, topup) in rows {
         let cells = [
             csv_cell(&settings::invoice_number(&s, id)),
             csv_cell(&date),
@@ -399,6 +400,7 @@ async fn invoices_csv(State(app): State<App>, Admin(_): Admin, Path(month): Path
             csv_cell(paid_at.as_deref().unwrap_or("")),
             csv_cell(gateway.as_deref().unwrap_or("")),
             csv_cell(&cancels.map(|c| settings::invoice_number(&s, c)).unwrap_or_default()),
+            csv_cell(&if topup { tr("Credit top-up") } else { String::new() }),
         ];
         csv += &cells.join(sep);
         csv += "\r\n";

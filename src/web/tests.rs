@@ -901,3 +901,45 @@ async fn prepaid_only_offers_no_other_way_to_pay_for_services() {
     assert_eq!(paid, "paid", "the fresh credit paid the open invoice");
     assert!(kim.page("/dashboard").await.contains("Guthaben: 5,00 €"));
 }
+
+#[tokio::test]
+async fn top_ups_are_not_revenue_and_hold_no_account() {
+    let app = crate::test_app().await;
+    sqlx::query("INSERT INTO settings VALUES ('topup_min', '5')").execute(&app.db).await.unwrap();
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    sqlx::query("UPDATE users SET is_admin = 1").execute(&app.db).await.unwrap();
+    let mut lea = Browser::new(&app);
+    lea.post("/register", "name=Lea&email=lea%40x.de&password=supersecret1").await;
+    // Paid in 20, an invoice over 10 paid from it: the month shows 10, not 30.
+    assert_eq!(lea.post("/credit/topup", "amount=20").await, "/invoices/1");
+    crate::billing::mark_paid(&app, 1, "bank", None).await.unwrap();
+    let bill = crate::billing::manual_invoice(&app, 2, "Setup", 1000, "2026-01-01").await.unwrap();
+    crate::billing::pay_from_credit(&app, bill, Some(2)).await.unwrap();
+    let report = kim.page("/admin/reports").await;
+    assert!(report.contains("10,00 €") && !report.contains("30,00 €") && !report.contains("20,00 €"), "{report}");
+    let month: String = sqlx::query_scalar("SELECT strftime('%Y-%m', 'now')").fetch_one(&app.db).await.unwrap();
+    let csv = kim.page(&format!("/admin/reports/{month}.csv")).await;
+    assert!(csv.contains(";\"\";\"Guthabenaufladung\"\r\n") && csv.contains("\"RE-00002\";"), "{csv}");
+    // A top-up with the wrong amount can be taken back, by its owner only; then a new one is possible.
+    let wrong = lea.post("/credit/topup", "amount=500").await;
+    assert!(lea.page(&wrong).await.contains("Aufladung zurückziehen"));
+    let mut other = Browser::new(&app);
+    other.post("/register", "name=Oli&email=oli%40x.de&password=supersecret1").await;
+    assert_eq!(other.send("POST", &format!("/credit/topup{}/withdraw", &wrong["/invoices".len()..]), "", None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(lea.post(&format!("/credit/topup{}/withdraw", &wrong["/invoices".len()..]), "").await, "/dashboard");
+    assert_ne!(lea.post("/credit/topup", "amount=50").await, wrong);
+    assert_eq!(lea.send("POST", "/credit/topup/1/withdraw", "", None).await.status, StatusCode::NOT_FOUND, "a paid one stays");
+    // An unpaid top-up is cancelled when the account closes, instead of holding it open.
+    let mut max = Browser::new(&app);
+    max.post("/register", "name=Max&email=max%40x.de&password=supersecret1").await;
+    let open = max.post("/credit/topup", "amount=20").await;
+    assert_eq!(max.post("/profile/close", "current=supersecret1").await, "/");
+    let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE '/invoices/' || id = ?").bind(open).fetch_one(&app.db).await.unwrap();
+    assert_eq!(status, "cancelled");
+    // With mail set up, paying in needs a confirmed address, like ordering.
+    sqlx::query("INSERT INTO settings VALUES ('smtp_url', 'smtp://localhost'), ('mail_from', 'a@b.c')").execute(&app.db).await.unwrap();
+    let mut new = Browser::new(&app);
+    new.post("/register", "name=Neu&email=neu%40x.de&password=supersecret1").await;
+    assert_eq!(new.send("POST", "/credit/topup", "amount=20", None).await.status, StatusCode::BAD_REQUEST);
+}

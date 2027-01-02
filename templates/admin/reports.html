@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
 {% block admin %}
 <h1>{{ _("Reports") }}</h1>
-<p>{{ _("Invoiced counts every document by its date; a cancellation document takes its invoice back out. Received counts payments by the day they arrived.") }}</p>
+<p>{{ _("Invoiced counts every document by its date; a cancellation document takes its invoice back out. Received counts payments by the day they arrived.") }} {{ _("Credit top-ups are in neither column: that money counts when the credit pays an invoice.") }}</p>
 <table>
   <tr><th>{{ _("Month") }}</th><th class="num">{{ _("Documents") }}</th><th class="num">{{ _("Invoiced") }}</th>
     <th class="num">{{ _("of which VAT") }}</th><th class="num">{{ _("Received") }}</th><th></th></tr>

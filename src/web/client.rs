@@ -25,6 +25,7 @@ pub fn routes() -> Router<App> {
         .route("/invoices/{id}/pay/{gateway}", post(pay))
         .route("/invoices/{id}/credit", post(pay_credit))
         .route("/credit/topup", post(topup))
+        .route("/credit/topup/{id}/withdraw", post(topup_withdraw))
         .route("/services/{id}", get(service))
         .route("/services/{id}/cancel", post(service_cancel))
         .route("/services/{id}/password", post(service_password))
@@ -352,6 +353,9 @@ struct Topup {
 async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> Page {
     let s = settings::load(&app.db).await?;
     let min = billing::topup_min_cents(&s).ok_or(Error::NotFound)?;
+    if auth::must_verify(&app, &user).await? {
+        return Err(bad(tr("Please confirm your email address first: open the link in the mail we sent you.")));
+    }
     let lang = i18n::current();
     let amount = crate::parse_cents(&form.amount).filter(|cents| (min..=billing::TOPUP_MAX_CENTS).contains(cents)).ok_or_else(|| {
         bad(trf("Please enter an amount between {} and {}.", &[&i18n::money(&lang, min), &i18n::money(&lang, billing::TOPUP_MAX_CENTS)]))
@@ -363,6 +367,17 @@ async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> P
         None => billing::topup_invoice(&app, user.id, amount, &billing::today(&app.db).await?).await?,
     };
     redirect(&format!("/invoices/{id}"))
+}
+
+/// The client takes an unpaid top-up back (a wrong amount, a change of mind).
+async fn topup_withdraw(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    let invoice = load_invoice(&app, &user, id).await?;
+    // Not one a direct debit is collecting: the bank has it.
+    if invoice.user_id != user.id || !invoice.topup || invoice.status != "unpaid" || invoice.sepa_file_id.unwrap_or(0) > 0 {
+        return Err(Error::NotFound);
+    }
+    billing::cancel_invoice(&app, id, Some(user.id)).await?;
+    redirect("/dashboard")
 }
 
 /// Sends the client to the gateway's hosted payment page.

@@ -53,7 +53,7 @@ _
 {% endif %}
 {% if invoice.reverse_charge %}. {{ _("Reverse charge: the recipient of the service owes the VAT.") }}
 {% endif %}
-{% if invoice.topup %}~ {{ _("This is a request for payment, not an invoice. The amount becomes credit; VAT is shown on the invoices that are paid from it.") }}
+{% if invoice.topup and not invoice.cancels %}~ {{ _("This is a request for payment, not an invoice. The amount becomes credit; VAT is shown on the invoices that are paid from it.") }}
 {% elif not invoice.cancels %}~ {{ _("Unless stated otherwise, the service date is the invoice date.") }}
 {% endif %}
 _

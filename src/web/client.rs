@@ -371,8 +371,10 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
     let doc = invoice_doc(&app, &s, &invoice).await?;
     let ictx = billing::invoice_ctx(&app, &s, invoice.id, i18n::current()).await?;
     // An invoice that is collected by direct debit offers no other way to pay, or it gets paid twice.
-    let debit = collected(&app, &s, &invoice).await?;
-    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && debit.is_none() {
+    // Prepaid only: an invoice for services is paid from credit; money comes in through top-ups.
+    let prepaid_only = settings::prepaid_only(&s) && !invoice.topup;
+    let debit = if prepaid_only { None } else { collected(&app, &s, &invoice).await? };
+    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && debit.is_none() && !prepaid_only {
         app.plugins
             .gateways
             .iter()
@@ -399,6 +401,8 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
         // Direct debit is offered: the page says so to a client who has given no mandate yet.
         debit_on => crate::sepa::enabled(&s),
         gateways => Serde(gateways),
+        prepaid_only,
+        can_top_up => billing::topup_min_cents(&s).is_some(),
         ..doc
     };
     render(&app, "invoice.html", Some(&user), ctx).await
@@ -463,6 +467,9 @@ async fn pay(State(app): State<App>, user: User, Path((id, key)): Path<(i64, Str
     let invoice = load_invoice(&app, &user, id).await?;
     if invoice.status != "unpaid" {
         return redirect(&format!("/invoices/{id}"));
+    }
+    if settings::prepaid_only(&s) && !invoice.topup {
+        return Err(Error::NotFound);
     }
     let gateway = app.plugins.gateway(&key).filter(|g| g.enabled(&s) && g.online()).ok_or(Error::NotFound)?;
     let url = gateway.checkout(&s, &billing::invoice_ctx(&app, &s, invoice.id, i18n::current()).await?).await?;

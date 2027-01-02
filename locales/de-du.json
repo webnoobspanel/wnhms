@@ -31,6 +31,7 @@
  "The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.": "Der Ereignis-Webhook antwortet nicht: {} Ereignisse warten. Prüfe die URL in den Einstellungen und das empfangende System.",
  "The link is on its way again. Please look into your mailbox.": "Der Link ist wieder unterwegs. Bitte sieh in dein Postfach.",
  "The link was sent a moment ago. Please wait five minutes before asking again.": "Der Link wurde gerade erst gesendet. Bitte warte fünf Minuten, bevor du ihn erneut anforderst.",
+ "This invoice is paid from your credit. Your credit: {}": "Diese Rechnung wird aus deinem Guthaben bezahlt. Dein Guthaben: {}",
  "Two-factor login is on: logging in needs a code from your authenticator app.": "Die Zwei-Faktor-Anmeldung ist an: Zum Anmelden brauchst du einen Code aus deiner Authenticator-App.",
  "We collect this invoice by SEPA direct debit from account {} (mandate {}). You do not need to do anything.": "Wir ziehen diese Rechnung per SEPA-Lastschrift vom Konto {} ein (Mandat {}). Du musst nichts weiter tun.",
  "We have also sent this confirmation to your email address. You can print this page or save it as a PDF.": "Diese Bestätigung haben wir dir auch per E-Mail geschickt. Du kannst die Seite drucken oder als PDF speichern.",

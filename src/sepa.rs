@@ -196,7 +196,8 @@ async fn mandate_revoke(State(app): State<App>, user: User) -> Page {
 pub(crate) const COLLECTABLE: &str = "v.status = 'unpaid' AND v.total_cents > 0 AND v.sepa_file_id IS NULL
     AND EXISTS (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)
     AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services s ON s.id = i.service_id
-                    WHERE i.invoice_id = v.id AND s.cancel_at_period_end AND i.period = s.next_due)";
+                    WHERE i.invoice_id = v.id AND s.cancel_at_period_end AND i.period = s.next_due)
+    AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1'))";
 
 async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     let s = settings::load(&app.db).await?;

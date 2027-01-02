@@ -52,6 +52,7 @@ pub const DEFS: &[Def] = &[
     def("sepa_creditor_id", key("SEPA direct debit: your creditor identifier (empty = off)"), "", Kind::Text),
     def("sepa_iban", key("SEPA direct debit: IBAN of the account that collects"), "", Kind::Text),
     def("topup_min", key("Prepaid: smallest amount clients can pay in as credit themselves, e.g. 5 (empty = clients cannot top up)"), "", Kind::Text),
+    def("prepaid_only", key("Prepaid only: services are paid from credit and in no other way (clients top up first)"), "0", Kind::YesNo),
     def("terminate_days", key("Terminate suspended services after this many days overdue (0 = never)"), "0", Kind::Text),
     def("admin_email", key("Email address for notifications to the team"), "", Kind::Text),
     def("ticket_close_days", key("Close answered tickets after this many days without a reply from the client (0 = never)"), "0", Kind::Text),
@@ -105,6 +106,10 @@ pub fn reply_templates(value: &str) -> Vec<(String, String)> {
         .filter_map(|block| block.trim().split_once('\n'))
         .map(|(title, text)| (title.trim().to_owned(), text.trim().to_owned()))
         .collect()
+}
+
+pub fn prepaid_only(s: &Settings) -> bool {
+    s["prepaid_only"] == "1"
 }
 
 pub fn small_business(s: &Settings) -> bool {

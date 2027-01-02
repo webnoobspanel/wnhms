@@ -200,7 +200,12 @@ impl<'a> Account<'a> {
              listen = {}\nlisten.owner = {nginx}\nlisten.group = {nginx}\npm = ondemand\npm.max_children = 5\n\
              pm.process_idle_timeout = 30s\nphp_admin_value[open_basedir] = {home}:/tmp\n\
              ; The site's PHP errors, where its owner can read them (written with the owner's rights).\n\
-             php_admin_flag[log_errors] = on\nphp_admin_value[error_log] = {home}/php-error.log\n",
+             php_admin_flag[log_errors] = on\nphp_admin_value[error_log] = {home}/php-error.log\n\
+             ; All pools share one cache of compiled scripts. Without the check a script another\n\
+             ; account's visitor had compiled is handed out from it, past file rights and open_basedir.\n\
+             php_admin_flag[opcache.validate_permission] = on\n\
+             ; And no account empties that cache or lists what is in it.\n\
+             php_admin_value[opcache.restrict_api] = /nonexistent\n",
             self.socket,
             home = self.home
         )
@@ -465,6 +470,11 @@ pub fn retry_certificate(sys: &mut impl System, cfg: &Config, name: &str) -> Res
 pub fn refresh_sites(sys: &mut impl System, cfg: &Config) -> Result<()> {
     // `publish` removes a vhost nginx rejects; with nginx broken beforehand that would be every site.
     sys.run("nginx", &["-t"], "").context("nginx rejects its configuration as it is; no site was rewritten")?;
+    if !cfg.certbot_email.is_empty() {
+        // The sites rewritten below point their certificate checks here; on a server set up
+        // before that folder existed nothing else would create it, and every renewal would fail.
+        sys.run("mkdir", &["-p", ACME_ROOT], "")?;
+    }
     for name in sys.list(&cfg.nginx_dir) {
         let id = name.strip_prefix("webnoobs-wn").and_then(|n| n.strip_suffix(".conf")).and_then(|n| n.parse().ok());
         let (Some(id), Some(conf)) = (id, sys.read(&format!("{}/{name}", cfg.nginx_dir))) else { continue };
@@ -820,7 +830,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                     // the agent's own (the database admin command among it) is not for the account.
                     // The main database goes to database.sql, an additional one (wn7_shop) to database-shop.sql.
                     let script = format!(
-                        "set -e; umask 077; user=$1; home=$2; mkdir -p /var/lib/webnoobs/dumps; tmp=/var/lib/webnoobs/dumps/$user; shift 2; \
+                        "set -e; umask 077; user=$1; home=$2; mkdir -p /var/lib/webnoobs-agent/dumps; tmp=/var/lib/webnoobs-agent/dumps/$user; shift 2; \
                          for db in \"$user\" \"$@\"; do {} \"$db\" > \"$tmp\"; \
                          file=database.sql; [ \"$db\" = \"$user\" ] || file=\"database-${{db#\"$user\"_}}.sql\"; \
                          env -i PATH=\"$PATH\" runuser -u \"$user\" -- sh -c 'umask 077; cat > \"$1/$2\"' sh \"$home\" \"$file\" < \"$tmp\"; done",
@@ -830,10 +840,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                     let mut args = vec!["-c", script.as_str(), "sh", user, acct.home.as_str()];
                     args.extend(more.iter().map(String::as_str));
                     // On disk, not in /tmp or /run: those are memory, and a large database would fill them.
+                    // In a folder of its own: made here with umask 077, it must not be the parent of
+                    // the certificate checks (nginx reads those) or the billing core's data folder.
                     // The dump lies at a path only root can write to, and is removed here whatever
                     // happened: a step stopped at its deadline is killed and cleans up nothing itself.
                     let dumped = sys.run("sh", &args, "").context("dumping the databases");
-                    sys.remove(&format!("/var/lib/webnoobs/dumps/{user}"))?;
+                    sys.remove(&format!("/var/lib/webnoobs-agent/dumps/{user}"))?;
                     dumped?;
                 }
                 // shortcut: runs while the request waits, so a site of many gigabytes outlasts the core's
@@ -1087,7 +1099,6 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             let left = sys.check("id", &["-u", user])?;
             let served = served.or_else(|| valid_domain(&svc.label).ok().filter(|domain| left && domain_owner(sys, &acct, domain).is_none()));
             acct.schedule(sys, None)?;
-            mail::forget(sys, cfg, user)?;
             acct.publish(sys, None, false)?;
             if let Some(domain) = served.filter(|_| !cfg.certbot_email.is_empty()) {
                 // A delete that failed (certbot was busy renewing, say) must not pass for done: the
@@ -1114,10 +1125,15 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 sys.run("sh", &["-c", SWEEP, "sh", user], "")?;
                 sys.run("userdel", &["--remove", user], "")?;
             }
+            // The mail tables after the account's programs have ended, not before: publishing
+            // takes seconds, and a program that keeps starting its successor would use them.
+            mail::forget(sys, cfg, user)?;
             // userdel leaves both: the account's group, because the web server is a member of it,
             // and a crontab the account made for itself (PHP can call crontab). Gone already is fine.
             sys.check("groupdel", &[user])?;
             sys.remove(&format!("/var/spool/cron/crontabs/{user}"))?;
+            // A dump of a backup that an agent restart cut short.
+            sys.remove(&format!("/var/lib/webnoobs-agent/dumps/{user}"))?;
             // What a half-finished create or an interrupted userdel left of the home directory.
             // rm does not follow links; the path is ours (web root + account name).
             sys.run("rm", &["-rf", "--one-file-system", "--", &acct.home], "")?;
@@ -1687,7 +1703,7 @@ pub mod tests {
 
         // Backups are made and unpacked by the account's own user; only real backup names are accepted.
         let backed_up = custom(&mut sys, 7, "example.org", "backup", "", &data).unwrap().unwrap();
-        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; umask 077; user=$1; home=$2; mkdir -p /var/lib/webnoobs/dumps; tmp=/var/lib/webnoobs/dumps/$user") && l.ends_with("sh wn7 /var/www/wn7")), "{:?}", sys.log);
+        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; umask 077; user=$1; home=$2; mkdir -p /var/lib/webnoobs-agent/dumps; tmp=/var/lib/webnoobs-agent/dumps/$user") && l.ends_with("sh wn7 /var/www/wn7")), "{:?}", sys.log);
 
         // Additional databases: the account's own names only, granted to its user, part of the backup.
         let shop = custom(&mut sys, 7, "example.org", "add-database", " shop ", &data).unwrap().unwrap();
@@ -1699,7 +1715,7 @@ pub mod tests {
             assert!(custom(&mut sys, 7, "example.org", "add-database", bad, &both).is_err(), "{bad}");
         }
         custom(&mut sys, 7, "example.org", "backup", "", &both).unwrap();
-        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; umask 077; user=$1; home=$2; mkdir -p /var/lib/webnoobs/dumps; tmp=/var/lib/webnoobs/dumps/$user") && l.ends_with("sh wn7 /var/www/wn7 wn7_shop wn7_blog2")), "{:?}", sys.log);
+        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; umask 077; user=$1; home=$2; mkdir -p /var/lib/webnoobs-agent/dumps; tmp=/var/lib/webnoobs-agent/dumps/$user") && l.ends_with("sh wn7 /var/www/wn7 wn7_shop wn7_blog2")), "{:?}", sys.log);
         // A list the core sends back with foreign names in it reaches no other database.
         let mut forged = both.clone();
         forged["More databases"] = json!("wn7_shop, wn8_shop, mysql, wn7_x`y, wn71");

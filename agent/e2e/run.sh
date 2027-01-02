@@ -115,6 +115,18 @@ expect "PHP reaches its database" "$(site other.org /db.php; cat /tmp/out)" "php
 echo '<?php echo @file_get_contents("/var/www/wn7/public/secret.php") === false ? "denied" : "LEAK";' > /var/www/wn8/public/spy.php
 chown wn8:wn8 /var/www/wn8/public/spy.php
 expect "accounts can't read each other" "$(site other.org /spy.php; cat /tmp/out)" "denied"
+# Nor through PHP's cache of compiled scripts, which all accounts share: once a visitor made PHP
+# compile wn7's file, wn8 including it must not get the cached copy, and wn8 has no say over the cache.
+cat > /var/www/wn8/public/cache.php <<'PHP'
+<?php @include "/var/www/wn7/public/secret.php";
+echo " reset:", (function_exists("opcache_reset") && @opcache_reset()) ? "yes" : "no";
+echo " status:", (function_exists("opcache_get_status") && is_array(@opcache_get_status())) ? "yes" : "no";
+PHP
+chown wn8:wn8 /var/www/wn8/public/cache.php
+site example.org /secret.php >/dev/null
+cached=$(curl -sk --resolve "other.org:443:127.0.0.1" "https://other.org/cache.php")
+case "$cached" in *db-password*) fail "an account read another's PHP file from the shared cache: $cached" ;; esac
+expect "an account cannot empty or list the shared PHP cache" "$cached" "reset:no status:no"
 # Nor through the web server, which may read every account's files: a link to another account's file is not served.
 echo secret8 > /var/www/wn8/public/secret.txt; chown wn8: /var/www/wn8/public/secret.txt
 runuser -u wn7 -- ln -s /var/www/wn8/public/secret.txt /var/www/wn7/public/leak.txt
@@ -456,7 +468,7 @@ runuser -u wn7 -- mkfifo /var/www/wn7/database.sql
 CA=backup; CI=
 expect "a backup that hangs is stopped" "$(call custom 7 example.org)" "took longer than 15 seconds"
 pgrep -u wn7 -x cat >/dev/null && fail "the stopped step left its process behind"
-[ -e /var/lib/webnoobs/dumps/wn7 ] && fail "the stopped backup left the database dump behind"
+[ -e /var/lib/webnoobs-agent/dumps/wn7 ] && fail "the stopped backup left the database dump behind"
 rm -f /var/www/wn7/database.sql
 expect "the agent works again after that" "$(call custom 7 example.org)" '"Backups":'
 # A program of the account that keeps starting its successor must not outlive the account or block its end.

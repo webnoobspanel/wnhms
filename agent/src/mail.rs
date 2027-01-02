@@ -208,11 +208,15 @@ fn end_sending(sys: &mut impl System) {
 
 /// Forgets all mailboxes of an account that is being terminated; the mail goes with its home.
 pub fn forget(sys: &mut impl System, cfg: &Config, user: &str) -> Result<()> {
-    if cfg.mail_dir.is_empty() || sys.read(&file(cfg, user)).is_none() {
+    // Also when the account's file is gone already: a first try may have removed it and then
+    // failed to tell the mail servers, which would go on with its addresses.
+    if cfg.mail_dir.is_empty() {
         return Ok(());
     }
+    store(sys, cfg, user, &[], false)?;
+    // After the tables, so that a mail program connecting again at once finds the login gone.
     end_sending(sys);
-    store(sys, cfg, user, &[], false)
+    Ok(())
 }
 
 #[cfg(test)]

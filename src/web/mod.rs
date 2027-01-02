@@ -242,6 +242,8 @@ pub struct Invoice {
     pub gateway: Option<String>,
     /// Set on a cancellation document: the invoice it cancels.
     pub cancels: Option<i64>,
+    /// A request to pay in credit, not an invoice for a service.
+    pub topup: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -294,7 +296,7 @@ pub const SERVICES: &str = "SELECT s.id, s.user_id, p.name AS product, u.email, 
     ORDER BY s.id DESC LIMIT ?3 OFFSET ?4";
 
 pub const INVOICES: &str = "SELECT v.id, v.user_id, u.email, v.status, v.total_cents, v.tax_cents, v.tax_rate_bp,
-        v.small_business, v.reverse_charge, v.sepa_file_id, v.due_date, v.created_at, v.paid_at, v.gateway, v.cancels
+        v.small_business, v.reverse_charge, v.sepa_file_id, v.due_date, v.created_at, v.paid_at, v.gateway, v.cancels, v.topup
     FROM invoices v JOIN users u ON u.id = v.user_id
     WHERE (?1 IS NULL OR v.user_id = ?1) AND (?2 IS NULL OR v.status = ?2)
       AND (?5 IS NULL OR instr(lower(u.email || ' ' || u.name || ' ' || u.company), lower(?5)) OR v.id = CAST(ltrim(?5, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#. ') AS INTEGER))

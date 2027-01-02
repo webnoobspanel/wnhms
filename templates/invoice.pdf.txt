@@ -21,8 +21,8 @@ _
 . {{ _("Date: {}", invoice.created_at[:10]|date) }}
 . {{ _("This document cancels invoice") }} {{ refs.cancels }}.
 {% else %}
-# {{ _("Invoice {}", invoice.number) }}
-. {{ _("Invoice date: {}", invoice.created_at[:10]|date) }}
+# {{ _("Credit top-up {}", invoice.number) if invoice.topup else _("Invoice {}", invoice.number) }}
+. {{ _("Date: {}", invoice.created_at[:10]|date) if invoice.topup else _("Invoice date: {}", invoice.created_at[:10]|date) }}
 . {{ _("Due on {}", invoice.due_date|date) }}
 {% if invoice.status != "unpaid" %}. {{ invoice.status|label|capitalize }}{% if invoice.paid_at %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
 {% endif %}
@@ -53,7 +53,8 @@ _
 {% endif %}
 {% if invoice.reverse_charge %}. {{ _("Reverse charge: the recipient of the service owes the VAT.") }}
 {% endif %}
-{% if not invoice.cancels %}~ {{ _("Unless stated otherwise, the service date is the invoice date.") }}
+{% if invoice.topup %}~ {{ _("This is a request for payment, not an invoice. The amount becomes credit; VAT is shown on the invoices that are paid from it.") }}
+{% elif not invoice.cancels %}~ {{ _("Unless stated otherwise, the service date is the invoice date.") }}
 {% endif %}
 _
 {% for line in seller.footer|lines %}~ {{ line }}

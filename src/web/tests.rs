@@ -857,3 +857,27 @@ async fn saved_payment_method_pays_due_invoices() {
     crate::billing::run(&app, "2026-02-01").await.unwrap();
     assert_eq!(status(third).await.0, "unpaid", "nothing saved, nothing charged");
 }
+
+#[tokio::test]
+async fn clients_top_up_their_credit() {
+    let app = crate::test_app().await;
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    // Off until the host names a smallest amount.
+    assert!(!kim.page("/dashboard").await.contains("/credit/topup"));
+    assert_eq!(kim.send("POST", "/credit/topup", "amount=20", None).await.status, StatusCode::NOT_FOUND);
+    sqlx::query("INSERT INTO settings VALUES ('topup_min', '5')").execute(&app.db).await.unwrap();
+    assert!(kim.page("/dashboard").await.contains("mindestens 5,00 €"));
+    for wrong in ["4,99", "10000,01", "abc", "-20", ""] {
+        assert_eq!(kim.send("POST", "/credit/topup", &format!("amount={wrong}"), None).await.status, StatusCode::BAD_REQUEST, "{wrong}");
+    }
+    assert_eq!(kim.post("/credit/topup", "amount=20").await, "/invoices/1");
+    assert_eq!(kim.post("/credit/topup", "amount=50").await, "/invoices/1", "one open request at a time");
+    let page = kim.page("/invoices/1").await;
+    assert!(page.contains("Guthabenaufladung RE-00001") && page.contains("20,00 €") && page.contains("keine Rechnung") && !page.contains("Umsatzsteuer 19"), "{page}");
+    assert!(!page.contains("/invoices/1/xml"));
+    assert_eq!(kim.status("GET", "/invoices/1/xml").await, StatusCode::NOT_FOUND);
+    assert_eq!(kim.status("GET", "/invoices/1/pdf").await, StatusCode::OK);
+    crate::billing::mark_paid(&app, 1, "bank", None).await.unwrap();
+    assert!(kim.page("/dashboard").await.contains("Guthaben: 20,00 €"));
+}

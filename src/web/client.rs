@@ -24,6 +24,7 @@ pub fn routes() -> Router<App> {
         .route("/invoices/{id}/xml", get(invoice_xml))
         .route("/invoices/{id}/pay/{gateway}", post(pay))
         .route("/invoices/{id}/credit", post(pay_credit))
+        .route("/credit/topup", post(topup))
         .route("/services/{id}", get(service))
         .route("/services/{id}/cancel", post(service_cancel))
         .route("/services/{id}/password", post(service_password))
@@ -56,6 +57,7 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
         tickets => Serde(tickets),
         must_verify => auth::must_verify(&app, &user).await?,
         credit_cents => billing::credit_balance(&app.db, user.id).await?,
+        topup_min => billing::topup_min_cents(&s),
         // What is new in the last two weeks is pointed out here.
         news => sqlx::query_scalar::<_, String>("SELECT title FROM news WHERE created_at > datetime('now', '-14 days') ORDER BY id DESC LIMIT 1")
             .fetch_optional(&app.db)
@@ -203,7 +205,7 @@ async fn cart_order(State(app): State<App>, user: User, Form(form): Form<Order>)
 }
 
 const INVOICE: &str = "SELECT v.id, v.user_id, u.email, v.status, v.total_cents, v.tax_cents, v.tax_rate_bp,
-            v.small_business, v.reverse_charge, v.sepa_file_id, v.due_date, v.created_at, v.paid_at, v.gateway, v.cancels
+            v.small_business, v.reverse_charge, v.sepa_file_id, v.due_date, v.created_at, v.paid_at, v.gateway, v.cancels, v.topup
      FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?";
 
 /// Any invoice, with its printed number. Does not ask who wants it.
@@ -317,7 +319,8 @@ async fn invoice_pdf(State(app): State<App>, user: User, Path(id): Path<i64>) ->
 /// The invoice as an e-invoice (XRechnung).
 async fn invoice_xml(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
     let s = settings::load(&app.db).await?;
-    let invoice = load_invoice(&app, &user, id).await?;
+    // A top-up is no invoice, so there is no e-invoice of it.
+    let invoice = Some(load_invoice(&app, &user, id).await?).filter(|v| !v.topup).ok_or(Error::NotFound)?;
     let (name, file) = crate::einvoice::xml(&app, &s, &invoice, i18n::current()).await?.map_err(|missing| bad(e_invoice_missing(&missing)))?;
     let headers = [(header::CONTENT_TYPE, "application/xml".to_owned()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned())];
     Ok((headers, file).into_response())
@@ -332,6 +335,29 @@ async fn pay_credit(State(app): State<App>, user: User, Path(id): Path<i64>) -> 
     if !billing::pay_from_credit(&app, id, Some(user.id)).await? {
         return Err(bad(tr("The credit does not cover this invoice.")));
     }
+    redirect(&format!("/invoices/{id}"))
+}
+
+#[derive(Deserialize)]
+struct Topup {
+    amount: String,
+}
+
+/// Prepaid: the client asks to pay money in. They get a request for payment over the amount,
+/// with every payment method an invoice has; once it is paid, the amount is their credit.
+async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> Page {
+    let s = settings::load(&app.db).await?;
+    let min = billing::topup_min_cents(&s).ok_or(Error::NotFound)?;
+    let lang = i18n::current();
+    let amount = crate::parse_cents(&form.amount).filter(|cents| (min..=billing::TOPUP_MAX_CENTS).contains(cents)).ok_or_else(|| {
+        bad(trf("Please enter an amount between {} and {}.", &[&i18n::money(&lang, min), &i18n::money(&lang, billing::TOPUP_MAX_CENTS)]))
+    })?;
+    // One open request at a time: nobody needs a stack of them, and each one sends a mail.
+    let open: Option<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE user_id = ? AND topup AND status = 'unpaid'").bind(user.id).fetch_optional(&app.db).await?;
+    let id = match open {
+        Some(id) => id,
+        None => billing::topup_invoice(&app, user.id, amount, &billing::today(&app.db).await?).await?,
+    };
     redirect(&format!("/invoices/{id}"))
 }
 

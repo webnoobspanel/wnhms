@@ -1092,6 +1092,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn direct_debit_leaves_the_renewal_of_a_cancelled_service_alone() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'Kim')").execute(&app.db).await.unwrap();
+        run(&app, "2026-01-28").await.unwrap(); // writes the renewal for the term from 02-10
+        let collectable = format!("SELECT count(*) FROM invoices v WHERE {}", crate::sepa::COLLECTABLE);
+        assert_eq!(count(&app, &collectable).await, 1);
+        sqlx::query("UPDATE services SET cancel_at_period_end = 1").execute(&app.db).await.unwrap();
+        assert_eq!(count(&app, &collectable).await, 0, "a term that never starts is not collected");
+        sqlx::query("UPDATE services SET cancel_at_period_end = 0").execute(&app.db).await.unwrap();
+        assert_eq!(count(&app, &collectable).await, 1, "taking the cancellation back makes it due again");
+    }
+
+    #[tokio::test]
     async fn unpaid_order_expires() {
         let app = app_with_client().await;
         order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap(); // due 01-08

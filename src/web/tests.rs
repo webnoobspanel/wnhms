@@ -831,6 +831,23 @@ async fn saved_payment_method_pays_due_invoices() {
     crate::billing::run(&app, "2026-01-16").await.unwrap();
     assert_eq!(calls.lock().unwrap().iter().filter(|c| c.starts_with("intent")).count(), 1);
 
+    // No charge for a term the client has cancelled (the service could not be ended yet, or the
+    // team holds it), and none after a direct debit came back: that mail asks to pay another way.
+    sqlx::query("INSERT INTO products (name, price_cents, cycle, module) VALUES ('Web', 1190, 'yearly', 'manual')").execute(&app.db).await.unwrap();
+    sqlx::query("INSERT INTO services (user_id, product_id, status, price_cents, module, next_due, cancel_at_period_end) VALUES (1, 1, 'active', 1190, 'manual', '2026-01-15', 1)")
+        .execute(&app.db).await.unwrap();
+    let cancelled_term = crate::billing::manual_invoice(&app, 1, "Renewal", 1190, "2026-01-01").await.unwrap();
+    sqlx::query("UPDATE invoice_items SET service_id = 1 WHERE invoice_id = ?").bind(cancelled_term).execute(&app.db).await.unwrap();
+    let returned = crate::billing::manual_invoice(&app, 1, "Returned", 900, "2026-01-01").await.unwrap();
+    sqlx::query("UPDATE invoices SET sepa_file_id = 0 WHERE id = ?").bind(returned).execute(&app.db).await.unwrap();
+    // What this test is about is the charge, not the end of the service.
+    sqlx::query("UPDATE services SET next_due = '2027-01-15'").execute(&app.db).await.unwrap();
+    crate::billing::run(&app, "2026-01-16").await.unwrap();
+    let intents = calls.lock().unwrap().iter().filter(|c| c.starts_with("intent")).cloned().collect::<Vec<_>>();
+    assert_eq!(intents.len(), 1, "{intents:?}");
+    assert_eq!((status(cancelled_term).await.0, status(returned).await.0), ("unpaid".to_string(), "unpaid".to_string()));
+    sqlx::query("UPDATE invoices SET status = 'cancelled' WHERE id IN (?, ?)").bind(cancelled_term).bind(returned).execute(&app.db).await.unwrap();
+
     // Refunds: cancelling a paid invoice sends the money back through Stripe, once. If Stripe
     // refuses, the invoice stays as it is and the admin is told why.
     let mut boss = Browser::new(&app);

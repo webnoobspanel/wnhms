@@ -227,6 +227,10 @@ impl Gateway for Stripe {
             .await?
             .json()
             .await?;
+        // An error answer (key changed, rate limit, outage) has no list either; it is not "no card saved".
+        if !methods["data"].is_array() {
+            bail!("Stripe did not list the payment methods: {}", methods["error"]["message"].as_str().unwrap_or("no list in the answer"));
+        }
         let Some(method) = methods["data"][0]["id"].as_str() else { return Ok(None) };
         let (total, id) = (inv.total_cents.to_string(), inv.id.to_string());
         let res: Value = http

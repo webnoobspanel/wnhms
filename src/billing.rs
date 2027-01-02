@@ -794,7 +794,12 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         "SELECT DISTINCT v.id FROM invoices v JOIN invoice_items i ON i.invoice_id = v.id
          JOIN services s ON s.id = i.service_id
          WHERE v.status = 'unpaid' AND coalesce(v.sepa_file_id, 0) = 0 -- not while the bank is collecting it
-           AND ((s.status = 'pending' AND v.due_date < date(?1, ?2)) OR s.status = 'cancelled')",
+           AND ((s.status = 'pending' AND v.due_date < date(?1, ?2)) OR s.status = 'cancelled')
+           -- An active service of a shared invoice is invoiced anew by the next run. A suspended one
+           -- is not: voiding the invoice it is suspended for would leave it nothing to pay and no
+           -- way back. So that invoice stays, whole.
+           AND NOT EXISTS (SELECT 1 FROM invoice_items i2 JOIN services s2 ON s2.id = i2.service_id
+                           WHERE i2.invoice_id = v.id AND s2.status = 'suspended')",
         today,
         EXPIRE_UNPAID_ORDER_AFTER,
     )
@@ -809,18 +814,25 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         "UPDATE invoices AS v SET charge_tried = 1
          WHERE v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND v.due_date <= ?1
            AND (SELECT pay_customer FROM users WHERE id = v.user_id) != ''
-           AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))
+           -- A debit that came back (sepa_file_id = 0) is not tried on the card: its mail asks the
+           -- client to pay another way, and a transfer already on its way would make it twice.
+           AND v.sepa_file_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)
+           -- Not for a term the client has cancelled (the service ends instead, or is held by the team).
+           AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services sv ON sv.id = i.service_id
+                           WHERE i.invoice_id = v.id AND sv.cancel_at_period_end AND sv.status IN ('active', 'suspended'))
          RETURNING id, user_id",
     )
     .bind(today)
     .fetch_all(&app.db)
     .await?;
     for (invoice_id, user_id) in chargeable {
-        let ctx = invoice_ctx(app, &s, invoice_id, mail::user_lang(&app.db, user_id).await?).await?;
-        let Some(gateway) = app.plugins.gateway(&ctx.pay_gateway).filter(|g| g.enabled(&s)) else { continue };
-        match gateway.charge(&s, &ctx).await {
-            Ok(Some(reference)) => {
+        // Every invoice of the list is marked as tried already, so one that fails must not take the rest with it.
+        let charged: Result<()> = async {
+            let ctx = invoice_ctx(app, &s, invoice_id, mail::user_lang(&app.db, user_id).await?).await?;
+            let Some(gateway) = app.plugins.gateway(&ctx.pay_gateway).filter(|g| g.enabled(&s)) else { return Ok(()) };
+            let reference = gateway.charge(&s, &ctx).await.with_context(|| ctx.number.clone())?;
+            if let Some(reference) = reference {
                 mark_paid(app, invoice_id, &ctx.pay_gateway, None).await?;
                 sqlx::query("UPDATE invoices SET payment_ref = ? WHERE id = ? AND gateway = ?")
                     .bind(reference)
@@ -829,11 +841,12 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
                     .execute(&app.db)
                     .await?;
             }
-            Ok(None) => {}
-            Err(e) => {
-                eprintln!("automatic payment of invoice {invoice_id}: {e:#}");
-                crate::log(&app.db, None, &logf("Automatic payment of invoice {} failed: {}", &[&ctx.number, &format!("{e:#}")])).await?;
-            }
+            Ok(())
+        }
+        .await;
+        if let Err(e) = charged {
+            eprintln!("automatic payment of invoice {invoice_id}: {e:#}");
+            crate::log(&app.db, None, &logf("Automatic payment of invoice {} failed: {}", &[&invoice_id.to_string(), &format!("{e:#}")])).await?;
         }
     }
 
@@ -1089,6 +1102,24 @@ mod tests {
         assert_eq!(count(&app, "SELECT count(*) FROM invoices").await, 1, "no renewal invoice");
         run(&app, "2026-02-10").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn an_invoice_shared_with_a_running_service_is_not_voided() {
+        let app = app_with_client().await;
+        // Two services renewed on one invoice; it went unpaid and both were suspended.
+        for label in ["a.example", "b.example"] {
+            let invoice = order(&app, 1, 1, label, "2026-01-01", "", &[]).await.unwrap();
+            mark_paid(&app, invoice, "bank", None).await.unwrap();
+        }
+        run(&app, "2026-01-25").await.unwrap();
+        let shared: i64 = sqlx::query_scalar("SELECT invoice_id FROM invoice_items WHERE service_id = 2 ORDER BY id DESC LIMIT 1").fetch_one(&app.db).await.unwrap();
+        assert_eq!(count(&app, &format!("SELECT count(DISTINCT service_id) FROM invoice_items WHERE invoice_id = {shared}")).await, 2, "one renewal invoice for both");
+        // The client gives one of them up; the other must stay payable.
+        sqlx::query("UPDATE services SET status = 'suspended' WHERE id = 2").execute(&app.db).await.unwrap();
+        sqlx::query("UPDATE services SET status = 'cancelled' WHERE id = 1").execute(&app.db).await.unwrap();
+        run(&app, "2026-01-26").await.unwrap();
+        assert_eq!(count(&app, &format!("SELECT status = 'unpaid' FROM invoices WHERE id = {shared}")).await, 1);
     }
 
     #[tokio::test]

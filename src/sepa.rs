@@ -191,8 +191,12 @@ async fn mandate_revoke(State(app): State<App>, user: User) -> Page {
 }
 
 /// Open invoices of clients with a mandate that are in no file yet.
-const COLLECTABLE: &str = "v.status = 'unpaid' AND v.total_cents > 0 AND v.sepa_file_id IS NULL
-    AND EXISTS (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)";
+/// Not the renewal of a service its client has cancelled to the end of the term: that period
+/// never starts, and the invoice is dropped when the service ends.
+pub(crate) const COLLECTABLE: &str = "v.status = 'unpaid' AND v.total_cents > 0 AND v.sepa_file_id IS NULL
+    AND EXISTS (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services s ON s.id = i.service_id
+                    WHERE i.invoice_id = v.id AND s.cancel_at_period_end AND i.period = s.next_due)";
 
 async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     let s = settings::load(&app.db).await?;

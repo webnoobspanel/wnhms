@@ -115,6 +115,11 @@ expect "PHP reaches its database" "$(site other.org /db.php; cat /tmp/out)" "php
 echo '<?php echo @file_get_contents("/var/www/wn7/public/secret.php") === false ? "denied" : "LEAK";' > /var/www/wn8/public/spy.php
 chown wn8:wn8 /var/www/wn8/public/spy.php
 expect "accounts can't read each other" "$(site other.org /spy.php; cat /tmp/out)" "denied"
+# Nor through temporary files: each account's PHP has its own folder for them, and no way into /tmp.
+echo '<?php echo sys_get_temp_dir(), ":", @file_put_contents("/tmp/shared-probe", "x") === false ? "no-tmp" : "SHARED", ":", file_put_contents(tempnam(sys_get_temp_dir(), "t"), "x") === 1 ? "own-ok" : "own-fails";' > /var/www/wn8/public/tmp.php
+chown wn8:wn8 /var/www/wn8/public/tmp.php
+expect "PHP's temporary files stay in the account" "$(site other.org /tmp.php; cat /tmp/out)" "/var/www/wn8/tmp:no-tmp:own-ok"
+rm -f /var/www/wn8/public/tmp.php /var/www/wn8/tmp/t*
 # Nor through PHP's cache of compiled scripts, which all accounts share: once a visitor made PHP
 # compile wn7's file, wn8 including it must not get the cached copy, and wn8 has no say over the cache.
 cat > /var/www/wn8/public/cache.php <<'PHP'

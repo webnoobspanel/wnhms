@@ -198,7 +198,10 @@ impl<'a> Account<'a> {
         format!(
             "; Managed by webnoobs-agent. Changes are overwritten.\n[webnoobs-{user}]\nuser = {user}\ngroup = {user}\n\
              listen = {}\nlisten.owner = {nginx}\nlisten.group = {nginx}\npm = ondemand\npm.max_children = 5\n\
-             pm.process_idle_timeout = 30s\nphp_admin_value[open_basedir] = {home}:/tmp\n\
+             pm.process_idle_timeout = 30s\nphp_admin_value[open_basedir] = {home}\n\
+             ; Temporary files in the account's own folder, not in the /tmp all accounts share: there\n\
+             ; one account could read what another left, or plant the file another is about to run.\n\
+             php_admin_value[upload_tmp_dir] = {home}/tmp\nphp_admin_value[sys_temp_dir] = {home}/tmp\nenv[TMPDIR] = {home}/tmp\n\
              ; The site's PHP errors, where its owner can read them (written with the owner's rights).\n\
              php_admin_flag[log_errors] = on\nphp_admin_value[error_log] = {home}/php-error.log\n\
              ; All pools share one cache of compiled scripts. Without the check a script another\n\
@@ -217,6 +220,10 @@ impl<'a> Account<'a> {
     fn publish(&self, sys: &mut impl System, vhost: Option<String>, pool: bool) -> Result<()> {
         if self.php() {
             if pool {
+                // The folder the pool names for temporary files; made by the account itself, so
+                // whatever lies at that path, only its own rights apply. Not being able to is the
+                // account's own doing and no reason to keep the site down.
+                sys.check("runuser", &["-u", &self.user, "--", "mkdir", "-p", "-m", "700", &format!("{}/tmp", self.home)])?;
                 sys.write(&self.pool, &self.pool_conf())?;
             } else {
                 sys.remove(&self.pool)?;
@@ -1279,7 +1286,7 @@ pub mod tests {
         assert!(vhost.contains("location / { try_files $uri $uri/ /index.php?$args; }"));
         assert!(vhost.contains("location ~ /\\.(?!well-known/) { return 404; }\n    location / {"));
         let pool = &sys.files[POOL];
-        assert!(pool.contains("user = wn7") && pool.contains("open_basedir] = /var/www/wn7:/tmp"));
+        assert!(pool.contains("user = wn7") && pool.contains("open_basedir] = /var/www/wn7\n") && pool.contains("sys_temp_dir] = /var/www/wn7/tmp"));
         assert!(pool.contains("php_admin_value[error_log] = /var/www/wn7/php-error.log\n"));
         assert!(sys.log.iter().any(|l| l.starts_with("runuser -u wn7 -- sh -c mkdir -p") && l.ends_with("/var/www/wn7/public")), "the first page is written as the account");
 

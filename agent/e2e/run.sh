@@ -91,9 +91,14 @@ runuser -u wn7 -- setsid sleep 600 >/dev/null 2>&1 &
 # And a program that keeps starting its successor: each one lives for a moment only.
 printf '#!/bin/sh\nsetsid sh "$0" >/dev/null 2>&1 &\nsleep 0.01\n' > /var/www/wn7/chain.sh; chown wn7: /var/www/wn7/chain.sh
 runuser -u wn7 -- setsid sh /var/www/wn7/chain.sh >/dev/null 2>&1 &
+# And one that stops everything of the account over and over, the agent's helper included.
+printf '#!/bin/sh\nwhile :; do kill -s STOP -1 2>/dev/null; done\n' > /var/www/wn7/stop.sh; chown wn7: /var/www/wn7/stop.sh
+for n in $(seq 40); do runuser -u wn7 -- setsid sh /var/www/wn7/stop.sh >/dev/null 2>&1 & done
 sleep 1
 pgrep -u wn7 sleep >/dev/null || fail "the test's own process did not start"
+began=$(date +%s)
 expect "suspend" "$(call suspend 7 example.org)" "200"
+[ $(( $(date +%s) - began )) -lt 60 ] || fail "the account held its own suspension up"
 expect "suspended site answers 503" "$(site example.org /)" "503"
 sleep 1
 pgrep -u wn7 >/dev/null && fail "a suspended account still has processes running: $(pgrep -u wn7 -a | head -3)"

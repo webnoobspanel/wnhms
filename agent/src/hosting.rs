@@ -515,7 +515,10 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // First as the account itself, "everything I may signal": one pass of the kernel, which
             // also gets a program that keeps starting its successor and slips through pkill's list.
             // setpriv, not runuser: the account is locked by now and PAM would turn runuser away.
-            let end = "setpriv --reuid \"$1\" --regid \"$1\" --clear-groups kill -KILL -1 2>/dev/null; pkill -KILL -u \"$1\" || true";
+            // That helper runs as the account, so the account can stop it (kill -STOP -1 in a
+            // loop): root's pkill goes first and last, and the helper gets ten seconds and an
+            // empty environment (the agent's own holds the database admin command).
+            let end = "pkill -KILL -u \"$1\"; env -i PATH=\"$PATH\" timeout -s KILL 10 setpriv --reuid \"$1\" --regid \"$1\" --clear-groups kill -KILL -1 2>/dev/null; pkill -KILL -u \"$1\" || true";
             sys.run("sh", &["-c", end, "sh", user], "")?;
             Ok(None)
         }

@@ -904,7 +904,7 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
             .await?;
     if let Some(user_id) = user_id {
         // Money that came from the client's credit goes back there.
-        sqlx::query(
+        let to_credit = sqlx::query(
             "INSERT INTO credits (user_id, amount_cents, note)
              SELECT user_id, total_cents, ?1 FROM invoices WHERE id = ?2 AND gateway = 'credit' AND ?3 = 'paid'",
         )
@@ -912,7 +912,9 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
         .bind(invoice_id)
         .bind(from)
         .execute(&mut *tx)
-        .await?;
+        .await?
+        .rows_affected()
+            > 0;
         // A refunded top-up takes its credit back with it.
         sqlx::query("INSERT INTO credits (user_id, amount_cents, note) SELECT user_id, -total_cents, ?1 FROM invoices WHERE id = ?2 AND topup AND ?3 = 'paid'")
             .bind(logf("Top-up {} refunded", &[&settings::invoice_number(&s, invoice_id)]))
@@ -946,6 +948,7 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
             attach_invoice => document,
             document_number => settings::invoice_number(&s, document),
             refund => from == "paid",
+            to_credit,
         };
         let topup: bool = sqlx::query_scalar("SELECT topup FROM invoices WHERE id = ?").bind(invoice_id).fetch_one(&mut *tx).await?;
         mail::send(&mut *tx, app, &s, To::User(user_id), &lang, if topup { "topup_cancelled" } else { "invoice_cancelled" }, ctx).await?;
@@ -1836,6 +1839,16 @@ mod tests {
         cancel_invoice(&app, second, None).await.unwrap();
         assert_eq!(count(&app, "SELECT count(*) FROM activity WHERE text LIKE 'Service #2 (manual): terminate'").await, 0);
         assert_eq!(count(&app, "SELECT count(*) FROM services WHERE status = 'cancelled'").await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_refund_to_credit_says_so_in_the_mail() {
+        let app = app_with_client().await;
+        let id = manual_invoice(&app, 1, "A", 500, "2026-01-01").await.unwrap();
+        mark_paid(&app, id, "credit", None).await.unwrap();
+        refund_invoice(&app, id, None).await.unwrap();
+        let body: String = sqlx::query_scalar("SELECT body FROM emails ORDER BY id DESC LIMIT 1").fetch_one(&app.db).await.unwrap();
+        assert!(body.contains("back in your credit") && !body.contains("sending your payment back"), "{body}");
     }
 
     #[tokio::test]

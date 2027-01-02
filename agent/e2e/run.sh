@@ -55,6 +55,10 @@ created=$(call create 7 example.org)
 expect "create" "$created" '"User":"wn7"'
 expect "site is served over HTTPS" "$(site example.org /; cat /tmp/out)" "coming soon"
 expect "HTTP redirects to HTTPS" "$(plain example.org /)" "301"
+# The check's files live in root's own folder: certbot runs as root and must not create anything
+# in a folder where the client can plant links. A link in the site's folder changes nothing.
+expect "certificate checks are answered from root's own folder" "$(stat -c '%U' /var/lib/webnoobs/acme)" "root"
+[ -e /var/www/wn7/public/.well-known ] && fail "the certificate check wrote into the site's folder"
 expect "certificate is for the domain" "$(openssl x509 -noout -subject -in /etc/letsencrypt/live/example.org/fullchain.pem)" "example.org"
 DBPW=$(field "$created" "Database password")
 expect "database works" "$(db wn7 "$DBPW" wn7)" "db-ok"

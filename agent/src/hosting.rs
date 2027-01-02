@@ -103,10 +103,11 @@ impl<'a> Account<'a> {
         if !reissue && sys.read(&self.fullchain(domain)).is_some() {
             return Ok(true);
         }
-        let (public, www) = (format!("{}/public", self.home), format!("www.{domain}"));
+        let www = format!("www.{domain}");
+        sys.run("mkdir", &["-p", ACME_ROOT], "")?;
         let mut base = vec![
             "certonly", "--non-interactive", "--agree-tos", "--email", &self.cfg.certbot_email,
-            "--webroot", "-w", &public, "--cert-name", domain, "--renew-with-new-domains", "-d", domain,
+            "--webroot", "-w", ACME_ROOT, "--cert-name", domain, "--renew-with-new-domains", "-d", domain,
         ];
         base.extend(aliases.iter().flat_map(|alias| ["-d", alias.as_str()]));
         // With www if it resolves, else without.
@@ -148,19 +149,20 @@ impl<'a> Account<'a> {
         };
         let head = "# Managed by webnoobs-agent. Changes are overwritten.\n";
         let names = format!("    server_name {domain} www.{domain}{};\n", aliases.iter().map(|a| format!(" {a}")).collect::<String>());
+        let acme = format!("    location ^~ /.well-known/acme-challenge/ {{ root {ACME_ROOT}; }}\n");
         if !tls {
-            return format!("{head}server {{\n    listen 80;\n    listen [::]:80;\n{names}{body}}}\n");
+            // A suspended site answers everything with 503, so the line would do nothing there.
+            let acme = if suspended { "" } else { acme.as_str() };
+            return format!("{head}server {{\n    listen 80;\n    listen [::]:80;\n{names}{acme}{body}}}\n");
         }
         // Port 80 keeps answering Let's Encrypt's renewal checks and sends everyone else to HTTPS.
         // shortcut: no HTTP/2 line, its syntax differs between nginx versions; add `http2 on;` once
         // every supported distribution ships nginx 1.25+.
         format!(
-            "{head}server {{\n    listen 80;\n    listen [::]:80;\n{names}    \
-             location /.well-known/acme-challenge/ {{ root {home}/public; }}\n    \
+            "{head}server {{\n    listen 80;\n    listen [::]:80;\n{names}{acme}    \
              location / {{ return 301 https://$host$request_uri; }}\n}}\n\
              server {{\n    listen 443 ssl;\n    listen [::]:443 ssl;\n{names}    \
              ssl_certificate {dir}/{domain}/fullchain.pem;\n    ssl_certificate_key {dir}/{domain}/privkey.pem;\n{body}}}\n",
-            home = self.home,
             dir = self.cfg.cert_dir,
         )
     }
@@ -203,6 +205,10 @@ impl<'a> Account<'a> {
 }
 
 /// Lowercases and checks a host name. Strict on purpose: the result is written into nginx config.
+/// Where certbot puts the files Let's Encrypt asks for. Root's own folder, not the site's:
+/// certbot runs as root and creates folders there, and a client can plant links in their own.
+const ACME_ROOT: &str = "/var/lib/webnoobs/acme";
+
 pub fn valid_domain(input: &str) -> Result<String> {
     let domain = input.trim().trim_end_matches('.').to_ascii_lowercase();
     let label_ok = |l: &str| {
@@ -351,10 +357,21 @@ pub fn retry_certificates(sys: &mut impl System, cfg: &Config) -> Result<()> {
     for name in sys.list(&cfg.nginx_dir) {
         let id = name.strip_prefix("webnoobs-wn").and_then(|n| n.strip_suffix(".conf")).and_then(|n| n.parse().ok());
         let (Some(id), Some(conf)) = (id, sys.read(&format!("{}/{name}", cfg.nginx_dir))) else { continue };
+        let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { continue };
+        if conf.contains("listen 443") && !conf.contains(ACME_ROOT) {
+            // A certificate from before the checks moved to ACME_ROOT: certbot remembers the folder
+            // per certificate and would renew into the account's, which nginx no longer asks. Point
+            // both at the new folder, or the certificate runs out within 90 days.
+            sys.run("mkdir", &["-p", ACME_ROOT], "")?;
+            acct.publish_site(sys, domain, conf.contains("return 503"))?;
+            let renewal = format!("{}/../renewal/{domain}.conf", cfg.cert_dir);
+            // No renewal file (a certificate of the operator's own making) is fine.
+            sys.run("sh", &["-c", "sed -i \"$1\" \"$2\" || true", "sh", &format!("s#{}/public#{ACME_ROOT}#", acct.home), &renewal], "")?;
+            continue;
+        }
         if conf.contains("listen 443") || conf.contains("return 503") {
             continue;
         }
-        let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { continue };
         let aliases = acct.aliases(sys, domain);
         if acct.certificate(sys, domain, &aliases, false)? {
             acct.publish_site(sys, domain, false)?;
@@ -948,11 +965,21 @@ pub mod tests {
         retry_certificates(&mut sys, &cfg).unwrap();
         let vhost = &sys.files[VHOST];
         assert!(vhost.contains("listen 443 ssl;") && vhost.contains("ssl_certificate /etc/letsencrypt/live/example.org/fullchain.pem;"));
-        assert!(vhost.contains("return 301 https://$host$request_uri;") && vhost.contains("location /.well-known/acme-challenge/ { root /var/www/wn7/public; }"));
+        assert!(vhost.contains("return 301 https://$host$request_uri;") && vhost.contains("location ^~ /.well-known/acme-challenge/ { root /var/lib/webnoobs/acme; }"));
         assert_eq!(vhost.matches("server_name example.org www.example.org;").count(), 2);
         let before = sys.log.len();
         retry_certificates(&mut sys, &cfg).unwrap();
         assert_eq!(sys.log.len(), before, "nothing to do once every site has its certificate");
+
+        // A site from before the checks moved: the vhost and certbot's renewal file follow, once.
+        let old = sys.files[VHOST].replace("/var/lib/webnoobs/acme", "/var/www/wn7/public");
+        sys.files.insert(VHOST.into(), old);
+        retry_certificates(&mut sys, &cfg).unwrap();
+        assert!(sys.files[VHOST].contains("location ^~ /.well-known/acme-challenge/ { root /var/lib/webnoobs/acme; }"));
+        assert!(sys.log.iter().any(|l| l.ends_with("sh s#/var/www/wn7/public#/var/lib/webnoobs/acme# /etc/letsencrypt/live/../renewal/example.org.conf")), "{:?}", sys.log);
+        let before = sys.log.len();
+        retry_certificates(&mut sys, &cfg).unwrap();
+        assert_eq!(sys.log.len(), before);
 
         apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap();
         assert!(sys.files[VHOST].contains("listen 443 ssl;") && sys.files[VHOST].contains("return 503"));

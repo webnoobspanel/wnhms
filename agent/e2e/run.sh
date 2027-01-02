@@ -263,6 +263,17 @@ leaked=$(env -i PATH="$PATH" runuser -u wn7 -- sh -c 'for pid in $(pgrep -u wn7)
 cat /var/www/wn7/database.sql > /dev/null; wait "$WRITER"
 rm -f "/var/www/wn7/backups/$(ls -1 /var/www/wn7/backups | sort | tail -n 1)"
 [ -z "$leaked" ] && echo "ok: the dump's writer does not carry the agent's environment" || fail "a process of the account carries the agent's settings: $leaked"
+# A backup that fails after the dump was written (here: the archive cannot be written) leaves no
+# dump behind; it would stay in the account and refuse every later backup.
+chmod 500 /var/www/wn7/backups
+CA=backup; CI=
+case "$(call custom 7 example.org)" in *200) fail "a backup that could not be written reported success" ;; esac
+[ -e /var/www/wn7/database.sql ] && fail "a failed backup left its dump in the home directory"
+chmod 700 /var/www/wn7/backups
+sleep 1 # a backup's name is its second; the one made above must keep its own
+expect "the next backup works" "$(call custom 7 example.org)" '"Backups":'
+rm -f "/var/www/wn7/backups/$(ls -1 /var/www/wn7/backups | sort | tail -n 1)"
+echo "ok: a failed backup leaves no dump behind"
 CA=usage
 call custom 7 example.org | grep -Eq '"Disk usage":"[0-9]+ MB"' && echo "ok: disk usage is measured" || fail "disk usage was not measured"
 [ -e /run/webnoobs-usage-wn7 ] && fail "the measurement was left lying in /run"

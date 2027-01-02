@@ -773,27 +773,38 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
         Action::Renew => Ok(None),
         Action::Custom if svc.custom_action == "backup" => {
             dump_name_free(sys, user, &acct.home)?;
-            if !cfg.mysql.is_empty() {
-                // Root makes the dump, the account's own user writes it into the home directory:
-                // whatever the client has put at that path, only their own rights apply.
-                // That writer starts inside root's shell, so it is given an empty environment here:
-                // the agent's own (the database admin command among it) is not for the account.
-                // The main database goes to database.sql, an additional one (wn7_shop) to database-shop.sql.
-                let script = format!(
-                    "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; user=$1; home=$2; shift 2; \
-                     for db in \"$user\" \"$@\"; do {} \"$db\" > \"$tmp\"; \
-                     file=database.sql; [ \"$db\" = \"$user\" ] || file=\"database-${{db#\"$user\"_}}.sql\"; \
-                     env -i PATH=\"$PATH\" runuser -u \"$user\" -- sh -c 'umask 077; cat > \"$1/$2\"' sh \"$home\" \"$file\" < \"$tmp\"; done",
-                    cfg.mysqldump
-                );
-                let more = more_databases(user, &svc.data);
-                let mut args = vec!["-c", script.as_str(), "sh", user, acct.home.as_str()];
-                args.extend(more.iter().map(String::as_str));
-                sys.run("sh", &args, "").context("dumping the databases")?;
+            let made = (|| -> Result<()> {
+                if !cfg.mysql.is_empty() {
+                    // Root makes the dump, the account's own user writes it into the home directory:
+                    // whatever the client has put at that path, only their own rights apply.
+                    // That writer starts inside root's shell, so it is given an empty environment here:
+                    // the agent's own (the database admin command among it) is not for the account.
+                    // The main database goes to database.sql, an additional one (wn7_shop) to database-shop.sql.
+                    let script = format!(
+                        "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; user=$1; home=$2; shift 2; \
+                         for db in \"$user\" \"$@\"; do {} \"$db\" > \"$tmp\"; \
+                         file=database.sql; [ \"$db\" = \"$user\" ] || file=\"database-${{db#\"$user\"_}}.sql\"; \
+                         env -i PATH=\"$PATH\" runuser -u \"$user\" -- sh -c 'umask 077; cat > \"$1/$2\"' sh \"$home\" \"$file\" < \"$tmp\"; done",
+                        cfg.mysqldump
+                    );
+                    let more = more_databases(user, &svc.data);
+                    let mut args = vec!["-c", script.as_str(), "sh", user, acct.home.as_str()];
+                    args.extend(more.iter().map(String::as_str));
+                    sys.run("sh", &args, "").context("dumping the databases")?;
+                }
+                // shortcut: runs while the request waits, so a site of many gigabytes outlasts the core's
+                // two-minute timeout (the backup still finishes); make it a background job when sites grow.
+                sys.run("runuser", &["-u", user, "--", "sh", "-c", BACKUP, "sh", &acct.home], "").context("writing the backup")?;
+                Ok(())
+            })();
+            if made.is_err() {
+                // Whatever stopped it (a full account, a database that is gone, the deadline, which
+                // gives the script no chance to tidy up): no dump and no half archive stay behind.
+                // They would fill the account, and a dump left lying refuses every later backup.
+                let tidy = "cd \"$1\" && rm -f database.sql database-*.sql backups/.site-*.part";
+                let _ = sys.run("runuser", &["-u", user, "--", "sh", "-c", tidy, "sh", &acct.home], "");
             }
-            // shortcut: runs while the request waits, so a site of many gigabytes outlasts the core's
-            // two-minute timeout (the backup still finishes); make it a background job when sites grow.
-            sys.run("runuser", &["-u", user, "--", "sh", "-c", BACKUP, "sh", &acct.home], "").context("writing the backup")?;
+            made?;
             let mut data = if svc.data.is_object() { svc.data.clone() } else { json!({}) };
             data["_actions"] = offered_actions(cfg);
             data["Backups"] = json!(backups(sys, &acct).join(", "));

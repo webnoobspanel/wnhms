@@ -1147,10 +1147,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             }
             if sys.check("id", &["-u", user])? {
                 // As the account itself, signal "everything I may signal": one pass of the kernel.
-                // The mail tables are not published before this, although a mail login can still
-                // start a program as the account: publishing takes seconds, and with them the
-                // container test's chain of programs used up the processes (agent: "failed to
-                // spawn thread"), twice. Suspend first where an account is known to fight back.
+                // The mail logins first, as at suspend: they are Dovecot's own, locking the Unix
+                // user does not end them, and each one starts a program as the account.
+                mail::suspend(sys, cfg, user, true)?;
                 // A process that keeps starting its successor slips through pkill's list, and
                 // userdel refuses while anything of the account is left running.
                 // That helper runs as the account, so the account can stop it (kill -STOP -1 in a

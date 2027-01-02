@@ -55,7 +55,7 @@ create a product with module `http:panel` and the order question `Domain`.
 | `PUBLIC_HOST` | `localhost` | Host name shown to clients for SFTP |
 | `QUOTA_FILESYSTEM` | empty | Mount point of the filesystem that holds `WEB_ROOT`, with user quotas switched on (`usrquota`, package `quota`). Then a product's module configuration `{"disk_mb": 25000}` limits its accounts' files to 25 GB, and a plan change sets the new plan's limit. Empty: no limits |
 | `CRON_DIR` | `/etc/cron.d` | Where cron reads job files. Empty: clients get no scheduled tasks |
-| `MYSQLDUMP` | `mysqldump --single-transaction` | Shell command that dumps a database (name appended) as database admin; used for backups |
+| `MYSQLDUMP` | `mysqldump --single-transaction --routines --events` | Shell command that dumps a database (name appended) as database admin; used for backups |
 | `MYSQL` | empty | Shell command that runs SQL from stdin as database admin, e.g. `mariadb` or `mysql`. Empty disables databases |
 | `CERTBOT_EMAIL` | empty | Contact address for Let's Encrypt. Set it to switch on HTTPS; needs `certbot` installed |
 | `CERT_DIR` | `/etc/letsencrypt/live` | Where certbot keeps certificates |

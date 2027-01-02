@@ -309,8 +309,11 @@ fn set_quota(sys: &mut impl System, cfg: &Config, user: &str, svc: &ServiceCtx) 
 
 /// Run as the account's user in its home directory ($1): packs everything but the backups
 /// themselves and keeps the three newest. tar's exit status 1 only means a file changed meanwhile.
+/// A backup that fails (the account is at its quota) leaves no half archive and no dump behind:
+/// they would keep the account full, and uploads and mail delivery with it.
 const BACKUP: &str = r#"set -e; umask 077; cd "$1"; mkdir -p backups
 name="site-$(date +%Y%m%d-%H%M%S).tar.gz"
+trap 'rm -f "backups/.$name.part" database.sql' EXIT
 tar -czf "backups/.$name.part" --exclude=./backups . || [ $? -eq 1 ]
 mv "backups/.$name.part" "backups/$name"; rm -f database.sql database-*.sql
 ls -1 backups | grep -E '^site-[0-9]{8}-[0-9]{6}\.tar\.gz$' | sort -r | tail -n +4 | while read -r old; do rm -f "backups/$old"; done"#;
@@ -520,6 +523,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("An account has at most 10 additional databases", "Ein Konto hat höchstens 10 zusätzliche Datenbanken"),
     ("This hosting account does not exist on the server (any more).", "Dieses Hosting-Konto gibt es auf dem Server nicht (mehr)."),
     ("The account {} exists on this server already, for {}. Nothing was changed.", "Das Konto {} gibt es auf diesem Server bereits, für {}. Es wurde nichts geändert."),
+    ("This account is suspended.", "Dieses Konto ist gesperrt."),
     ("\"{}\" is not a valid domain (expected e.g. example.org)", "„{}“ ist keine gültige Domain (erwartet wird z. B. example.org)"),
     ("The domain {} is already in use on this server ({})", "Die Domain {} wird auf diesem Server bereits verwendet ({})"),
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
@@ -706,6 +710,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             acct.publish_site(sys, &domain, true)?;
             acct.sql(sys, &format!("ALTER USER IF EXISTS '{user}'@'localhost' ACCOUNT LOCK;\n"))?;
             mail::suspend(sys, cfg, user, true)?;
+            // Last, when nothing can start new ones: what the account left running (a mailer, a
+            // miner, open SFTP and mail sessions) ends with the suspension. None running is fine.
+            sys.run("sh", &["-c", "pkill -KILL -u \"$1\" || true", "sh", user], "")?;
             Ok(None)
         }
         Action::Unsuspend => {
@@ -771,7 +778,8 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 return Err(say("There is no backup named \"{}\". The names are listed on the service page.", &[name]));
             }
             // Unpacked by the account's own user, over what is there: files made since stay.
-            let unpack = "set -e; cd \"$1\"; rm -f database.sql database-*.sql; tar -xzf \"backups/$2\"";
+            // Not the SSH keys: who may log in is decided now, not by an archive from before a key was taken away.
+            let unpack = "set -e; cd \"$1\"; rm -f database.sql database-*.sql; tar -xzf \"backups/$2\" --exclude=./.ssh";
             sys.run("runuser", &["-u", user, "--", "sh", "-c", unpack, "sh", &acct.home, name], "").context("unpacking the backup")?;
             // The dump comes from the client's own files, so it must not run with more rights than
             // the client's database user has. The password travels on stdin, not in the process list.
@@ -912,6 +920,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             Ok(Some(data))
         }
         Action::Custom => {
+            // Billing offers clients no actions on a suspended service, but a request that was
+            // on its way when the suspension came arrives after it; writing the site or a
+            // mailbox then would bring the account back to life.
+            if sys.read(&acct.vhost).is_some_and(|conf| conf.contains("return 503")) {
+                return Err(say("This account is suspended.", &[]));
+            }
             let domain = valid_domain(&svc.label)?;
             let alias = valid_domain(&svc.custom_input)?;
             let before = acct.aliases(sys, &domain);
@@ -1122,6 +1136,12 @@ pub mod tests {
 
         apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap();
         assert!(sys.files[VHOST].contains("return 503") && !sys.files[VHOST].contains("root "));
+        assert!(sys.log.last().unwrap().contains("pkill -KILL -u"), "what the account left running ends: {:?}", sys.log.last());
+        // A client's action that arrives after the suspension does not bring the site back.
+        let mut late = svc(7, "example.org");
+        (late.custom_action, late.custom_input) = ("add-domain".into(), "late.example.com".into());
+        let late = apply(&mut sys, &cfg, Action::Custom, &late).unwrap_err();
+        assert!(late.to_string().contains("suspended") && sys.files[VHOST].contains("return 503"), "{late}");
         assert!(!sys.files.contains_key(POOL), "no PHP while suspended");
         assert!(sys.log.contains(&"usermod --lock --expiredate 1 wn7".to_string()));
 

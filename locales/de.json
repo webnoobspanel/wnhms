@@ -556,6 +556,7 @@
  "The saved payment method {} at {} could not be deleted there, the gateway is switched off: delete it at the gateway by hand": "Das gespeicherte Zahlungsmittel {} bei {} konnte dort nicht gelöscht werden, der Zahlungsanbieter ist abgeschaltet: bitte dort von Hand löschen",
  "The sender is not a valid address. Write it like Webnoobs <billing@example.com>.": "Der Absender ist keine gültige Adresse. Schreibweise: Webnoobs <billing@example.com>.",
  "The team's address is not one valid email address.": "Die Adresse des Teams ist keine einzelne gültige E-Mail-Adresse.",
+ "The term from that day on was invoiced already, so the service would not be invoiced again. Please choose another day.": "Die Laufzeit ab diesem Tag wurde schon berechnet, der Dienst würde also nicht wieder berechnet. Bitte einen anderen Tag wählen.",
  "Theme (a folder in the themes directory)": "Theme (ein Ordner im Themes-Verzeichnis)",
  "There are no products yet.": "Noch keine Produkte.",
  "There is no theme of that name. A theme is a folder in the themes directory; its name has letters, digits, - and _ only.": "Ein Theme mit diesem Namen gibt es nicht. Ein Theme ist ein Ordner im Themes-Verzeichnis; sein Name besteht nur aus Buchstaben, Ziffern, - und _.",

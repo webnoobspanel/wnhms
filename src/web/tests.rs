@@ -345,6 +345,10 @@ async fn full_journey() {
     let (was_price, was_due): (i64, String) = sqlx::query_as("SELECT price_cents, next_due FROM services WHERE id = 1").fetch_one(&app.db).await.unwrap();
     assert_eq!(client.send("POST", "/admin/services/1/billing", "price=1&next_due=2031-03-01", None).await.status, StatusCode::FORBIDDEN);
     assert_eq!(admin.send("POST", "/admin/services/1/billing", "price=9%2C90&next_due=2031-02-30", None).await.status, StatusCode::BAD_REQUEST);
+    // Not onto a term that was invoiced already: it would never be invoiced again.
+    let billed: String = sqlx::query_scalar("SELECT period FROM invoice_items WHERE service_id = 1 AND period != ''").fetch_one(&app.db).await.unwrap();
+    let again = admin.send("POST", "/admin/services/1/billing", &format!("price=9%2C90&next_due={billed}"), None).await;
+    assert!(again.status == StatusCode::BAD_REQUEST && again.body.contains("schon berechnet"), "{}", again.body);
     admin.post("/admin/services/1/billing", "price=9%2C90&next_due=2031-03-01").await;
     // A service set up by hand: the admin writes down how the client gets in.
     assert_eq!(client.send("POST", "/admin/services/1/access", "access=Server%3A+web7.x.de", None).await.status, StatusCode::FORBIDDEN);

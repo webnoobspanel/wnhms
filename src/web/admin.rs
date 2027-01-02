@@ -366,6 +366,18 @@ struct ServiceBilling {
 /// due date on from the old one.
 async fn service_billing(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ServiceBilling>) -> Page {
     let price = parse_cents(&form.price).ok_or_else(|| bad(tr("Please enter the price like 9.99.")))?;
+    // A term that was invoiced once (paid and refunded, say) is never invoiced again: moved
+    // onto its day, the service would run on without invoice, reminder or suspension.
+    if sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM services sv JOIN invoice_items i ON i.service_id = sv.id AND i.period = ?2 WHERE sv.id = ?1 AND sv.next_due != ?2)",
+    )
+    .bind(id)
+    .bind(form.next_due.trim())
+    .fetch_one(&app.db)
+    .await?
+    {
+        return Err(bad(tr("The term from that day on was invoiced already, so the service would not be invoiced again. Please choose another day.")));
+    }
     let changed = sqlx::query(
         "UPDATE services SET price_cents = ?1, next_due = CASE WHEN next_due IS NULL THEN NULL ELSE ?2 END
          WHERE id = ?3 AND status IN ('active', 'suspended') AND (next_due IS NULL OR date(?2) = ?2)
@@ -645,7 +657,10 @@ async fn invoices_csv(State(app): State<App>, Admin(_): Admin, Path(month): Path
         .ok_or(Error::NotFound)?;
     let s = settings::load(&app.db).await?;
     let rows: Vec<(i64, String, String, String, i64, i64, i64, String, Option<String>, Option<String>, Option<i64>, Option<String>, bool)> = sqlx::query_as(
-        "SELECT v.id, substr(v.created_at, 1, 10), u.name, u.company, v.total_cents, v.tax_cents, v.tax_rate_bp,
+        "SELECT v.id, substr(v.created_at, 1, 10),
+                -- As on the document: a later change of name, or the account's closure, does not reach back.
+                CASE WHEN v.parties != '' THEN json_extract(v.parties, '$.name') ELSE u.name END,
+                CASE WHEN v.parties != '' THEN json_extract(v.parties, '$.company') ELSE u.company END, v.total_cents, v.tax_cents, v.tax_rate_bp,
                 v.status, substr(v.paid_at, 1, 10), v.gateway, v.cancels,
                 CASE WHEN v.parties != '' THEN json_extract(v.parties, '$.country') ELSE u.country END, v.topup
          FROM invoices v JOIN users u ON u.id = v.user_id WHERE substr(v.created_at, 1, 7) = ? ORDER BY v.id",

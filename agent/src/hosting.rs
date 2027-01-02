@@ -387,8 +387,8 @@ const GERMAN: &[(&str, &str)] = &[
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
     ("{} is not an additional domain of this account", "{} ist keine zusätzliche Domain dieses Kontos"),
     (
-        "Let's Encrypt could not verify {}. Point the domain at this server first, then add it again.",
-        "Let's Encrypt konnte {} nicht prüfen. Die Domain muss zuerst auf diesen Server zeigen; danach bitte erneut hinzufügen.",
+        "Let's Encrypt could not verify {}. Point the domain at this server first, then add it again. The account's own domain {} has to point here as well.",
+        "Let's Encrypt konnte {} nicht prüfen. Die Domain muss zuerst auf diesen Server zeigen; danach bitte erneut hinzufügen. Auch die eigene Domain des Kontos ({}) muss hierher zeigen.",
     ),
     (
         "Let's Encrypt could not verify {} together with this account's other domains ({}). All of them must point at this server: fix or remove the one that does not, then add it again.",
@@ -681,7 +681,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                     // moved away fails it just the same: do not blame the new name alone.
                     return Err(say("Let's Encrypt could not verify {} together with this account's other domains ({}). All of them must point at this server: fix or remove the one that does not, then add it again.", &[&alias, &before.join(", ")]));
                 }
-                return Err(say("Let's Encrypt could not verify {}. Point the domain at this server first, then add it again.", &[&alias]));
+                return Err(say("Let's Encrypt could not verify {}. Point the domain at this server first, then add it again. The account's own domain {} has to point here as well.", &[&alias, &domain]));
             }
             // shortcut: if re-issuing fails after a removal the old certificate stays and still names the
             // removed domain; certbot's renewal will complain until a later add/remove re-issues it.

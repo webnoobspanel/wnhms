@@ -434,6 +434,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             if let Some(other) = domain_owner(sys, &acct, &domain) {
                 return Err(say("The domain {} is already in use on this server ({})", &[&domain, &other]));
             }
+            // A certificate for the name that no site of ours explains is the operator's (the mail
+            // server's, say). A new account would serve its site under it, and delete it at its end.
+            if sys.read(&acct.vhost).is_none() && sys.read(&acct.fullchain(&domain)).is_some() {
+                return Err(say("The domain {} is already in use on this server ({})", &[&domain, "certificate"]));
+            }
             sys.run("groupadd", &["--force", "webnoobs"], "")?;
             if !sys.check("id", &["-u", user])? {
                 // No shell: access is SFTP only (see README for the sshd Match block).
@@ -694,7 +699,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             mail::forget(sys, cfg, user)?;
             acct.publish(sys, None, false)?;
             if let Some(domain) = served.filter(|_| !cfg.certbot_email.is_empty()) {
-                sys.check("certbot", &["delete", "--non-interactive", "--cert-name", &domain])?;
+                // A delete that failed (certbot was busy renewing, say) must not pass for done: the
+                // certificate left behind would keep the domain from ever being ordered again.
+                if !sys.check("certbot", &["delete", "--non-interactive", "--cert-name", &domain])? && sys.read(&acct.fullchain(&domain)).is_some() {
+                    bail!("the certificate of {domain} could not be deleted; the account is still there, terminate again");
+                }
             }
             if sys.check("id", &["-u", user])? {
                 sys.check("pkill", &["-KILL", "-u", user])?;
@@ -927,6 +936,16 @@ pub mod tests {
         let err = apply(&mut sys, &cfg, Action::Create, &svc(7, "example.org")).unwrap_err();
         assert!(format!("{err:#}").contains("rejected"));
         assert!(!sys.files.contains_key(VHOST), "a vhost nginx rejects must not stay");
+    }
+
+    #[test]
+    fn a_certificate_of_the_operator_is_not_a_clients() {
+        let (mut sys, mut cfg) = (Fake::default(), config());
+        cfg.certbot_email = "admin@example.net".into();
+        sys.files.insert("/etc/letsencrypt/live/mail.example.net/fullchain.pem".into(), "cert".into());
+        assert!(apply(&mut sys, &cfg, Action::Create, &svc(12, "mail.example.net")).is_err());
+        assert!(!sys.users.contains("wn12"), "nothing was made");
+        assert!(sys.files.contains_key("/etc/letsencrypt/live/mail.example.net/fullchain.pem"));
     }
 
     #[test]

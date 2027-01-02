@@ -316,6 +316,12 @@ async fn webhook(State(app): State<App>, Path(key): Path<String>, headers: Heade
         }
         // The client saved the payment method: later invoices are charged to it on their due date.
         if let Some(customer) = &payment.customer {
+            // Later ones only: what is overdue by now was never announced as charged on its due
+            // date, and the client chose to pay this invoice, not those.
+            sqlx::query("UPDATE invoices SET charge_tried = 1 WHERE status = 'unpaid' AND due_date < date('now', 'localtime') AND user_id = (SELECT user_id FROM invoices WHERE id = ?)")
+                .bind(payment.invoice_id)
+                .execute(&app.db)
+                .await?;
             sqlx::query("UPDATE users SET pay_gateway = ?, pay_customer = ? WHERE id = (SELECT user_id FROM invoices WHERE id = ?)")
                 .bind(&key)
                 .bind(customer)

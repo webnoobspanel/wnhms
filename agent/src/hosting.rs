@@ -1434,6 +1434,18 @@ pub mod tests {
     }
 
     #[test]
+    fn a_stored_task_the_checks_now_refuse_does_not_keep_the_site_locked() {
+        let (mut sys, cfg) = (Fake::default(), config());
+        apply(&mut sys, &cfg, Action::Create, &svc(7, "example.org")).unwrap();
+        apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap();
+        let mut paid = svc(7, "example.org");
+        paid.data = json!({ "Scheduled task": "*/60 * * * * php x.php" });
+        apply(&mut sys, &cfg, Action::Unsuspend, &paid).unwrap();
+        let conf = sys.files["/etc/nginx/sites-enabled/webnoobs-wn7.conf"].clone();
+        assert!(!conf.contains("return 503"), "{conf}");
+    }
+
+    #[test]
     fn the_list_of_backups_stays_short() {
         let (mut sys, cfg) = (Fake::default(), config());
         for n in 0..500 {

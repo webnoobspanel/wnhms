@@ -26,7 +26,7 @@ older configuration when it starts.
 | custom `set-ssh-key`, `remove-ssh-key` | the client's public SSH key for SFTP, in place of or next to the password: one key per account, limited to file transfer, written with the account's own rights; a suspended account's key is refused like its password |
 | custom `new-database-password` | a new password for the account's database user; the client then updates their site's configuration |
 | custom `add-database`, `remove-database` | up to ten more databases per account, named after it (`wn7_shop`), for the account's database user; backups hold them (`database-shop.sql`) and a restore loads them; removed with the account |
-| custom `add-domain` / `remove-domain` | the client adds or removes additional domains on the service page; with HTTPS on, a domain must already point at the server |
+| custom `add-domain` / `remove-domain` | the client adds or removes additional domains on the service page; once the site has its certificate, a domain must already point at the server, or it is refused; before that it is taken as entered, and a name that does not point here keeps the account from getting its certificate until it is removed |
 | custom `add-mailbox`, `new-mailbox-password`, `add-forward`, `remove-mailbox` | mailboxes at the account's domains (`info@example.org`), each with a generated password shown on the service page, and forwarding addresses; see *Mailboxes* |
 | terminate | vhost, pool, user, all files, mailboxes, database and certificate are deleted |
 

@@ -972,7 +972,9 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
             // Not what the team holds: data in a dispute or an abuse case is not deleted by a timer.
             "SELECT DISTINCT s.id FROM (SELECT * FROM services WHERE NOT held) s
              JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id
-             WHERE s.status = 'suspended' AND v.status = 'unpaid' AND v.due_date < date(?1, ?2) AND s.grace_until < ?1",
+             WHERE s.status = 'suspended' AND v.status = 'unpaid' AND v.due_date < date(?1, ?2) AND s.grace_until < ?1
+               -- not while the bank is collecting the invoice: nobody deletes data over money on its way
+               AND coalesce(v.sepa_file_id, 0) = 0",
             today,
             &format!("-{terminate_days} days"),
         )
@@ -1720,6 +1722,11 @@ mod tests {
         assert_eq!(service(&app).await.0, "suspended", "never terminated by default");
 
         sqlx::query("INSERT INTO settings VALUES ('terminate_days', '30')").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO sepa_files (collect_on, xml) VALUES ('2026-06-03', '')").execute(&app.db).await.unwrap();
+        sqlx::query("UPDATE invoices SET sepa_file_id = 1 WHERE status = 'unpaid'").execute(&app.db).await.unwrap();
+        run(&app, "2026-06-01").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended", "not while the bank is collecting the invoice");
+        sqlx::query("UPDATE invoices SET sepa_file_id = 0 WHERE status = 'unpaid'").execute(&app.db).await.unwrap(); // the debit failed
         run(&app, "2026-06-01").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
         run(&app, "2026-06-02").await.unwrap();

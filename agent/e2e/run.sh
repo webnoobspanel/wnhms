@@ -30,6 +30,7 @@ export NGINX_RELOAD="nginx -s reload"
 export PHP_RELOAD="kill -USR2 \$(cat /run/php/php$PHPV-fpm.pid)"
 export MYSQL="mariadb"
 export CERTBOT_EMAIL="admin@example.net"
+export AGENT_STEP_SECONDS=15
 /src/target/release/webnoobs-agent &
 sleep 1
 
@@ -211,6 +212,14 @@ i=0; while [ ! -e /var/www/wn7/public/cron-ran ] && [ $i -lt 75 ]; do sleep 1; i
 expect "cron ran the task as the account" "$(stat -c %U /var/www/wn7/public/cron-ran 2>&1)" "wn7"
 expect "removed domain is gone" "$(plain shop.example.com /; cat /tmp/out)" "nginx"
 
+# An account cannot hold the agent up: a named pipe where the backup writes its dump would make
+# that step wait for ever; it is stopped after AGENT_STEP_SECONDS and the next action works.
+runuser -u wn7 -- mkfifo /var/www/wn7/database.sql
+CA=backup; CI=
+expect "a backup that hangs is stopped" "$(call custom 7 example.org)" "took longer than 15 seconds"
+pgrep -u wn7 -x cat >/dev/null && fail "the stopped step left its process behind"
+rm -f /var/www/wn7/database.sql
+expect "the agent works again after that" "$(call custom 7 example.org)" '"Backups":'
 expect "terminate" "$(call terminate 7 '')" "200"
 id wn7 2>/dev/null && fail "user wn7 still exists"
 [ -e /var/www/wn7 ] && fail "home of wn7 still exists"

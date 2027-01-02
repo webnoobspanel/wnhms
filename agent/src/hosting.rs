@@ -500,6 +500,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("{} is not an additional database of this account", "{} ist keine zusätzliche Datenbank dieses Kontos"),
     ("An account has at most 10 additional databases", "Ein Konto hat höchstens 10 zusätzliche Datenbanken"),
     ("This hosting account does not exist on the server (any more).", "Dieses Hosting-Konto gibt es auf dem Server nicht (mehr)."),
+    ("The account {} exists on this server already, for {}. Nothing was changed.", "Das Konto {} gibt es auf diesem Server bereits, für {}. Es wurde nichts geändert."),
     ("\"{}\" is not a valid domain (expected e.g. example.org)", "„{}“ ist keine gültige Domain (erwartet wird z. B. example.org)"),
     ("The domain {} is already in use on this server ({})", "Die Domain {} wird auf diesem Server bereits verwendet ({})"),
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
@@ -606,6 +607,14 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             let domain = valid_domain(&svc.label)?;
             if let Some(other) = domain_owner(sys, &acct, &domain) {
                 return Err(say("The domain {} is already in use on this server ({})", &[&domain, &other]));
+            }
+            // The account is there already, for another site: billing's numbers and the server's do
+            // not match (a restored billing backup). Creating would hand the old site's files,
+            // database, mail and SSH keys to a new client.
+            if let Some(existing) = sys.read(&acct.vhost).and_then(|conf| served_domain(&conf).map(str::to_owned))
+                && existing != domain
+            {
+                return Err(say("The account {} exists on this server already, for {}. Nothing was changed.", &[user, &existing]));
             }
             sys.run("groupadd", &["--force", "webnoobs"], "")?;
             if !sys.check("id", &["-u", user])? {
@@ -1070,6 +1079,10 @@ pub mod tests {
         for taken in ["billing.example.com", "www.mail.example.com"] {
             assert!(apply(&mut sys, &cfg, Action::Create, &svc(8, taken)).unwrap_err().to_string().contains("already in use"), "{taken}");
         }
+        // The same number for another site is not a retry: the old site is not handed over.
+        let taken = apply(&mut sys, &cfg, Action::Create, &svc(7, "newcomer.org")).unwrap_err().to_string();
+        assert!(taken.contains("wn7 exists on this server already, for example.org"), "{taken}");
+        assert!(sys.files[VHOST].contains("server_name example.org"));
         let err = apply(&mut sys, &cfg, Action::Create, &svc(8, "example.org")).unwrap_err();
         assert!(err.to_string().contains("already in use"), "{err}");
         assert!(!sys.users.contains("wn8"));

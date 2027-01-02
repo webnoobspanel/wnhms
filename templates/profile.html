@@ -67,6 +67,7 @@
 <p><code>{{ pending }}</code></p>
 <form class="stack" method="post" action="/profile/2fa/confirm">
   <label>{{ _("Code from the app") }} <input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+  <label>{{ _("Current password") }} <input type="password" name="current" required autocomplete="current-password"></label>
   <button>{{ _("Switch on two-factor login") }}</button>
 </form>
 {% else %}

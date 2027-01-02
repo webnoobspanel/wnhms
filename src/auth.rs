@@ -179,13 +179,17 @@ pub async fn send_verification(app: &App, user_id: i64) -> Result<()> {
 
 /// Confirms the address the link was mailed to; a requested new address takes effect with it.
 /// False for an unknown or used link, or if someone else registered the new address meanwhile.
-pub async fn verify_email(app: &App, token: &str) -> Result<bool> {
+/// `session` is who is logged in. Confirming the address of a new account needs nobody; moving
+/// an account to another address needs the account itself: the link went to the new address,
+/// and if that was mistyped, its mailbox belongs to a stranger who would take the account with it.
+pub async fn verify_email(app: &App, token: &str, session: Option<i64>) -> Result<bool> {
     let done = sqlx::query(
         "UPDATE users SET email = CASE WHEN pending_email != '' THEN pending_email ELSE email END,
                 pending_email = '', email_verified = 1, verify_hash = ''
-         WHERE verify_hash = ?",
+         WHERE verify_hash = ?1 AND (pending_email = '' OR id = ?2)",
     )
     .bind(sha256_hex(token))
+    .bind(session)
     .execute(&app.db)
     .await;
     match done {
@@ -452,7 +456,7 @@ mod tests {
         let mut conn = app.db.acquire().await.unwrap();
         set_password(&mut conn, 1, "new password 1").await.unwrap();
         drop(conn);
-        assert!(!verify_email(&app, "link").await.unwrap());
+        assert!(!verify_email(&app, "link", Some(1)).await.unwrap());
         // A reset link from before the new password is spent as well.
         request_reset(&app, "a@b.c").await.unwrap();
         let body: String = sqlx::query_scalar("SELECT body FROM emails").fetch_one(&app.db).await.unwrap();
@@ -513,7 +517,7 @@ mod tests {
         send_verification(&app, 1).await.unwrap();
         let (to, body): (String, String) = sqlx::query_as("SELECT to_addr, body FROM emails").fetch_one(&app.db).await.unwrap();
         assert_eq!(to, "me@x.de");
-        assert!(verify_email(&app, body.split("/verify/").nth(1).unwrap().split_whitespace().next().unwrap()).await.unwrap());
+        assert!(verify_email(&app, body.split("/verify/").nth(1).unwrap().split_whitespace().next().unwrap(), None).await.unwrap());
         let (email, verified): (String, bool) = sqlx::query_as("SELECT email, email_verified FROM users").fetch_one(&app.db).await.unwrap();
         assert_eq!((email.as_str(), verified), ("me@x.de", true));
     }

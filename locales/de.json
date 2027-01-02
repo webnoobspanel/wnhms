@@ -553,6 +553,7 @@
  "This invoice is paid from your credit. Your credit: {}": "Diese Rechnung wird aus Ihrem Guthaben bezahlt. Ihr Guthaben: {}",
  "This is a request for payment, not an invoice. The amount becomes credit; VAT is shown on the invoices that are paid from it.": "Dies ist eine Zahlungsaufforderung, keine Rechnung. Der Betrag wird als Guthaben gutgeschrieben; die Umsatzsteuer steht auf den Rechnungen, die daraus bezahlt werden.",
  "This link is invalid or has expired.": "Dieser Link ist ungültig oder abgelaufen.",
+ "This link is invalid or has expired. A link that changes your address works while you are logged in: log in, then open it again.": "Dieser Link ist ungültig oder abgelaufen. Ein Link, der Ihre Adresse ändert, funktioniert, während Sie angemeldet sind: melden Sie sich an und öffnen Sie ihn dann noch einmal.",
  "This plan is not available for this service.": "Dieser Tarif ist für diesen Dienst nicht verfügbar.",
  "This promo code is not valid.": "Dieser Gutscheincode ist nicht gültig.",
  "This service cannot be cancelled to the end of its term.": "Dieser Dienst kann nicht zum Laufzeitende gekündigt werden.",

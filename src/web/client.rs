@@ -1026,7 +1026,7 @@ struct TwoFactor {
 }
 
 /// Two-factor login: `start` shows a new secret, `confirm` switches it on once a code proves the
-/// app has it, `off` switches it off again (needs the password).
+/// app has it (needs the password), `off` switches it off again (needs the password).
 async fn two_factor(State(app): State<App>, user: User, Path(step): Path<String>, Form(form): Form<TwoFactor>) -> Page {
     match step.as_str() {
         "start" => {
@@ -1039,6 +1039,11 @@ async fn two_factor(State(app): State<App>, user: User, Path(step): Path<String>
         "confirm" => {
             let pending: String =
                 sqlx::query_scalar("SELECT totp_pending FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+            // The password too: a session somebody else got hold of must not be able to lock the owner out.
+            let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
+            if !auth::verify_password(&form.current, &hash) {
+                return profile_page(&app, &user, &tr("The current password is wrong.")).await;
+            }
             let Some(step) = totp::verify(&pending, &form.code, auth::now_unix()?, 0).filter(|_| !pending.is_empty()) else {
                 return profile_page(&app, &user, &tr("That code is not right. Please try the current one.")).await;
             };

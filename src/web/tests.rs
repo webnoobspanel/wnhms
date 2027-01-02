@@ -1322,10 +1322,14 @@ async fn full_journey() {
     let secret: String = sqlx::query_scalar("SELECT totp_pending FROM users WHERE email = 'kim@x.de'").fetch_one(&app.db).await.unwrap();
     let setup = phone.page("/profile").await;
     assert!(setup.contains(&secret) && setup.contains("<svg"));
-    let wrong = phone.send("POST", "/profile/2fa/confirm", "code=000000", None).await;
+    let wrong = phone.send("POST", "/profile/2fa/confirm", "code=000000&current=thirdsecret123", None).await;
     assert!(wrong.body.contains("Der Code stimmt nicht"));
     let now = crate::auth::now_unix().unwrap();
-    phone.post("/profile/2fa/confirm", &format!("code={}", crate::totp::current(&secret, now))).await;
+    // The right code without the password is not enough: a session alone must not switch it on.
+    let no_password = phone.send("POST", "/profile/2fa/confirm", &format!("code={}", crate::totp::current(&secret, now)), None).await;
+    assert_ne!(no_password.status, StatusCode::SEE_OTHER);
+    assert!(!phone.page("/profile").await.contains("Zwei-Faktor-Anmeldung ist an"));
+    phone.post("/profile/2fa/confirm", &format!("code={}&current=thirdsecret123", crate::totp::current(&secret, now))).await;
     assert!(phone.page("/profile").await.contains("Zwei-Faktor-Anmeldung ist an"));
     let mut laptop = Browser::new(&app);
     let asked = laptop.send("POST", "/login", "email=kim%40x.de&password=thirdsecret123", None).await;
@@ -1719,4 +1723,25 @@ async fn addresses_are_bare_and_messages_have_a_limit() {
     }
     assert_eq!(kim.send("POST", &ticket, "body=zu+viel", None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(kim.send("POST", "/tickets", "subject=Neu&body=auch+zu+viel", None).await.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn an_address_change_needs_the_account_itself() {
+    let app = crate::test_app().await;
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    sqlx::query("INSERT INTO settings VALUES ('smtp_url', 'smtp://localhost'), ('mail_from', 'a@b.c')").execute(&app.db).await.unwrap();
+    // Kim mistypes the new address; the link lands in a stranger's mailbox.
+    kim.send("POST", "/profile/email", "email=kin%40x.de&current=supersecret1", None).await;
+    let mail: String = sqlx::query_scalar("SELECT body FROM emails WHERE to_addr = 'kin@x.de'").fetch_one(&app.db).await.unwrap();
+    let link = mail.split_whitespace().find(|word| word.contains("/verify/")).unwrap();
+    let link = &link[link.find("/verify/").unwrap()..];
+    let mut stranger = Browser::new(&app);
+    assert_eq!(stranger.send("GET", link, "", None).await.status, StatusCode::BAD_REQUEST);
+    let email: String = sqlx::query_scalar("SELECT email FROM users").fetch_one(&app.db).await.unwrap();
+    assert_eq!(email, "kim@x.de", "the account stays where it is");
+    // Kim, logged in, can use it.
+    assert_eq!(kim.status("GET", link).await, StatusCode::SEE_OTHER);
+    let email: String = sqlx::query_scalar("SELECT email FROM users").fetch_one(&app.db).await.unwrap();
+    assert_eq!(email, "kin@x.de");
 }

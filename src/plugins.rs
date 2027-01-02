@@ -239,7 +239,9 @@ impl Gateway for Stripe {
         if !methods["data"].is_array() {
             bail!("Stripe did not list the payment methods: {}", methods["error"]["message"].as_str().unwrap_or("no list in the answer"));
         }
-        let Some(method) = methods["data"][0]["id"].as_str() else { return Ok(None) };
+        // The client was told this invoice would be charged: no card there is a charge that failed
+        // (logged, and where the run mails about failed charges, mailed), not a silent nothing.
+        let Some(method) = methods["data"][0]["id"].as_str() else { bail!("no card is saved at Stripe for this client") };
         let (total, id) = (inv.total_cents.to_string(), inv.id.to_string());
         let res: Value = http
             .post(format!("{base}/v1/payment_intents"))

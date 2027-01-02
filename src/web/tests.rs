@@ -1266,6 +1266,11 @@ async fn full_journey() {
     assert_eq!(lines, ["cart-b.de", ""]);
     assert!(client.page("/cart").await.contains("Warenkorb ist leer") && client.page(&ordered).await.contains("cart-b.de"));
     assert_eq!(client.send("POST", "/cart", "", None).await.status, StatusCode::BAD_REQUEST, "an empty cart orders nothing");
+    // A second click that read the cart before the first one emptied it orders nothing either.
+    let (owner, before): (i64, i64) = sqlx::query_as("SELECT user_id, (SELECT count(*) FROM invoices) FROM invoices WHERE id = ?").bind(cart_invoice).fetch_one(&app.db).await.unwrap();
+    let twice = [crate::billing::Line { product_id: 1, label: String::new(), options: vec![] }];
+    assert!(crate::billing::order_lines(&app, owner, &twice, "2026-01-01", "", true).await.is_err());
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM invoices").fetch_one(&app.db).await.unwrap(), before);
     admin.post(&format!("/admin/invoices/{cart_invoice}/cancel"), "").await;
 
     // Every admin page renders.

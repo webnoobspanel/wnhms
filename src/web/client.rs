@@ -1153,8 +1153,8 @@ async fn two_factor(State(app): State<App>, user: User, Path(step): Path<String>
                 sqlx::query_scalar("SELECT totp_pending FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
             // The password too: a session somebody else got hold of must not be able to lock the owner out.
             let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
-            if !auth::verify_password(&form.current, &hash) {
-                return profile_page(&app, &user, &tr("The current password is wrong.")).await;
+            if let Some(why) = auth::wrong_password(&app, user.id, &form.current, &hash).await? {
+                return profile_page(&app, &user, &why).await;
             }
             let Some(step) = totp::verify(&pending, &form.code, auth::now_unix()?, 0).filter(|_| !pending.is_empty()) else {
                 return profile_page(&app, &user, &tr("That code is not right. Please try the current one.")).await;
@@ -1169,8 +1169,8 @@ async fn two_factor(State(app): State<App>, user: User, Path(step): Path<String>
         "off" => {
             let hash: String =
                 sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
-            if !auth::verify_password(&form.current, &hash) {
-                return profile_page(&app, &user, &tr("The current password is wrong.")).await;
+            if let Some(why) = auth::wrong_password(&app, user.id, &form.current, &hash).await? {
+                return profile_page(&app, &user, &why).await;
             }
             sqlx::query("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ?")
                 .bind(user.id)
@@ -1200,8 +1200,8 @@ struct EmailForm {
 
 async fn email_change(State(app): State<App>, user: User, Form(form): Form<EmailForm>) -> Page {
     let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
-    if !auth::verify_password(&form.current, &hash) {
-        return profile_page(&app, &user, &tr("The current password is wrong.")).await;
+    if let Some(why) = auth::wrong_password(&app, user.id, &form.current, &hash).await? {
+        return profile_page(&app, &user, &why).await;
     }
     let new = form.email.trim();
     if !super::email_ok(new) {
@@ -1222,8 +1222,8 @@ struct CloseForm {
 
 async fn account_close(State(app): State<App>, user: User, Form(form): Form<CloseForm>) -> Page {
     let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
-    if !auth::verify_password(&form.current, &hash) {
-        return profile_page(&app, &user, &tr("The current password is wrong.")).await;
+    if let Some(why) = auth::wrong_password(&app, user.id, &form.current, &hash).await? {
+        return profile_page(&app, &user, &why).await;
     }
     if !auth::close_account(&app, user.id).await? {
         return profile_page(&app, &user, &tr("Your account cannot be closed yet: it still has running services, open invoices or credit. Cancel or settle those first, or write to us.")).await;
@@ -1242,8 +1242,8 @@ async fn password_change(State(app): State<App>, user: User, Form(form): Form<Pa
         .bind(user.id)
         .fetch_one(&app.db)
         .await?;
-    if !auth::verify_password(&form.current, &hash) {
-        return profile_page(&app, &user, &tr("The current password is wrong.")).await;
+    if let Some(why) = auth::wrong_password(&app, user.id, &form.current, &hash).await? {
+        return profile_page(&app, &user, &why).await;
     }
     if form.password.chars().count() < MIN_PASSWORD_CHARS {
         return profile_page(&app, &user, &tr("The password needs at least 10 characters.")).await;

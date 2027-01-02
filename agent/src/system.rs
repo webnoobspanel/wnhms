@@ -1,8 +1,9 @@
 //! The agent's only door to the operating system, so tests can swap it for a recording fake.
 
 use anyhow::{bail, Context, Result};
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::io::{Read, Write};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 pub trait System {
     /// Runs a program. Ok(false) means it ran and exited non-zero.
@@ -19,31 +20,68 @@ pub trait System {
 
 pub struct Real;
 
+/// How long one program may run (`AGENT_STEP_SECONDS`, 15 minutes unless set). The agent does one
+/// thing at a time, and much of it touches what an account controls: a named pipe where a file
+/// is expected, a locked table, or a process that stops the helper running as the account would
+/// otherwise hold up every account's actions until someone restarts the agent.
+fn limit() -> Duration {
+    Duration::from_secs(std::env::var("AGENT_STEP_SECONDS").ok().and_then(|secs| secs.parse().ok()).unwrap_or(900))
+}
+
+/// Starts a program as the leader of its own process group, so that all of it can be ended.
+fn start(command: &mut Command) -> std::io::Result<Child> {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    command.spawn()
+}
+
+/// Waits for a program, but no longer than `limit()`: then it and what it started are killed
+/// (which also ends a stopped process). Returns its exit status and what it wrote to stderr.
+fn finish(mut child: Child, what: &str) -> Result<(ExitStatus, String)> {
+    // Read on the side: a process the program left behind may keep the pipe open for good.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pipe = child.stderr.take();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            // The first 16 KiB are kept for the message; the rest is read and dropped, so a
+            // program that complains without end neither fills the memory nor blocks on the pipe.
+            let _ = pipe.by_ref().take(16 * 1024).read_to_end(&mut bytes);
+            let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+        }
+        let _ = tx.send(String::from_utf8_lossy(&bytes).trim().to_owned());
+    });
+    let deadline = Instant::now() + limit();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).status();
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("{what} took longer than {} seconds and was stopped", limit().as_secs());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    Ok((status, rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default()))
+}
+
 impl System for Real {
     fn check(&mut self, program: &str, args: &[&str]) -> Result<bool> {
-        let status = Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
+        let child = start(Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()))
             .with_context(|| format!("cannot run {program}"))?;
-        Ok(status.success())
+        Ok(finish(child, program)?.0.success())
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &str) -> Result<()> {
-        let mut child = Command::new(program)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
+        let mut child = start(Command::new(program).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()))
             .with_context(|| format!("cannot run {program}"))?;
         // Dropping the handle after writing closes stdin, so programs reading it can finish.
         child.stdin.take().context("no stdin")?.write_all(stdin.as_bytes())?;
-        let out = child.wait_with_output()?;
-        if !out.status.success() {
-            bail!("{program} {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+        let (status, stderr) = finish(child, program)?;
+        if !status.success() {
+            bail!("{program} {}: {stderr}", args.join(" "));
         }
         Ok(())
     }

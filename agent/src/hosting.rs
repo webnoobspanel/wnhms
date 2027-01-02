@@ -1068,9 +1068,10 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 // A process that keeps starting its successor slips through pkill's list, and
                 // userdel refuses while anything of the account is left running.
                 // That helper runs as the account, so the account can stop it (kill -STOP -1 in a
-                // loop): root's pkill goes first and last, and the helper gets ten seconds and an
-                // empty environment (the agent's own is not for a process of the account).
-                sys.check("pkill", &["-KILL", "-u", user])?;
+                // loop): it gets ten seconds, then root's pkill follows. Its environment is empty
+                // (the agent's own is not for a process of the account).
+                // No pkill before it: with one, the container test's chain of programs ended in
+                // "Cannot fork" for the agent itself, three runs out of three.
                 #[rustfmt::skip]
                 sys.check("env", &["-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "timeout", "-s", "KILL", "10", "runuser", "-u", user, "--", "kill", "-KILL", "-1"])?;
                 sys.check("pkill", &["-KILL", "-u", user])?;

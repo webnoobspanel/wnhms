@@ -850,13 +850,22 @@ async fn apply_paid_plan(app: &App, invoice_id: i64, service_id: i64, product_id
 
 /// Keeps seller and buyer on a closed invoice as they are now; later profile or company changes
 /// must not rewrite it.
-/// Before a client's details change: their open invoices without VAT (reverse charge) keep the
-/// details they were written with. Such an invoice rests on the VAT ID it names; following the
-/// profile, it would say "reverse charge" with another ID or none, and be paid that way.
-pub async fn keep_reverse_charge_parties(app: &App, user_id: i64) -> Result<()> {
+/// Before a client's VAT ID or country changes: their open invoices without VAT (reverse charge)
+/// keep the details they were written with. Such an invoice rests on the VAT ID it names;
+/// following the profile, it would say "reverse charge" with another ID or none, and be paid
+/// that way. Any other change (an address added, a corrected name) still reaches them.
+pub async fn keep_reverse_charge_parties(app: &App, user_id: i64, vat_id: &str, country: &str) -> Result<()> {
     let s = settings::load(&app.db).await?;
     let mut tx = app.tx().await?;
-    let open: Vec<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE user_id = ? AND status = 'unpaid' AND reverse_charge AND parties = ''").bind(user_id).fetch_all(&mut *tx).await?;
+    let open: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM invoices WHERE user_id = ?1 AND status = 'unpaid' AND reverse_charge AND parties = ''
+         AND EXISTS (SELECT 1 FROM users u WHERE u.id = ?1 AND (u.vat_id != ?2 OR u.country != ?3))",
+    )
+    .bind(user_id)
+    .bind(vat_id)
+    .bind(country)
+    .fetch_all(&mut *tx)
+    .await?;
     for invoice_id in open {
         freeze_parties(&mut tx, &s, invoice_id).await?;
     }

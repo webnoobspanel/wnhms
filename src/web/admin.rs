@@ -907,7 +907,7 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
     // A corrected address must end what went to the old one: reset links asked for from the old
     // (perhaps mistyped, perhaps someone else's) mailbox, and a change of address still waiting.
     let before: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?;
-    billing::keep_reverse_charge_parties(&app, id).await?;
+    billing::keep_reverse_charge_parties(&app, id, form.vat_id.trim(), &country).await?;
     let saved = sqlx::query("UPDATE users SET name = ?, email = ?, company = ?, address = ?, vat_id = ?, reverse_charge = ?, notes = ?, is_support = ?, buyer_reference = ?, country = ?, invoice_email = coalesce(?, invoice_email) WHERE id = ?")
         .bind(name)
         .bind(email)

@@ -301,7 +301,7 @@ async fn file_paid(State(app): State<App>, Admin(user): Admin, Path(file): Path<
     // In the file, but paid another way or cancelled before the bank paid out: the debit took
     // that money all the same. Nothing here can send it back, so the team is told (once).
     let s = settings::load(&app.db).await?;
-    let twice: Vec<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE sepa_file_id = ?1 AND ?1 > 0 AND (status = 'cancelled' OR (status = 'paid' AND gateway != 'sepa'))")
+    let twice: Vec<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE sepa_file_id = ?1 AND ?1 > 0 AND status IN ('paid', 'cancelled') AND coalesce(gateway, '') != 'sepa'")
         .bind(file)
         .fetch_all(&app.db)
         .await?;

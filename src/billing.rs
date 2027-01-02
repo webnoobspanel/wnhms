@@ -414,6 +414,9 @@ pub(crate) async fn finish<T: Send + 'static>(work: impl Future<Output = Result<
 async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, custom_action: &str, custom_input: &str) -> Result<()> {
     let (app, custom_action, custom_input) = (app.clone(), custom_action.to_owned(), custom_input.to_owned());
     finish(async move {
+        // One at a time per service, and the look at its state is part of that turn: a
+        // suspension that is still talking to the module is waited for, not overlooked.
+        let _one_at_a_time = service_lock(service_id).await;
         // A payment asked for the renewal while the service was running, and the billing run
         // suspended it before this got its turn: the paid service is switched on again first,
         // then the module hears of the paid period as always. Not what the team holds.
@@ -429,7 +432,6 @@ async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, cus
 }
 
 async fn act_now(app: &App, service_id: i64, action: Action, actor: Option<i64>, custom_action: &str, custom_input: &str) -> Result<()> {
-    let _one_at_a_time = service_lock(service_id).await;
     let row: Option<(String, String, i64, String, String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT s.status, s.module, u.id, u.email, u.name, p.name, p.config, s.data, s.label,
                 (SELECT json_group_array(json_extract(value, '$.name')) FROM json_each(s.options))
@@ -1535,6 +1537,22 @@ mod tests {
         sqlx::query("UPDATE services SET status = 'suspended', held = 1").execute(&app.db).await.unwrap();
         assert!(act(&app, 1, Action::Renew, None, "", "").await.is_err());
         assert_eq!(service(&app).await.0, "suspended");
+    }
+
+    #[tokio::test]
+    async fn a_renewal_waits_for_the_suspension_under_way() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        // The run is suspending (it holds the service) when the paid renewal comes in.
+        let suspending = service_lock(1).await;
+        let task_app = app.clone();
+        let renewal = tokio::spawn(async move { act(&task_app, 1, Action::Renew, None, "", "").await });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        sqlx::query("UPDATE services SET status = 'suspended'").execute(&app.db).await.unwrap();
+        drop(suspending);
+        renewal.await.unwrap().unwrap();
+        assert_eq!(service(&app).await.0, "active");
     }
 
     async fn app_with_client() -> App {

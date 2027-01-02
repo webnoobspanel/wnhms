@@ -130,11 +130,16 @@ pub async fn check_login(app: &App, email: &str, password: &str, code: &str) -> 
                     // Wrong codes count like wrong passwords, or the six digits could be guessed.
                     return Ok(Login::NeedCode);
                 };
-                sqlx::query("UPDATE users SET totp_last_step = ? WHERE id = ?")
+                // Only if nobody has used this step meanwhile: the same code sent twice at the
+                // same moment would otherwise pass both times (both read the old step above).
+                let used = sqlx::query("UPDATE users SET totp_last_step = ?1 WHERE id = ?2 AND totp_last_step < ?1")
                     .bind(step as i64)
                     .bind(id)
                     .execute(&app.db)
                     .await?;
+                if used.rows_affected() == 0 {
+                    return Ok(Login::NeedCode);
+                }
             }
             sqlx::query("DELETE FROM login_failures WHERE email = ?").bind(email).execute(&app.db).await?;
             Ok(Login::Ok(id))
@@ -418,7 +423,9 @@ mod tests {
         assert!(matches!(login("000000".into()).await, Login::NeedCode));
         assert!(matches!(check_login(&app, "a@b.c", "wrong", "123456").await.unwrap(), Login::Wrong));
         let code = crate::totp::current("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", now_unix().unwrap());
-        assert!(matches!(login(code.clone()).await, Login::Ok(1)));
+        // The same code at the same moment from two places: one of them gets in.
+        let both = tokio::join!(tokio::spawn(login(code.clone())), tokio::spawn(login(code.clone())));
+        assert_eq!(matches!(both.0.unwrap(), Login::Ok(1)) as u8 + matches!(both.1.unwrap(), Login::Ok(1)) as u8, 1);
         assert!(matches!(login(code).await, Login::NeedCode), "replayed code");
     }
 }

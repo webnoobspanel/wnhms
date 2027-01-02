@@ -1563,6 +1563,11 @@ async fn saved_payment_method_pays_due_invoices() {
     assert_eq!(super::router(app.clone()).oneshot(req.body(Body::from(body)).unwrap()).await.unwrap().status(), StatusCode::OK);
     assert_eq!(status(first).await.0, "paid");
     assert!(kim.page("/profile").await.contains("Gespeichertes Zahlungsmittel"));
+    // The profile announces the charge only where the billing run makes it.
+    assert!(kim.page("/profile").await.contains("mit dem Sie zuletzt bezahlt haben"), "{}", kim.page("/profile").await);
+    sqlx::query("INSERT INTO settings VALUES ('prepaid_only', '1')").execute(&app.db).await.unwrap();
+    assert!(!kim.page("/profile").await.contains("mit dem Sie zuletzt bezahlt haben"));
+    sqlx::query("DELETE FROM settings WHERE key = 'prepaid_only'").execute(&app.db).await.unwrap();
 
     // The next invoice: nothing before its due date (2026-01-15), then one charge, never a second.
     let second = crate::billing::manual_invoice(&app, 1, "Extra", 700, "2026-01-01").await.unwrap();

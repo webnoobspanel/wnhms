@@ -994,7 +994,8 @@ async fn profile_page(app: &App, user: &User, message: &str) -> Page {
         totp::qr_svg(&totp::uri(site.as_deref().unwrap_or("webnoobs"), &user.email, &pending))?
     };
     let sepa = crate::sepa::profile_ctx(app, user).await?;
-    let ctx = context! { company, address, vat_id, buyer_reference, country, invoice_email, message, two_factor => !secret.is_empty(), pending, qr, sepa, saved_method };
+    let prepaid_only = settings::prepaid_only(&settings::load(&app.db).await?);
+    let ctx = context! { company, address, vat_id, buyer_reference, country, invoice_email, message, two_factor => !secret.is_empty(), pending, qr, sepa, saved_method, prepaid_only };
     render(app, "profile.html", Some(user), ctx).await
 }
 

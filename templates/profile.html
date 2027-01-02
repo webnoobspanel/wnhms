@@ -35,7 +35,8 @@
 
 {% if saved_method %}
 <h2>{{ _("Saved payment method") }}</h2>
-<p>{{ _("Your invoices are charged to the payment method you last paid with, on their due date.") }}</p>
+{# Only where the billing run does charge it: not in prepaid-only mode, not while a mandate collects. #}
+{% if not prepaid_only and not (sepa.enabled and sepa.mandate) %}<p>{{ _("Your invoices are charged to the payment method you last paid with, on their due date.") }}</p>{% endif %}
 <form method="post" action="/profile/payment-method/remove"><p class="actions"><button class="quiet">{{ _("Remove payment method") }}</button></p></form>
 {% endif %}
 

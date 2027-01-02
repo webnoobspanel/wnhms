@@ -273,6 +273,12 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
     })
 }
 
+/// Whether an open invoice is in a direct debit file the bank has. Paying it another way as
+/// well would pay it twice, also after the mandate was revoked: the file is out.
+fn being_collected(invoice: &Invoice) -> bool {
+    invoice.status == "unpaid" && invoice.sepa_file_id.is_some_and(|file| file > 0)
+}
+
 async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
     let s = settings::load(&app.db).await?;
     let invoice = load_invoice(&app, &user, id).await?;
@@ -283,7 +289,9 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
         ("unpaid", None | Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(&app, &s, invoice.user_id).await?,
         _ => None,
     };
-    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && debit.is_none() {
+    // In a file the bank has: it is collected even if the mandate was revoked since.
+    let in_file = being_collected(&invoice);
+    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && debit.is_none() && !in_file {
         app.plugins
             .gateways
             .iter()
@@ -294,7 +302,8 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
         vec![]
     };
     let ctx = context! {
-        credit_cents => if debit.is_some() { 0 } else { billing::credit_balance(&app.db, invoice.user_id).await? },
+        in_file,
+        credit_cents => if debit.is_some() || in_file { 0 } else { billing::credit_balance(&app.db, invoice.user_id).await? },
         // Whether cancelling this paid invoice sends the money back by itself.
         payment_ref => sqlx::query_scalar::<_, bool>("SELECT payment_ref != '' FROM invoices WHERE id = ?").bind(id).fetch_one(&app.db).await?,
         // None = the e-invoice can be made; else what the admin has to fill in first.
@@ -328,7 +337,9 @@ fn e_invoice_missing(missing: &[String]) -> String {
 }
 
 async fn pay_credit(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
-    load_invoice(&app, &user, id).await?;
+    if being_collected(&load_invoice(&app, &user, id).await?) {
+        return redirect(&format!("/invoices/{id}"));
+    }
     if !billing::pay_from_credit(&app, id, Some(user.id)).await? {
         return Err(bad(tr("The credit does not cover this invoice.")));
     }
@@ -339,7 +350,7 @@ async fn pay_credit(State(app): State<App>, user: User, Path(id): Path<i64>) -> 
 async fn pay(State(app): State<App>, user: User, Path((id, key)): Path<(i64, String)>) -> Page {
     let s = settings::load(&app.db).await?;
     let invoice = load_invoice(&app, &user, id).await?;
-    if invoice.status != "unpaid" {
+    if invoice.status != "unpaid" || being_collected(&invoice) {
         return redirect(&format!("/invoices/{id}"));
     }
     let gateway = app.plugins.gateway(&key).filter(|g| g.enabled(&s) && g.online()).ok_or(Error::NotFound)?;

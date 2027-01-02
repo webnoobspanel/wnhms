@@ -273,7 +273,7 @@ pub async fn service_custom(app: &App, service_id: i64, name: &str, input: &str,
 /// Runs `work` to its end even when the request that asked for it is dropped: a visitor who
 /// closes the connection (or a proxy that stops waiting) must not leave a module call without
 /// its result written down, or a paid service without its unsuspension.
-async fn finish<T: Send + 'static>(work: impl Future<Output = Result<T>> + Send + 'static) -> Result<T> {
+pub(crate) async fn finish<T: Send + 'static>(work: impl Future<Output = Result<T>> + Send + 'static) -> Result<T> {
     tokio::spawn(i18n::scope(i18n::current(), work)).await?
 }
 

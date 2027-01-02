@@ -1,4 +1,5 @@
 {% extends "admin/base.html" %}
+{% from "_macros.html" import pager %}
 {% block admin %}
 <h1>{{ _("Cancellations") }}</h1>
 <p class="muted">{{ _("Sent through the public cancellation form, without login. Check that the sender is the client, then end the contract on the service's page and mark the cancellation as handled.") }}
@@ -15,4 +16,5 @@
   </tr>
   {% else %}<tr><td colspan="5">{{ _("No cancellations.") }}</td></tr>{% endfor %}
 </table>
+{{ pager(list, "/admin/cancellations") }}
 {% endblock %}

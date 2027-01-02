@@ -741,7 +741,9 @@ const END_ALL_SH: &str = "uid=$(id -u \"$1\") && env -i PATH=\"$PATH\" timeout -
 /// helper that runs as itself, and a program that keeps starting its successor can slip through
 /// one pass; "done" must mean that nothing is left running. What has ended and only waits for its
 /// parent to notice (a zombie) does not count: it runs nothing, and pkill would find it for ever.
-const SWEEP: &str = "for pass in 1 2 3 4 5; do pkill -KILL -u \"$1\"; pgrep -u \"$1\" -r R,S,D,T,t,I >/dev/null || exit 0; sleep 1; done; echo \"programs of $1 are still running\" >&2; exit 1";
+/// Counted by the real user (-U): the mail server delivers to the account's mailboxes as root
+/// with the account as effective user, and a steady stream of mail is not the account's program.
+const SWEEP: &str = "for pass in 1 2 3 4 5; do pkill -KILL -u \"$1\"; pgrep -U \"$1\" -r R,S,D,T,t,I >/dev/null || exit 0; sleep 1; done; echo \"programs of $1 are still running\" >&2; exit 1";
 
 /// Accounts get the user id UID_BASE + service number: above what useradd hands out by itself.
 const UID_BASE: u64 = 2_000_000;
@@ -761,6 +763,20 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
     // rewritten site then would bring the account back to life. Measuring disk usage changes nothing.
     if matches!(action, Action::Custom) && svc.custom_action != "usage" && sys.read(&acct.vhost).is_some_and(|conf| conf.contains("return 503")) {
         return Err(say("This account is suspended.", &[]));
+    }
+    // Nor on one whose site is gone: a terminate that stopped half-way. Its domain may be
+    // another account's by now, and a rewritten site would take it back.
+    if matches!(action, Action::Custom) && svc.custom_action != "usage" && sys.read(&acct.vhost).is_none() {
+        return Err(say("This hosting account does not exist on the server (any more).", &[]));
+    }
+    // The same for the actions that write the site anew.
+    if matches!(action, Action::Suspend | Action::Unsuspend | Action::Renew)
+        && sys.read(&acct.vhost).is_none()
+        && let Ok(domain) = valid_domain(&svc.label)
+        && let Some(other) = domain_owner(sys, &acct, &domain)
+    {
+        eprintln!("{domain} is served by {other}");
+        return Err(say("The domain {} is already in use on this server", &[&domain]));
     }
     match action {
         Action::Create => {
@@ -1138,6 +1154,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                         eprintln!("{alias} is served by {other}");
                         return Err(say("The domain {} is already in use on this server", &[&alias]));
                     }
+                    // As at Create: a certificate of its own is the operator's (the mail server's,
+                    // say), and the account would get the name into its own and serve a site under it.
+                    if sys.read(&acct.fullchain(&alias)).is_some() {
+                        eprintln!("{alias} has a certificate on this server that no site of ours explains");
+                        return Err(say("The domain {} is already in use on this server", &[&alias]));
+                    }
                     aliases.push(alias.clone());
                 }
                 "remove-domain" => {
@@ -1502,6 +1524,22 @@ pub mod tests {
         apply(&mut sys, &cfg, Action::Unsuspend, &paid).unwrap();
         let conf = sys.files["/etc/nginx/sites-enabled/webnoobs-wn7.conf"].clone();
         assert!(!conf.contains("return 503"), "{conf}");
+    }
+
+    #[test]
+    fn an_account_without_its_site_does_not_take_a_domain_back() {
+        let (mut sys, cfg) = (Fake::default(), config());
+        apply(&mut sys, &cfg, Action::Create, &svc(7, "example.org")).unwrap();
+        // A terminate that stopped half-way: the site is gone, the user is not. The name went to another account.
+        let conf = sys.files.remove(VHOST).unwrap();
+        sys.files.insert(VHOST.replace("wn7", "wn8"), conf);
+        for action in [Action::Suspend, Action::Unsuspend, Action::Renew] {
+            assert!(apply(&mut sys, &cfg, action, &svc(7, "example.org")).is_err());
+        }
+        let mut add = svc(7, "example.org");
+        (add.custom_action, add.custom_input) = ("add-domain".into(), "shop.example.com".into());
+        assert!(apply(&mut sys, &cfg, Action::Custom, &add).is_err());
+        assert!(!sys.files.contains_key(VHOST));
     }
 
     #[test]

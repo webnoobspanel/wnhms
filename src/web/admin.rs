@@ -1092,14 +1092,19 @@ async fn news_delete(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64
 
 /// Cancellations from the public form, the open ones first; among them those of a known client,
 /// so a flood of made-up ones cannot push a real one off the page.
-async fn cancellations(State(app): State<App>, Admin(user): Admin) -> Page {
-    let rows: Vec<(i64, String, String, String, bool, String, String, Option<i64>, bool, String, bool)> = sqlx::query_as(
+async fn cancellations(State(app): State<App>, Admin(user): Admin, Query(q): Query<ListQuery>) -> Page {
+    let page = q.page();
+    let mut rows: Vec<(i64, String, String, String, bool, String, String, Option<i64>, bool, String, bool)> = sqlx::query_as(
         "SELECT id, name, email, contract, extraordinary, reason, wanted, user_id, handled, created_at, withdrawal
-         FROM cancellations ORDER BY handled, user_id IS NULL, id DESC LIMIT 100",
+         FROM cancellations ORDER BY handled, user_id IS NULL, id DESC LIMIT ?1 OFFSET ?2",
     )
+    .bind(PAGE_SIZE + 1)
+    .bind((page - 1) * PAGE_SIZE)
     .fetch_all(&app.db)
     .await?;
-    render(&app, "admin/cancellations.html", Some(&user), context! { rows => Serde(rows) }).await
+    let has_next = rows.len() as i64 > PAGE_SIZE;
+    rows.truncate(PAGE_SIZE as usize);
+    render(&app, "admin/cancellations.html", Some(&user), context! { rows => Serde(rows), list => context! { page, has_next, status => "", q => "" } }).await
 }
 
 async fn cancellation_done(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>, Form(form): Form<Switch>) -> Page {

@@ -176,14 +176,17 @@ pub fn valid_target(input: &str) -> Option<String> {
     (plain && crate::hosting::valid_domain(domain).is_ok_and(|valid| valid == domain)).then_some(target)
 }
 
-/// Removes the mailbox and the mail in it, or the forwarding address.
-pub fn remove(sys: &mut impl System, cfg: &Config, user: &str, address: &str) -> Result<()> {
+/// Removes the mailbox and the mail in it, or the forwarding address. `listed`: billing still
+/// shows the address. Then one that is gone from the account's file is a removal that failed
+/// half-way (the tables not written, the mail not deleted), and this finishes it.
+pub fn remove(sys: &mut impl System, cfg: &Config, user: &str, address: &str, listed: bool) -> Result<()> {
     let (mut boxes, suspended) = load(sys, cfg, user);
-    let (Some(at), Some((local, domain))) = (boxes.iter().position(|(a, _)| a == address), address.split_once('@')) else {
+    let at = boxes.iter().position(|(a, _)| a == address);
+    let (true, Some((local, domain))) = (at.is_some() || listed, address.split_once('@')) else {
         return Err(say("There is no address {}", &[address]));
     };
     // A forwarding address has no login, so no session to end.
-    let mailbox = !boxes.remove(at).1.starts_with('>');
+    let mailbox = at.is_none_or(|at| !boxes.remove(at).1.starts_with('>'));
     store(sys, cfg, user, &boxes, suspended)?;
     if mailbox {
         end_sending_once(sys, user);

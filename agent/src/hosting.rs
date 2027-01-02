@@ -110,7 +110,7 @@ impl<'a> Account<'a> {
             return Ok(true);
         }
         let www = format!("www.{domain}");
-        sys.run("mkdir", &["-p", ACME_ROOT], "")?;
+        sys.run("sh", &["-c", MAKE_ACME_ROOT, "sh", ACME_ROOT], "")?;
         let mut base = vec![
             "certonly", "--non-interactive", "--agree-tos", "--email", &self.cfg.certbot_email,
             "--webroot", "-w", ACME_ROOT, "--cert-name", domain, "--renew-with-new-domains", "-d", domain,
@@ -459,7 +459,7 @@ pub fn retry_certificate(sys: &mut impl System, cfg: &Config, name: &str) -> Res
         // A certificate from before the checks moved to ACME_ROOT: certbot remembers the folder
         // per certificate and would renew into the account's, which nginx no longer asks. Point
         // both at the new folder, or the certificate runs out within 90 days.
-        sys.run("mkdir", &["-p", ACME_ROOT], "")?;
+        sys.run("sh", &["-c", MAKE_ACME_ROOT, "sh", ACME_ROOT], "")?;
         acct.publish_site(sys, domain, conf.contains("return 503"))?;
         let renewal = format!("{}/../renewal/{domain}.conf", cfg.cert_dir);
         // No renewal file (a certificate of the operator's own making) is fine.
@@ -488,7 +488,7 @@ pub fn refresh_sites(sys: &mut impl System, cfg: &Config) -> Result<()> {
     if !cfg.certbot_email.is_empty() {
         // The sites rewritten below point their certificate checks here; on a server set up
         // before that folder existed nothing else would create it, and every renewal would fail.
-        sys.run("mkdir", &["-p", ACME_ROOT], "")?;
+        sys.run("sh", &["-c", MAKE_ACME_ROOT, "sh", ACME_ROOT], "")?;
     }
     for name in sys.list(&cfg.nginx_dir) {
         let id = name.strip_prefix("webnoobs-wn").and_then(|n| n.strip_suffix(".conf")).and_then(|n| n.parse().ok());
@@ -685,6 +685,10 @@ fn cron_field(field: &str, low: u32, high: u32) -> bool {
         range_ok && step.is_none_or(|step| step.bytes().all(|b| b.is_ascii_digit()) && step.parse::<u32>().is_ok_and(|step| (1..=high).contains(&step)))
     })
 }
+
+/// nginx has to get into the folder Let's Encrypt's checks are served from, whatever umask the
+/// agent was started with (by hand from a root shell with 077, say).
+const MAKE_ACME_ROOT: &str = r#"umask 022; mkdir -p "$1""#;
 
 /// How many programs one account may have running: without a limit a program that keeps starting
 /// others takes every process the server has, and then nothing starts for anybody, the agent's
@@ -1069,7 +1073,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             let mut data = if svc.data.is_object() { svc.data.clone() } else { json!({}) };
             data["_actions"] = offered_actions(cfg);
             if svc.custom_action == "remove-mailbox" {
-                mail::remove(sys, cfg, user, &address)?;
+                mail::remove(sys, cfg, user, &address, data.get(&address).is_some())?;
                 data.as_object_mut().map(|d| d.remove(&address));
             } else if svc.custom_action == "add-forward" {
                 let Some(target) = mail::valid_target(target).filter(|target| *target != address) else {
@@ -1205,6 +1209,16 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // long as this step may take: end the sessions, and wait a minute at most.
             // Locked first: a script that logs in again right after the kill would hold the drop up anew.
             let _ = acct.sql(sys, &format!("ALTER USER IF EXISTS '{user}'@'localhost' ACCOUNT LOCK;\nKILL USER '{user}'@'localhost';\n"));
+            // Additional databases billing never heard of (the answer to "add database" was lost
+            // on its way) go too: the server is asked for every database named after the account,
+            // and what it answers is run as the statements that drop them.
+            if !cfg.mysql.is_empty() {
+                let unlisted = format!(
+                    "SELECT 'SET SESSION lock_wait_timeout = 60;' UNION ALL SELECT 'SET SESSION foreign_key_checks = 0;' UNION ALL \
+                     SELECT CONCAT('DROP DATABASE IF EXISTS `', schema_name, '`;') FROM information_schema.schemata WHERE schema_name REGEXP '^{user}_[a-z0-9]{{1,16}}$';\n"
+                );
+                sys.run("sh", &["-c", &format!("{0} -N | {0}", cfg.mysql)], &unlisted).context("database")?;
+            }
             // Without the checks: a table of one database that points at a table of another (the
             // account's own two, linked by a foreign key) would refuse the first DROP for ever.
             acct.sql(sys, &format!("SET SESSION lock_wait_timeout = 60;\nSET SESSION foreign_key_checks = 0;\n{more}DROP DATABASE IF EXISTS `{user}`;\nDROP USER IF EXISTS '{user}'@'localhost';\n"))?;

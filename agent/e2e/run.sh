@@ -479,6 +479,14 @@ expect "remove the catch-all" "$(call custom 7 example.org)" "200"
 expect "then unknown addresses are refused again" "$(smtp 25 someone@elsewhere.test whoever@example.org)" "exit 55"
 CA=remove-mailbox; CI=hi@shop.example.com
 expect "remove a mailbox" "$(call custom 7 example.org)" "200"
+# Asked again: gone is gone, unless billing still lists the address (a removal that failed
+# half-way, the mail still on disk): then it is finished.
+expect "removing it again is refused" "$(call custom 7 example.org)" "400"
+runuser -u wn7 -- mkdir -p /var/www/wn7/mail/shop.example.com/hi
+DATA='{"hi@shop.example.com":"x"}'
+expect "a half-done removal is finished" "$(call custom 7 example.org)" "200"
+DATA=
+[ ! -e /var/www/wn7/mail/shop.example.com/hi ] || fail "the mail of a removed mailbox is still there"
 # A plan with room for one more address than the account has: the one after it is refused.
 ROOM=$(( $(grep -vc '^#' /etc/webnoobs-mail/private/wn7) + 1 ))
 CA=add-mailbox; CI=eins@example.org; CONFIG="{\"mail_addresses\":$ROOM}"
@@ -525,7 +533,11 @@ sleep 1
 echo '* * * * * true' > /var/spool/cron/crontabs/wn7
 [ "$(id -u wn7)" = 2000007 ] || fail "the account has not the user id of its service number: $(id -u wn7)"
 [ "$(id -g wn7)" = 2000007 ] || fail "the account has not the group id of its service number: $(id -g wn7)"
+# A database of the account that billing never heard of (the answer to "add database" was lost).
+mariadb -e 'CREATE DATABASE wn7_lost; CREATE DATABASE wn70_other'
 expect "terminate" "$(call terminate 7 '')" "200"
+expect "terminate takes the account's unlisted database along, and no other" "$(mariadb -N -e "SHOW DATABASES LIKE 'wn7%'" | tr '\n' ' ')" "wn70_other "
+mariadb -e 'DROP DATABASE wn70_other'
 getent group wn7 >/dev/null && fail "the group of the terminated account is still there"
 [ -e /var/spool/cron/crontabs/wn7 ] && fail "the crontab of the terminated account is still there"
 echo "ok: terminate takes the account's group and crontab along"

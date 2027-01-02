@@ -56,7 +56,7 @@ create a product with module `http:panel` and the order question `Domain`.
 | `QUOTA_FILESYSTEM` | empty | Mount point of the filesystem that holds `WEB_ROOT`, with user quotas switched on (`usrquota`, package `quota`). Then a product's module configuration `{"disk_mb": 25000}` limits its accounts' files to 25 GB and to 200 files per MB (5 million here), and a plan change sets the new plan's limits. Empty: no limits |
 | `CRON_DIR` | `/etc/cron.d` | Where cron reads job files. Empty: clients get no scheduled tasks |
 | `MYSQLDUMP` | `mysqldump --single-transaction --routines --events` | Shell command that dumps a database (name appended) as database admin; used for backups |
-| `MYSQL` | empty | Shell command that runs SQL from stdin as database admin, e.g. `mariadb` or `mysql`. Empty disables databases |
+| `MYSQL` | empty | Shell command that runs SQL from stdin as database admin, e.g. `mariadb` or `mysql`. Empty disables databases. No password in this or in `MYSQLDUMP`: every account on the server can read the command lines of running programs. Use the socket login of root, or `/root/.my.cnf` |
 | `CERTBOT_EMAIL` | empty | Contact address for Let's Encrypt. Set it to switch on HTTPS; needs `certbot` installed |
 | `CERT_DIR` | `/etc/letsencrypt/live` | Where certbot keeps certificates |
 | `HTTP2` | empty | HTTP/2 on the HTTPS sites: `on` for nginx from 1.25.1 (Debian 13), `listen` for older ones (Debian 12); empty leaves HTTP/1.1. Existing sites follow when the agent is restarted |

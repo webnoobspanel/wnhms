@@ -19,10 +19,24 @@ pub trait System {
 
 pub struct Real;
 
+/// A program as the agent starts it. What runs as a hosting account (`runuser`) may end up
+/// running the client's own code (a restored backup's SQL file can make the database client
+/// start a program). So it gets an empty environment instead of root's, and its own session:
+/// without the agent's terminal, if the agent was started from one.
+fn command(program: &str, args: &[&str]) -> Command {
+    if program != "runuser" {
+        let mut command = Command::new(program);
+        command.args(args);
+        return command;
+    }
+    let mut command = Command::new("setsid");
+    command.arg("--wait").arg(program).args(args).env_clear().env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+    command
+}
+
 impl System for Real {
     fn check(&mut self, program: &str, args: &[&str]) -> Result<bool> {
-        let status = Command::new(program)
-            .args(args)
+        let status = command(program, args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -32,8 +46,7 @@ impl System for Real {
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &str) -> Result<()> {
-        let mut child = Command::new(program)
-            .args(args)
+        let mut child = command(program, args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

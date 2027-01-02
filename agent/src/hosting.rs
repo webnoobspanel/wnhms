@@ -382,6 +382,7 @@ thread_local! {
 /// The messages a client may get to read, in German; worded without "Sie" or "du" so they fit
 /// formal and informal German alike. Everything else stays English, for the admin.
 const GERMAN: &[(&str, &str)] = &[
+    ("The account {} exists on this server already, for {}. Nothing was changed.", "Das Konto {} gibt es auf diesem Server bereits, für {}. Es wurde nichts geändert."),
     ("\"{}\" is not a valid domain (expected e.g. example.org)", "„{}“ ist keine gültige Domain (erwartet wird z. B. example.org)"),
     ("The domain {} is already in use on this server ({})", "Die Domain {} wird auf diesem Server bereits verwendet ({})"),
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
@@ -433,6 +434,14 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             let domain = valid_domain(&svc.label)?;
             if let Some(other) = domain_owner(sys, &acct, &domain) {
                 return Err(say("The domain {} is already in use on this server ({})", &[&domain, &other]));
+            }
+            // The account is there already, for another site: billing's numbers and the server's do
+            // not match (a restored billing backup). Creating would hand the old site's files,
+            // database, mail and SSH keys to a new client.
+            if let Some(existing) = sys.read(&acct.vhost).and_then(|conf| served_domain(&conf).map(str::to_owned))
+                && existing != domain
+            {
+                return Err(say("The account {} exists on this server already, for {}. Nothing was changed.", &[user, &existing]));
             }
             sys.run("groupadd", &["--force", "webnoobs"], "")?;
             if !sys.check("id", &["-u", user])? {
@@ -537,9 +546,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             if !cfg.mysql.is_empty() {
                 // Root makes the dump, the account's own user writes it into the home directory:
                 // whatever the client has put at that path, only their own rights apply.
+                // That writer starts inside root's shell, so it is given an empty environment here:
+                // the agent's own (the database admin command among it) is not for the account.
                 let script = format!(
                     "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; {} \"$1\" > \"$tmp\"; \
-                     runuser -u \"$1\" -- sh -c 'umask 077; cat > \"$1/database.sql\"' sh \"$2\" < \"$tmp\"",
+                     env -i PATH=\"$PATH\" runuser -u \"$1\" -- sh -c 'umask 077; cat > \"$1/database.sql\"' sh \"$2\" < \"$tmp\"",
                     cfg.mysqldump
                 );
                 sys.run("sh", &["-c", &script, "sh", user, &acct.home], "").context("dumping the database")?;
@@ -690,6 +701,14 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // The domain comes from our own vhost, not from the request: a repeated terminate must
             // not delete a certificate that by now belongs to the domain's next account.
             let served = sys.read(&acct.vhost).and_then(|conf| served_domain(&conf).map(str::to_owned));
+            // As on create: if the account on this server is another site's than billing says
+            // (its numbers come from a restored backup), deleting it would destroy a stranger's
+            // site, mail and databases. Without a domain in the request nothing can be compared.
+            if let (Some(existing), Ok(wanted)) = (&served, valid_domain(&svc.label))
+                && *existing != wanted
+            {
+                bail!("the account {user} on this server serves {existing}, not {wanted}; nothing was deleted");
+            }
             acct.schedule(sys, None)?;
             mail::forget(sys, cfg, user)?;
             acct.publish(sys, None, false)?;
@@ -815,6 +834,13 @@ pub mod tests {
         assert!(!sys.log.iter().any(|l| l.starts_with("useradd")));
 
         // The same domain can't be given to a second account.
+        // The same number for another site is not a retry: the old site is not handed over.
+        let taken = apply(&mut sys, &cfg, Action::Create, &svc(7, "newcomer.org")).unwrap_err().to_string();
+        assert!(taken.contains("wn7 exists on this server already, for example.org"), "{taken}");
+        // The same mismatch must not delete that account either.
+        let kept = apply(&mut sys, &cfg, Action::Terminate, &svc(7, "other.org")).unwrap_err().to_string();
+        assert!(kept.contains("serves example.org, not other.org") && sys.files.contains_key(VHOST), "{kept}");
+        assert!(sys.files[VHOST].contains("server_name example.org"));
         let err = apply(&mut sys, &cfg, Action::Create, &svc(8, "example.org")).unwrap_err();
         assert!(err.to_string().contains("already in use"), "{err}");
         assert!(!sys.users.contains("wn8"));

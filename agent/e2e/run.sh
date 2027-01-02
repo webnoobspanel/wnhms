@@ -119,6 +119,18 @@ expect "backup belongs to the account and is private" "$(stat -c '%U %a' "/var/w
 expect "backup holds the site and the database" "$(tar -tzf "/var/www/wn7/backups/$BACKUP" | tr '\n' ' ')" "./public/marker.txt"
 tar -tzf "/var/www/wn7/backups/$BACKUP" | grep -q '^./database.sql$' || fail "no database dump in the backup"
 [ -e /var/www/wn7/database.sql ] && fail "the dump was left lying in the home directory"
+# The account's user writes the dump; that process must not carry the agent's environment (the
+# database admin command is in it). A pipe at the dump's name makes the writer wait to be looked at.
+runuser -u wn7 -- mkfifo /var/www/wn7/database.sql
+CA=backup; CI=
+call custom 7 example.org > /dev/null &
+WRITER=$!
+sleep 3
+# Looked at as the account itself: root in a container may not read another user's environment.
+leaked=$(env -i PATH="$PATH" runuser -u wn7 -- sh -c 'for pid in $(pgrep -u wn7); do tr "\\0" "\\n" < "/proc/$pid/environ" 2>/dev/null; done' | grep -E '^(MYSQL|MYSQLDUMP|AGENT_[A-Z_]+)=' | sort -u | cut -d= -f1 | tr '\n' ' ')
+cat /var/www/wn7/database.sql > /dev/null; wait "$WRITER"
+rm -f "/var/www/wn7/backups/$(ls -1 /var/www/wn7/backups | sort | tail -n 1)"
+[ -z "$leaked" ] && echo "ok: the dump's writer does not carry the agent's environment" || fail "a process of the account carries the agent's settings: $leaked"
 CA=usage
 call custom 7 example.org | grep -Eq '"Disk usage":"[0-9]+ MB"' && echo "ok: disk usage is measured" || fail "disk usage was not measured"
 [ -e /run/webnoobs-usage-wn7 ] && fail "the measurement was left lying in /run"

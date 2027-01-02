@@ -28,6 +28,8 @@ postconf -e "virtual_mailbox_domains = hash:$D/domains" "virtual_mailbox_maps = 
 # A ~/.forward in an account's home must not start programs or write files when mail for the
 # system user arrives: that would run a client's code outside PHP and cron, suspended or not.
 postconf -e "allow_mail_to_commands = alias" "allow_mail_to_files = alias"
+# The same for a ~/.procmailrc: where procmail is installed, Postfix may hand local mail to it.
+postconf -e "mailbox_command ="
 # Port 587: mailbox owners send from their mail programs. Encrypted, logged in, and only under
 # their own address.
 postconf -M "submission/inet=submission inet n - y - - smtpd"

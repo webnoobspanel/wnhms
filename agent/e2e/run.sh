@@ -347,6 +347,11 @@ expect "the other account's password does not open it" "$(imap info@example.org 
 expect "a system user is no mailbox" "$(imap wn7 "$(field "$created" "Password")")" "exit 67"
 expect "an address that does not exist is refused at the door" "$(smtp 25 someone@elsewhere.test nobody@example.org)" "exit 55"
 expect "password hashes are out of the accounts' reach" "$(runuser -u wn8 -- cat /etc/webnoobs-mail/private/passwd 2>&1)" "Permission denied"
+# Nor may an account read who else has which address and where their mail is forwarded to.
+for table in users mailboxes forwards domains mailboxes.db forwards.db; do
+    runuser -u wn8 -- cat "/etc/webnoobs-mail/$table" >/dev/null 2>&1 && fail "an account can read the mail table $table"
+done
+echo "ok: the mail tables are out of the accounts' reach"
 expect "suspend with a mailbox" "$(call suspend 7 example.org)" "200"
 expect "a suspended account cannot log in" "$(imap info@example.org "$MPW")" "exit 67"
 expect "but its mail is still taken" "$(smtp 25 someone@elsewhere.test info@example.org; arrived $BOX 2)" "2"

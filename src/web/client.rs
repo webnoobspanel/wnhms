@@ -616,13 +616,20 @@ async fn service(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
     render(&app, "service.html", Some(&user), ctx).await
 }
 
-/// Toggles "cancel at the end of the paid period". Only recurring, running services can be cancelled this way.
-async fn service_cancel(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+#[derive(Deserialize)]
+struct CancelForm {
+    withdraw: Option<String>,
+}
+
+/// Sets or withdraws "cancel at the end of the paid period", as the button says: a second click
+/// or a page left open must not undo what the first one did. Only recurring, running services.
+async fn service_cancel(State(app): State<App>, user: User, Path(id): Path<i64>, Form(form): Form<CancelForm>) -> Page {
     let service = load_service(&app, &user, id).await?;
     if service.next_due.is_none() || !matches!(service.status.as_str(), "active" | "suspended") {
         return Err(bad(tr("This service cannot be cancelled to the end of its term.")));
     }
-    sqlx::query("UPDATE services SET cancel_at_period_end = NOT cancel_at_period_end WHERE id = ?")
+    sqlx::query("UPDATE services SET cancel_at_period_end = ? WHERE id = ?")
+        .bind(form.withdraw.is_none())
         .bind(id)
         .execute(&app.db)
         .await?;

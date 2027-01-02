@@ -103,6 +103,9 @@ pub async fn run(app: &App, kind: &str, text: &str) -> Result<String> {
         }
         "services" => {
             let table = Table::read(text, &["email", "product", "next_due"])?;
+            // Two lines alike are two services (two servers of one kind): a line is only "already
+            // there" when as many such services exist as the file has named so far.
+            let mut alike = std::collections::HashMap::new();
             for (n, row) in table.rows.iter().enumerate() {
                 let line = n + 2;
                 let (email, product, label, due) = (table.get(row, "email"), table.get(row, "product"), table.get(row, "label"), table.get(row, "next_due"));
@@ -132,13 +135,18 @@ pub async fn run(app: &App, kind: &str, text: &str) -> Result<String> {
                 let done = sqlx::query(
                     "INSERT INTO services (user_id, product_id, price_cents, label, status, next_due, module)
                      SELECT ?1, ?2, ?3, ?4, 'active', ?5, (SELECT module FROM products WHERE id = ?2)
-                     WHERE NOT EXISTS (SELECT 1 FROM services WHERE user_id = ?1 AND product_id = ?2 AND label = ?4 AND status != 'cancelled')",
+                     WHERE (SELECT count(*) FROM services WHERE user_id = ?1 AND product_id = ?2 AND label = ?4 AND status != 'cancelled') < ?6",
                 )
                 .bind(user)
                 .bind(product_id)
                 .bind(price)
                 .bind(label)
                 .bind(due)
+                .bind({
+                    let seen: &mut i64 = alike.entry((user, product_id, label.to_owned())).or_default();
+                    *seen += 1;
+                    *seen
+                })
                 .execute(&mut *tx)
                 .await?;
                 if done.rows_affected() == 1 { added += 1 } else { skipped += 1 }
@@ -198,11 +206,15 @@ mod tests {
         let rows: Vec<(String, i64, Option<String>, String)> = sqlx::query_as("SELECT label, price_cents, next_due, status FROM services ORDER BY id").fetch_all(&app.db).await.unwrap();
         assert_eq!(rows[0], ("kim.de".into(), 990, Some("2027-03-31".into()), "active".into()));
         assert_eq!((rows[1].1, rows[2].2.as_deref()), (1190, None));
+        // Two lines alike are two services, and the file can still be read a second time.
+        let two = "email,product,next_due\nole@x.de,Web S,2027-01-15\nole@x.de,Web S,2027-02-15\n";
+        assert_eq!(run(&app, "services", two).await.unwrap(), "services: 1 imported, 1 already there");
+        assert_eq!(run(&app, "services", two).await.unwrap(), "services: 0 imported, 2 already there");
         // One bad line and nothing of the file is taken.
         let bad = "email,product,next_due\nkim@x.de,Web S,2027-04-01\nkim@x.de,Web S,31.03.2027\n";
         assert!(run(&app, "services", bad).await.unwrap_err().to_string().contains("line 3"));
         assert!(run(&app, "services", "email,product,next_due\nwho@x.de,Web S,2027-01-01").await.unwrap_err().to_string().contains("no client"));
-        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM services").fetch_one(&app.db).await.unwrap(), 3);
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM services").fetch_one(&app.db).await.unwrap(), 4);
         // From here on they are billed like any other service.
         crate::billing::run(&app, "2027-01-02").await.unwrap();
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM invoices WHERE due_date = '2027-01-15'").fetch_one(&app.db).await.unwrap(), 1);

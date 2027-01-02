@@ -1552,6 +1552,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_account_can_be_closed_after_its_gateway_was_switched_off() {
+        let app = app_with_client().await;
+        // A payment method saved at Stripe, and Stripe's keys are gone since.
+        sqlx::query("UPDATE users SET pay_gateway = 'stripe', pay_customer = 'cus_9'").execute(&app.db).await.unwrap();
+        assert!(crate::auth::close_account(&app, 1).await.unwrap(), "the gateway cannot be asked; the personal data goes all the same");
+        assert_eq!(count(&app, "SELECT count(*) FROM activity WHERE text LIKE '%cus_9%'").await, 1, "the team is told to delete it there");
+        assert_eq!(count(&app, "SELECT count(*) FROM users WHERE pay_customer != ''").await, 0);
+    }
+
+    #[tokio::test]
     async fn no_data_is_deleted_while_a_debit_is_to_collect_the_invoice() {
         let app = app_with_client().await;
         sqlx::query("INSERT INTO settings VALUES ('terminate_days', '30'), ('sepa_creditor_id', 'DE98ZZZ09999999999'), ('sepa_iban', 'DE02120300000000202051')").execute(&app.db).await.unwrap();

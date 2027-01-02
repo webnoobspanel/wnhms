@@ -1187,9 +1187,7 @@ async fn two_factor(State(app): State<App>, user: User, Path(step): Path<String>
 async fn payment_method_remove(State(app): State<App>, user: User) -> Page {
     let s = settings::load(&app.db).await?;
     let (key, customer): (String, String) = sqlx::query_as("SELECT pay_gateway, pay_customer FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
-    if let Some(gateway) = app.plugins.gateway(&key).filter(|_| !customer.is_empty()) {
-        gateway.forget(&s, &customer).await.map_err(|e| bad(format!("{e:#}")))?;
-    }
+    crate::auth::forget_payment_method(&app, &s, &key, &customer).await.map_err(|e| bad(format!("{e:#}")))?;
     sqlx::query("UPDATE users SET pay_gateway = '', pay_customer = '' WHERE id = ?").bind(user.id).execute(&app.db).await?;
     redirect("/profile")
 }

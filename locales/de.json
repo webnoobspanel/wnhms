@@ -544,6 +544,7 @@
  "The password needs at least 10 characters.": "Das Passwort braucht mindestens 10 Zeichen.",
  "The plan change you paid for is still being set up. Please wait for it, or open a ticket.": "Der bezahlte Tarifwechsel wird noch eingerichtet; bis dahin ist kein weiterer möglich. Bei Fragen hilft ein Ticket.",
  "The request's origin does not match BASE_URL ({}).": "Die Herkunft der Anfrage passt nicht zu BASE_URL ({}).",
+ "The saved payment method {} at {} could not be deleted there, the gateway is switched off: delete it at the gateway by hand": "Das gespeicherte Zahlungsmittel {} bei {} konnte dort nicht gelöscht werden, der Zahlungsanbieter ist abgeschaltet: bitte dort von Hand löschen",
  "The sender is not a valid address. Write it like Webnoobs <billing@example.com>.": "Der Absender ist keine gültige Adresse. Schreibweise: Webnoobs <billing@example.com>.",
  "Theme (a folder in the themes directory)": "Theme (ein Ordner im Themes-Verzeichnis)",
  "There are no products yet.": "Noch keine Produkte.",

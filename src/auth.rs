@@ -260,6 +260,18 @@ pub async fn change_email(app: &App, user: &User, new: &str) -> Result<EmailChan
     Ok(EmailChange::Mailed)
 }
 
+/// Deletes the payment method saved at the gateway. A gateway that is switched off cannot be
+/// asked: the client's wish (or the closure of their account) still goes through, and the team is
+/// told to delete that customer at the gateway by hand.
+pub async fn forget_payment_method(app: &App, s: &crate::settings::Settings, key: &str, customer: &str) -> Result<()> {
+    let Some(gateway) = app.plugins.gateway(key).filter(|_| !customer.is_empty()) else { return Ok(()) };
+    if gateway.enabled(s) {
+        return gateway.forget(s, customer).await;
+    }
+    crate::log(&app.db, None, &crate::logf("The saved payment method {} at {} could not be deleted there, the gateway is switched off: delete it at the gateway by hand", &[customer, key])).await?;
+    Ok(())
+}
+
 /// Closes a client's account for good and removes the personal data in it: profile, logins,
 /// tickets, mails, service logins. Invoices stay, with the names and addresses printed on them,
 /// because the law makes the seller keep them; so do direct debit mandates. `Ok(false)`: not
@@ -272,17 +284,12 @@ pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
         .bind(user_id)
         .fetch_all(&app.db)
         .await?;
-    let blocked: bool = sqlx::query_scalar(
-        "SELECT is_admin OR is_support
+    const BLOCKED: &str = "SELECT is_admin OR is_support
            OR EXISTS (SELECT 1 FROM services WHERE user_id = u.id AND status IN ('pending', 'active', 'suspended'))
            OR EXISTS (SELECT 1 FROM invoices WHERE user_id = u.id AND status = 'unpaid' AND NOT (topup AND coalesce(sepa_file_id, 0) = 0))
            OR (SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = u.id) != 0
-         FROM users u WHERE id = ?",
-    )
-    .bind(user_id)
-    .fetch_one(&app.db)
-    .await?;
-    if blocked {
+         FROM users u WHERE id = ?";
+    if sqlx::query_scalar(BLOCKED).bind(user_id).fetch_one(&app.db).await? {
         return Ok(false);
     }
     // Only now that the account really goes: a refused closure must leave the top-up payable.
@@ -290,10 +297,13 @@ pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
         crate::billing::cancel_invoice(app, id, None).await?;
     }
     let (key, customer): (String, String) = sqlx::query_as("SELECT pay_gateway, pay_customer FROM users WHERE id = ?").bind(user_id).fetch_one(&app.db).await?;
-    if let Some(gateway) = app.plugins.gateway(&key).filter(|_| !customer.is_empty()) {
-        gateway.forget(&s, &customer).await?;
-    }
+    forget_payment_method(app, &s, &key, &customer).await?;
     let mut tx = app.tx().await?;
+    // Once more, now that nothing else can write: an order placed in another window while the
+    // lines above ran must not end in a closed account with a service on it.
+    if sqlx::query_scalar(BLOCKED).bind(user_id).fetch_one(&mut *tx).await? {
+        return Ok(false);
+    }
     for sql in [
         // At the second address only this client's invoice mails: a bookkeeper may get those of other clients too.
         "DELETE FROM emails WHERE to_addr = (SELECT email FROM users WHERE id = ?1)

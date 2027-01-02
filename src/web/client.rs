@@ -395,7 +395,17 @@ async fn collected(app: &App, s: &settings::Settings, invoice: &Invoice) -> Resu
         // Prepaid only: no direct debit collects an invoice for services.
         // In a file already, the bank collects it whatever the mode is now.
         ("unpaid", Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(app, s, invoice.user_id).await,
-        ("unpaid", None) if invoice.total_cents > 0 && (invoice.topup || !settings::prepaid_only(s)) => crate::sepa::mandate(app, s, invoice.user_id).await,
+        ("unpaid", None) if invoice.total_cents > 0 && (invoice.topup || !settings::prepaid_only(s)) => {
+            // As the debit file: not the renewal of a term the client cancelled.
+            let cancelled_term: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM invoice_items i JOIN services sv ON sv.id = i.service_id
+                                WHERE i.invoice_id = ? AND sv.cancel_at_period_end AND i.period = sv.next_due)",
+            )
+            .bind(invoice.id)
+            .fetch_one(&app.db)
+            .await?;
+            if cancelled_term { Ok(None) } else { crate::sepa::mandate(app, s, invoice.user_id).await }
+        }
         _ => Ok(None),
     }
 }

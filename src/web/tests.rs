@@ -865,6 +865,14 @@ async fn full_journey() {
     assert!(mail.contains("per SEPA-Lastschrift") && mail.contains("DE98ZZZ09999999999"), "{mail}");
     let page = client.page(&debit).await;
     assert!(page.contains("per SEPA-Lastschrift vom Konto DE89 … 3000") && !page.contains("Bezahlen per") && !page.contains("Mit Guthaben bezahlen"));
+    // Not for the renewal of a term the client cancelled: the debit file leaves it out, so it is theirs to pay or not.
+    let debit_id = debit.trim_start_matches("/invoices/");
+    let before: (Option<i64>, Option<String>) = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT service_id, period FROM invoice_items WHERE invoice_id = {debit_id}"))).fetch_one(&app.db).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE invoice_items SET service_id = 1, period = (SELECT next_due FROM services WHERE id = 1) WHERE invoice_id = {debit_id}"))).execute(&app.db).await.unwrap();
+    sqlx::query("UPDATE services SET cancel_at_period_end = 1 WHERE id = 1 AND next_due IS NOT NULL").execute(&app.db).await.unwrap();
+    assert!(!client.page(&debit).await.contains("per SEPA-Lastschrift vom Konto"));
+    sqlx::query("UPDATE services SET cancel_at_period_end = 0 WHERE id = 1").execute(&app.db).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE invoice_items SET service_id = ?, period = ? WHERE invoice_id = {debit_id}"))).bind(before.0).bind(before.1).execute(&app.db).await.unwrap();
     // "SEPA-Lastschrift": the PDF says it too, so nobody transfers what is collected anyway.
     assert!(client.page(&format!("{debit}/pdf")).await.contains("534550412D4C617374736368726966"));
     assert!(admin.page("/admin/sepa").await.contains("Wartet auf Einzug"));

@@ -699,7 +699,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             mail::forget(sys, cfg, user)?;
             acct.publish(sys, None, false)?;
             if let Some(domain) = served.filter(|_| !cfg.certbot_email.is_empty()) {
-                sys.check("certbot", &["delete", "--non-interactive", "--cert-name", &domain])?;
+                // A delete that failed (certbot was busy renewing, say) must not pass for done: the
+                // certificate left behind would keep the domain from ever being ordered again.
+                if !sys.check("certbot", &["delete", "--non-interactive", "--cert-name", &domain])? && sys.read(&acct.fullchain(&domain)).is_some() {
+                    bail!("the certificate of {domain} could not be deleted; the account is still there, terminate again");
+                }
             }
             if sys.check("id", &["-u", user])? {
                 sys.check("pkill", &["-KILL", "-u", user])?;

@@ -671,6 +671,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             {
                 return Err(say("The account {} exists on this server already, for {}. Nothing was changed.", &[user, &existing]));
             }
+            // A certificate for the name that no site of ours explains is the operator's (the mail
+            // server's, say). A new account would serve its site under it, and delete it at its end.
+            if sys.read(&acct.vhost).is_none() && sys.read(&acct.fullchain(&domain)).is_some() {
+                return Err(say("The domain {} is already in use on this server ({})", &[&domain, "certificate"]));
+            }
             sys.run("groupadd", &["--force", "webnoobs"], "")?;
             if !sys.check("id", &["-u", user])? {
                 // No shell: access is SFTP only (see README for the sshd Match block).
@@ -1404,6 +1409,16 @@ pub mod tests {
         let err = apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap_err();
         assert!(format!("{err:#}").contains("keeps the one it had"));
         assert_eq!(sys.files[VHOST], running);
+    }
+
+    #[test]
+    fn a_certificate_of_the_operator_is_not_a_clients() {
+        let (mut sys, mut cfg) = (Fake::default(), config());
+        cfg.certbot_email = "admin@example.net".into();
+        sys.files.insert("/etc/letsencrypt/live/mail.example.net/fullchain.pem".into(), "cert".into());
+        assert!(apply(&mut sys, &cfg, Action::Create, &svc(12, "mail.example.net")).is_err());
+        assert!(!sys.users.contains("wn12"), "nothing was made");
+        assert!(sys.files.contains_key("/etc/letsencrypt/live/mail.example.net/fullchain.pem"));
     }
 
     #[test]

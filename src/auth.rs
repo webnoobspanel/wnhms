@@ -427,6 +427,9 @@ pub async fn reset_password(app: &App, token: &str, password: &str) -> Result<bo
     .await?;
     let Some(user_id) = user_id else { return Ok(false) };
     set_password(&mut tx, user_id, password).await?;
+    // Whoever holds the mailbox is not guessing: the block from wrong tries before ends here,
+    // or the owner could not log in with the password they just set.
+    sqlx::query("DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id = ?)").bind(user_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -559,7 +562,7 @@ mod tests {
             looked_at += matches!(guess.await.unwrap(), Login::Wrong) as i64;
         }
         assert_eq!(looked_at, MAX_FAILURES);
-        sqlx::query("DELETE FROM login_failures").execute(&app.db).await.unwrap();
+        // The block stays: the new password set by the link below lifts it.
 
         request_reset(&app, "nobody@b.c").await.unwrap();
         request_reset(&app, "a@b.c").await.unwrap();

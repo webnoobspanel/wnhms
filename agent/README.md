@@ -103,6 +103,28 @@ that already handles mail.
   Dovecot a real certificate for the server's name: the agent does none of that.
 - Dovecot 2.4 (Debian 13) has a new configuration syntax; `mail/dovecot.conf` is written for 2.3.
 
+### On a server with hosting accounts
+
+Two settings of the server that the agent cannot make for you:
+
+- **Keep the accounts away from the agent's port.** The agent listens on the loopback address,
+  and every hosting account can connect to that (from PHP or a scheduled task). Requests without
+  the secret are refused, but nothing stops an account from opening connections and leaving them
+  open until the agent has no room for billing's. Let only root and whoever talks to the agent
+  locally (the reverse proxy; the billing core if it runs on this machine) reach the port, for
+  example with nftables:
+
+  ```
+  nft add table inet webnoobs
+  nft add chain inet webnoobs out '{ type filter hook output priority 0; }'
+  nft add rule inet webnoobs out oifname lo tcp dport 8090 meta skuid != { root, www-data } reject
+  ```
+
+  Make the rule permanent the way your distribution does it (`/etc/nftables.conf`).
+- **Long domain names.** nginx's default takes server names up to about 46 characters including
+  `www.`; creating a site for a longer domain fails with "could not build server_names_hash".
+  Set `server_names_hash_bucket_size 128;` in the `http` block of `nginx.conf`.
+
 ## Limits
 
 One database and one scheduled task per account. At most 200 mail addresses per account. No webmail, spam filter or

@@ -462,7 +462,9 @@ pub fn refresh_sites(sys: &mut impl System, cfg: &Config) -> Result<()> {
         let (Some(id), Some(conf)) = (id, sys.read(&format!("{}/{name}", cfg.nginx_dir))) else { continue };
         let (acct, Some(domain)) = (Account::new(cfg, id)?, served_domain(&conf)) else { continue };
         let suspended = conf.contains("return 503");
-        if acct.site(sys, domain, suspended) == conf {
+        // The PHP pool is part of a running site: an update that changes only the pool must reach it too.
+        let pool_current = suspended || !acct.php() || sys.read(&acct.pool).as_deref() == Some(acct.pool_conf().as_str());
+        if acct.site(sys, domain, suspended) == conf && pool_current {
             continue;
         }
         if let Err(e) = acct.publish_site(sys, domain, suspended) {
@@ -1410,6 +1412,13 @@ pub mod tests {
         refresh_sites(&mut sys, &cfg).unwrap();
         assert_eq!(sys.files[VHOST], now7);
         assert_eq!(sys.files[&VHOST.replace("wn7", "wn8")], now8, "a suspended site stays suspended");
+
+        // Only the PHP pool differs from what this version writes: it is rewritten as well.
+        let pool = sys.files.keys().find(|path| path.contains("wn7") && path != &VHOST && path.ends_with(".conf") && path.contains("pool")).cloned().expect("the account's pool file");
+        let now_pool = sys.files[&pool].clone();
+        sys.files.insert(pool.clone(), now_pool.replace("Changes are overwritten.", "Old."));
+        refresh_sites(&mut sys, &cfg).unwrap();
+        assert_eq!(sys.files[&pool], now_pool);
 
         // With nginx broken already, nothing is touched (a rejected vhost would be removed).
         sys.files.insert(VHOST.into(), old7.clone());

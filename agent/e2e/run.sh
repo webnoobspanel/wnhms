@@ -224,6 +224,11 @@ postmap -q last@example.org hash:/etc/webnoobs-mail/mailboxes >/dev/null && fail
 postmap -q example.org hash:/etc/webnoobs-mail/domains >/dev/null && fail "Postfix still takes mail for the terminated account's domain"
 expect "the other account's mailbox still works" "$(imap post@other.org "$OPW")" "first mail"
 expect "terminate again is harmless" "$(call terminate 7 '')" "200"
+# What an interrupted terminate left of the home directory goes on its repeat.
+mkdir -p /var/www/wn7/public && echo left > /var/www/wn7/public/index.html
+expect "terminate once more" "$(call terminate 7 '')" "200"
+[ -e /var/www/wn7 ] && fail "a terminated account's home directory is still there"
+echo "ok: a repeated terminate removes what was left of the home directory"
 expect "other account still up" "$(site other.org /)" "200"
 
 if [ -n "${QUOTA_FILESYSTEM:-}" ]; then

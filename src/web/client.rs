@@ -88,6 +88,8 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
 }
 
 async fn verify_resend(State(app): State<App>, user: User) -> Page {
+    // One at a time: requests sent at the same moment would all pass the check below before one of them has written.
+    let _one_at_a_time = billing::client_lock(user.id).await;
     // One link in five minutes: the address is unproven, it may be a stranger's, and every mail
     // sent here also holds up the ones other clients wait for.
     let just_sent: bool = sqlx::query_scalar(
@@ -1019,7 +1021,8 @@ async fn ticket_file(State(app): State<App>, user: User, Path(id): Path<i64>, mu
         .bind(user.id)
         .fetch_one(&app.db)
         .await?;
-    if today >= FILES_PER_DAY {
+    // The limit is for clients: the team answers many tickets a day.
+    if user.id == ticket.user_id && today >= FILES_PER_DAY {
         return Err(bad(tr("That is enough files for today. Please send further ones tomorrow.")));
     }
     post_message(&app, &user, &ticket, &name, Some(&bytes)).await?;
@@ -1091,6 +1094,8 @@ async fn confirm_again(State(app): State<App>, user: User) -> Page {
     if !user.unconfirmed || changing {
         return redirect("/profile");
     }
+    // One at a time: requests sent at the same moment would all pass the check below before one of them has written.
+    let _one_at_a_time = billing::client_lock(user.id).await;
     let just_sent: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM emails WHERE to_addr = ? AND body LIKE '%/verify/%' AND created_at > datetime('now', '-5 minutes'))",
     )

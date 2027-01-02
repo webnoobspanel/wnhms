@@ -263,6 +263,8 @@ pub async fn change_email(app: &App, user: &User, new: &str) -> Result<EmailChan
         sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(user.id).execute(&app.db).await?;
         return Ok(EmailChange::Done);
     }
+    // One at a time: requests sent at the same moment would all pass the check below before one of them has written.
+    let _one_at_a_time = crate::billing::client_lock(user.id).await;
     // One link per five minutes: the link goes to an address the client just typed in, so without
     // a limit an account could be used to send mail to anybody, as often as wanted.
     if sqlx::query_scalar("SELECT email_change_at > datetime('now', '-5 minutes') FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await? {
@@ -386,6 +388,8 @@ pub async fn request_reset(app: &App, email: &str) -> Result<()> {
     else {
         return Ok(());
     };
+    // One at a time: requests sent at the same moment would all pass the check below before one of them has written.
+    let _one_at_a_time = crate::billing::client_lock(user_id).await;
     // One link per five minutes: otherwise anybody who knows an address could fill its inbox from
     // this server, and each new mail would make the link of the one before useless.
     if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM password_resets WHERE user_id = ? AND expires_at > datetime('now', '+55 minutes'))")
@@ -524,7 +528,9 @@ mod tests {
         let app = crate::test_app().await;
         sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
         let mails = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM emails").fetch_one(&app.db).await.unwrap() };
-        request_reset(&app, "a@b.c").await.unwrap();
+        // At the same moment too: all of them would pass the "sent already?" check before one has written.
+        let (one, two, three) = tokio::join!(request_reset(&app, "a@b.c"), request_reset(&app, "a@b.c"), request_reset(&app, "a@b.c"));
+        (one.unwrap(), two.unwrap(), three.unwrap());
         request_reset(&app, "a@b.c").await.unwrap();
         assert_eq!(mails().await, 1);
         // The first link still works: the second request did not replace it.

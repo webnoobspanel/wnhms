@@ -959,7 +959,8 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
         }
         other => other?,
     };
-    if before.is_some_and(|before| before != email) {
+    // Not for another spelling of the same address: the mailbox is the same.
+    if before.is_some_and(|before| !before.eq_ignore_ascii_case(email)) {
         sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(id).execute(&app.db).await?;
         // Also without a pending change: the welcome link went to the old (mistyped) address and
         // would confirm the new one for whoever got that mail.

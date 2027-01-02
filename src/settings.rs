@@ -52,6 +52,7 @@ pub const DEFS: &[Def] = &[
     def("sepa_iban", key("SEPA direct debit: IBAN of the account that collects"), "", Kind::Text),
     def("topup_min", key("Prepaid: smallest amount clients can pay in as credit themselves, e.g. 5 (empty = clients cannot top up)"), "", Kind::Text),
     def("prepaid_only", key("Prepaid only: services are paid from credit and in no other way (clients top up first)"), "0", Kind::YesNo),
+    def("credit_low", key("Prepaid: warn clients by mail when their credit falls below this amount, e.g. 10 (empty = no warning)"), "", Kind::Text),
     def("terminate_days", key("Terminate suspended services after this many days overdue (0 = never)"), "0", Kind::Text),
     def("admin_email", key("Email address for notifications to the team"), "", Kind::Text),
     def("reply_templates", key("Ticket reply templates for the team: a title line, then the text; a line with --- between templates"), "", Kind::Area),

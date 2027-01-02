@@ -1,0 +1,9 @@
+Your credit is running low
+
+Hello,
+
+your credit is down to {{ credit_cents|money }}. Your services are paid from it; when it no longer covers an invoice, that invoice stays open until you pay it or top up.
+
+{{ base_url }}/dashboard
+
+{{ site }}

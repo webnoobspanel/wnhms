@@ -381,7 +381,14 @@ for table in users mailboxes forwards domains mailboxes.db forwards.db; do
     runuser -u wn8 -- cat "/etc/webnoobs-mail/$table" >/dev/null 2>&1 && fail "an account can read the mail table $table"
 done
 echo "ok: the mail tables are out of the accounts' reach"
+# A connection to port 587 that is open while the account is suspended: a login made on it would go on sending.
+sleep 120 | openssl s_client -starttls smtp -connect 127.0.0.1:587 -quiet >/dev/null 2>&1 &
+sleep 2
+pgrep -f "openssl s_client -starttls smtp" >/dev/null || fail "no open connection to port 587 to test with"
 expect "suspend with a mailbox" "$(call suspend 7 example.org)" "200"
+sleep 1
+pgrep -f "openssl s_client -starttls smtp" >/dev/null && fail "a connection to port 587 outlived the suspension"
+echo "ok: the suspension ends open connections for sending"
 expect "a suspended account cannot log in" "$(imap info@example.org "$MPW")" "exit 67"
 expect "but its mail is still taken" "$(smtp 25 someone@elsewhere.test info@example.org; arrived $BOX 2)" "2"
 expect "unsuspend with a mailbox" "$(call unsuspend 7 example.org)" "200"

@@ -190,7 +190,18 @@ pub fn suspend(sys: &mut impl System, cfg: &Config, user: &str, suspended: bool)
     if cfg.mail_dir.is_empty() || boxes.is_empty() || was == suspended {
         return Ok(());
     }
-    store(sys, cfg, user, &boxes, suspended)
+    store(sys, cfg, user, &boxes, suspended)?;
+    if suspended {
+        end_sending(sys);
+    }
+    Ok(())
+}
+
+/// A login on port 587 lasts as long as its connection, and that runs as Postfix, not as the
+/// account: the account's end does not reach it. So the open connections of that port end here;
+/// mail programs of other accounts connect again. None open is fine.
+fn end_sending(sys: &mut impl System) {
+    let _ = sys.check("pkill", &["-f", "^smtpd -n submission"]);
 }
 
 /// Forgets all mailboxes of an account that is being terminated; the mail goes with its home.
@@ -198,6 +209,7 @@ pub fn forget(sys: &mut impl System, cfg: &Config, user: &str) -> Result<()> {
     if cfg.mail_dir.is_empty() || sys.read(&file(cfg, user)).is_none() {
         return Ok(());
     }
+    end_sending(sys);
     store(sys, cfg, user, &[], false)
 }
 

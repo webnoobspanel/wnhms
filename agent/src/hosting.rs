@@ -164,9 +164,11 @@ impl<'a> Account<'a> {
         // Goes into every server block. The web server may read every account's files, so a link in
         // one site's folder must not make it hand out another account's: it follows a link only to
         // a file of the link's owner. (Once per file at the top, nginx calls it a duplicate.)
+        // Checked from the home directory on: the account can swap "public" itself for a link.
         let names = format!(
-            "    server_name {domain} www.{domain}{};\n    disable_symlinks if_not_owner from=$document_root;\n",
-            aliases.iter().map(|a| format!(" {a}")).collect::<String>()
+            "    server_name {domain} www.{domain}{};\n    disable_symlinks if_not_owner from={};\n",
+            aliases.iter().map(|a| format!(" {a}")).collect::<String>(),
+            self.home
         );
         if !tls {
             return format!("{head}server {{\n    listen 80;\n    listen [::]:80;\n{names}{body}}}\n");
@@ -993,7 +995,7 @@ pub mod tests {
         let vhost = &sys.files[VHOST];
         assert!(vhost.contains("server_name example.org www.example.org;"));
         assert!(vhost.contains("root /var/www/wn7/public;"));
-        assert_eq!(vhost.matches("server {").count(), vhost.matches("    disable_symlinks if_not_owner from=$document_root;\n").count());
+        assert_eq!(vhost.matches("server {").count(), vhost.matches("    disable_symlinks if_not_owner from=/var/www/wn7;\n").count());
         assert!(vhost.contains("fastcgi_pass unix:/run/php/webnoobs-wn7.sock;"));
         assert!(vhost.contains("client_max_body_size 64m;") && vhost.contains("upload_max_filesize=64M\npost_max_size=64M\";"));
         assert!(vhost.contains("location / { try_files $uri $uri/ /index.php?$args; }"));

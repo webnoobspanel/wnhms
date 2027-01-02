@@ -115,6 +115,11 @@ leak=$(site example.org /leak.txt; cat /tmp/out)
 case "$leak" in *secret8*) fail "a link handed out another account's file: $leak" ;; 40[34]*) echo "ok: a link to another account's file is not served" ;; *) fail "link to another account's file: got '$leak'" ;; esac
 runuser -u wn7 -- sh -c 'echo mine > /var/www/wn7/public/own.txt; ln -s own.txt /var/www/wn7/public/link.txt'
 expect "a link to the account's own file is" "$(site example.org /link.txt; cat /tmp/out)" "200mine"
+# The same with the site's folder itself swapped for a link to the other account's folder.
+mv /var/www/wn7/public /var/www/wn7/public.real; runuser -u wn7 -- ln -s /var/www/wn8/public /var/www/wn7/public
+swap=$(site example.org /secret.txt; cat /tmp/out)
+rm /var/www/wn7/public; mv /var/www/wn7/public.real /var/www/wn7/public
+case "$swap" in *secret8*) fail "the site's folder as a link handed out another account's file: $swap" ;; 40[34]*) echo "ok: the site's folder as a link to another account's is not served" ;; *) fail "site folder as a link: got '$swap'" ;; esac
 rm /var/www/wn7/public/leak.txt /var/www/wn7/public/link.txt /var/www/wn7/public/own.txt /var/www/wn8/public/secret.txt
 expect "domain is unique" "$(call create 9 example.org)" "already in use"
 expect "bad domain is refused" "$(call create 9 'x;y')" "422"

@@ -65,6 +65,10 @@ created=$(call create 7 example.org)
 expect "create" "$created" '"User":"wn7"'
 expect "site is served over HTTPS" "$(site example.org /; cat /tmp/out)" "coming soon"
 expect "HTTP redirects to HTTPS" "$(plain example.org /)" "301"
+# The check's files live in root's own folder: certbot runs as root and must not create anything
+# in a folder where the client can plant links. A link in the site's folder changes nothing.
+expect "certificate checks are answered from root's own folder" "$(stat -c '%U' /var/lib/webnoobs/acme)" "root"
+[ -e /var/www/wn7/public/.well-known ] && fail "the certificate check wrote into the site's folder"
 expect "the site speaks HTTP/2" "$(sleep 1; curl -sk -o /dev/null -w '%{http_version}' --resolve example.org:443:127.0.0.1 https://example.org/)" "2"
 expect "an address that is no file is a 404 without an index.php" "$(site example.org /blog/hello)" "404"
 echo '<?php echo "front:" . $_SERVER["REQUEST_URI"] . ":" . ($_FILES["f"]["size"] ?? "-");' > /var/www/wn7/public/front.php

@@ -814,6 +814,8 @@ async fn full_journey() {
     client.post("/profile", "name=Kim&company=Kim+GmbH&address=Wien&vat_id=ATU99999999").await;
     let on: bool = sqlx::query_scalar("SELECT reverse_charge FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
     assert!(!on);
+    // The open invoice written without VAT keeps the number it rests on.
+    assert!(client.page(&net).await.contains("USt-IdNr.: ATU12345678"));
     // So does another country: the team checked the number for a client abroad, not for one at home.
     for (country, stays) in [("AT", true), ("DE", false)] {
         sqlx::query("UPDATE users SET reverse_charge = 1, country = 'AT' WHERE id = 2").execute(&app.db).await.unwrap();

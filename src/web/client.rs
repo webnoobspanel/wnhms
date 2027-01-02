@@ -1115,6 +1115,7 @@ async fn profile_save(State(app): State<App>, user: User, Form(form): Form<Profi
     }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;
     let invoice_email = invoice_email(&form.invoice_email)?;
+    billing::keep_reverse_charge_parties(&app, user.id).await?;
     // A new VAT ID has not been checked yet, so reverse charge is off until the admin looks at it.
     sqlx::query(
         "UPDATE users SET name = ?1, company = ?2, address = ?3, vat_id = ?4,

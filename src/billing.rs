@@ -850,6 +850,19 @@ async fn apply_paid_plan(app: &App, invoice_id: i64, service_id: i64, product_id
 
 /// Keeps seller and buyer on a closed invoice as they are now; later profile or company changes
 /// must not rewrite it.
+/// Before a client's details change: their open invoices without VAT (reverse charge) keep the
+/// details they were written with. Such an invoice rests on the VAT ID it names; following the
+/// profile, it would say "reverse charge" with another ID or none, and be paid that way.
+pub async fn keep_reverse_charge_parties(app: &App, user_id: i64) -> Result<()> {
+    let s = settings::load(&app.db).await?;
+    let mut tx = app.tx().await?;
+    let open: Vec<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE user_id = ? AND status = 'unpaid' AND reverse_charge AND parties = ''").bind(user_id).fetch_all(&mut *tx).await?;
+    for invoice_id in open {
+        freeze_parties(&mut tx, &s, invoice_id).await?;
+    }
+    Ok(tx.commit().await?)
+}
+
 async fn freeze_parties(conn: &mut SqliteConnection, s: &Settings, invoice_id: i64) -> Result<()> {
     sqlx::query(
         "UPDATE invoices SET parties = (

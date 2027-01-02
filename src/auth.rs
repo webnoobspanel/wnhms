@@ -94,6 +94,30 @@ pub enum Login {
     Throttled,
 }
 
+/// The profile asks for the current password before it changes something that matters. `None`
+/// if `password` is right; else what to tell the user. Wrong ones count like failed logins: a
+/// session left open on a shared computer must not be a place to guess the password without limit.
+pub async fn wrong_password(app: &App, user_id: i64, password: &str, hash: &str) -> Result<Option<String>> {
+    let counted = sqlx::query(
+        "INSERT INTO login_failures (email) SELECT email FROM users WHERE id = ?1
+           AND (SELECT count(*) FROM login_failures WHERE email = users.email AND at > datetime('now', ?2)) < ?3",
+    )
+    .bind(user_id)
+    .bind(FAILURE_WINDOW)
+    .bind(MAX_FAILURES)
+    .execute(&app.db)
+    .await?;
+    if counted.rows_affected() == 0 {
+        return Ok(Some(crate::i18n::tr("Too many failed attempts. Please try again in 15 minutes.")));
+    }
+    if !verify_password(password, hash) {
+        return Ok(Some(crate::i18n::tr("The current password is wrong.")));
+    }
+    // Right: the attempt counted above is taken back.
+    sqlx::query("DELETE FROM login_failures WHERE rowid = ?").bind(counted.last_insert_rowid()).execute(&app.db).await?;
+    Ok(None)
+}
+
 /// Checks email, password and, for accounts with two-factor login, the authenticator code.
 /// Failures are counted per email to slow down guessing.
 // shortcut: throttling is per email only, so an attacker can lock a known address out for 15 minutes
@@ -369,6 +393,19 @@ mod tests {
         assert!(verify_password("correct horse", &hash));
         assert!(!verify_password("wrong", &hash));
         assert!(!verify_password("correct horse", "not a hash"));
+    }
+
+    #[tokio::test]
+    async fn the_profile_is_no_place_to_guess_the_password() {
+        let app = crate::test_app().await;
+        let hash = hash_password("old password").unwrap();
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', ?)").bind(&hash).execute(&app.db).await.unwrap();
+        // The right one passes and leaves no count behind.
+        assert_eq!(wrong_password(&app, 1, "old password", &hash).await.unwrap(), None);
+        for _ in 0..MAX_FAILURES {
+            assert!(wrong_password(&app, 1, "guess", &hash).await.unwrap().is_some_and(|why| why.contains("wrong")));
+        }
+        assert!(wrong_password(&app, 1, "old password", &hash).await.unwrap().is_some_and(|why| why.contains("Too many")));
     }
 
     #[tokio::test]

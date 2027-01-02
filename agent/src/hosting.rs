@@ -331,10 +331,9 @@ impl Account<'_> {
         let task = format!("{} {command}", times.join(" "));
         // For root only, before the command is in it: commands carry tokens and passwords, and
         // /etc/cron.d is readable by every account.
-        if sys.read(&file).is_none() {
-            sys.write(&file, "")?;
-        }
-        sys.run("chmod", &["600", &file], "")?;
+        // A new file each time, never readable by others even while empty: an account that
+        // opened the file in such a moment would read the command through it later.
+        sys.run("install", &["-m", "600", "/dev/null", &file], "")?;
         sys.write(
             &file,
             &format!(

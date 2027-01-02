@@ -107,6 +107,17 @@ CI='* * * * * root id'
 call custom 8 other.org >/dev/null
 expect "the task file is for root's eyes only" "$(stat -c '%U %a' /etc/cron.d/webnoobs-wn8)" "root 600"
 grep -q ' wn8 cd /var/www/wn8 && root id' /etc/cron.d/webnoobs-wn8 || fail "a task must run as its account, whatever it says"
+# An account that had the file open while others could read it learns nothing from it later.
+chmod 644 /etc/cron.d/webnoobs-wn8
+runuser -u wn8 -- sh -c 'exec 3</etc/cron.d/webnoobs-wn8; sleep 3; cat <&3 >/tmp/cron-peek' &
+PEEK=$!
+sleep 1
+CI='* * * * * curl -H token-S3CRET https://example.org/'
+call custom 8 other.org >/dev/null
+wait $PEEK
+grep -q S3CRET /etc/cron.d/webnoobs-wn8 || fail "the new task was not stored"
+grep -q S3CRET /tmp/cron-peek && fail "an account read a task's command through a file it had opened before"
+echo "ok: a task file opened earlier shows nothing new"
 CI='@reboot touch /tmp/x'
 expect "a task that is no schedule is refused" "$(call custom 7 example.org)" "five time fields"
 

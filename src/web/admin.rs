@@ -183,24 +183,45 @@ fn mentions(line: &str, needle: &str) -> bool {
     })
 }
 
-/// The ways a bank writes an amount: 1190,00 and 1190.00, and from a thousand on 1.190,00 and 1,190.00.
-fn amount_spellings(cents: i64) -> Vec<String> {
-    let (whole, frac) = (cents / 100, cents % 100);
-    let mut spellings = vec![format!("{whole},{frac:02}"), format!("{whole}.{frac:02}")];
-    // shortcut: no grouping from a million on; such a transfer is booked by hand.
-    if (1000..1_000_000).contains(&whole) {
-        spellings.push(format!("{}.{:03},{frac:02}", whole / 1000, whole % 1000));
-        spellings.push(format!("{},{:03}.{frac:02}", whole / 1000, whole % 1000));
+/// The money amounts written on a line, in cents, each with whether it is a debit: 1190,00 and
+/// 1190.00, with thousands grouped 1.190,00 and 1,190.00; "-11,90" and "11,90-" are debits.
+/// Dates (30.12.2026, 30.12.) and plain numbers are none.
+fn amounts(line: &str) -> Vec<(i64, bool)> {
+    let part = |c: char| c.is_ascii_digit() || c == '.' || c == ',';
+    let mut found = vec![];
+    let mut rest = line;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let len = rest[start..].find(|c: char| !part(c)).unwrap_or(rest.len() - start);
+        let (before, run, after) = (&rest[..start], &rest[start..start + len], &rest[start + len..]);
+        rest = after;
+        let number = run.trim_end_matches(['.', ',']);
+        let Some((whole, frac)) = number.rsplit_once(['.', ',']) else { continue };
+        let point = number.as_bytes()[whole.len()] as char;
+        // "30.12." is a day, not thirty euros twelve.
+        if frac.len() != 2 || (point == '.' && run.ends_with('.')) {
+            continue;
+        }
+        let groups: Vec<&str> = whole.split(['.', ',']).collect();
+        let grouped = groups[0].len() <= 3 && groups[1..].iter().all(|g| g.len() == 3) && !whole.contains(point);
+        if whole.is_empty() || (groups.len() > 1 && !grouped) {
+            continue;
+        }
+        let Ok(cents) = format!("{}{frac}", groups.concat()).parse::<i64>() else { continue };
+        let debit = before.trim_end_matches(' ').ends_with(['-', '−']) || after.starts_with(['-', '−']);
+        found.push((cents, debit));
     }
-    spellings
+    found
 }
 
-/// Whether a statement line is money coming in for this invoice: its number and its exact amount,
-/// and the amount not as a debit (a returned direct debit names the invoice too).
+/// Whether a statement line is money coming in for this invoice: its number, and its exact amount
+/// as the only amount on the line. The payer writes part of the line (the purpose), so an amount
+/// merely mentioned there must not count: with a second, different amount on the line nobody can
+/// tell here which one arrived, and the team books it by hand. Debits never count (a returned
+/// direct debit names the invoice too).
 fn pays(line: &str, number: &str, cents: i64) -> bool {
     let line = line.to_lowercase();
-    let incoming = |amount: &String| mentions(&line, amount) && !["-", "- ", "−", "− "].iter().any(|minus| line.contains(&format!("{minus}{amount}")));
-    mentions(&line, &number.to_lowercase()) && amount_spellings(cents).iter().any(incoming)
+    let amounts = amounts(&line);
+    mentions(&line, &number.to_lowercase()) && !amounts.is_empty() && amounts.iter().all(|&(amount, debit)| amount == cents && !debit)
 }
 
 #[derive(Deserialize)]
@@ -1348,8 +1369,14 @@ mod tests {
         for no in ["Rücklastschrift RE-00012;-11,90", "RE-00012;- 11.90", "RE-00012;−11,90", "RE-00012;12,90", "RE-00013;11,90"] {
             assert!(!pays(no, "RE-00012", 1190), "{no}");
         }
-        assert_eq!(amount_spellings(1190), ["11,90", "11.90"]);
-        assert_eq!(amount_spellings(123450), ["1234,50", "1234.50", "1.234,50", "1,234.50"]);
-        assert_eq!(amount_spellings(100005)[2], "1.000,05");
+        assert_eq!(amounts("30.12.2026;30.12.;re-00012;1234,50;1234.50;1.234,50;1,234.50;7"), [(123450, false); 4]);
+        assert_eq!(amounts("-11,90;− 11.90;11,90-;1.000,05;1.00,05;12,345"), [(1190, true), (1190, true), (1190, true), (100005, false)]);
+        // The payer's own words must not pay: one cent sent with the invoice's amount in the purpose,
+        // a part payment that names the full amount, a date that looks like the amount.
+        for no in ["02.01.2027;Kim;RE-00012 11,90;0,01;EUR", "Teilzahlung RE-00012 über 11,90;5,00", "RE-00012;11,90-", "RE-00012;11,90;S 11,90-"] {
+            assert!(!pays(no, "RE-00012", 1190), "{no}");
+        }
+        assert!(!pays("30.12.;RE-00012;20,00", "RE-00012", 3012) && !pays("RE-00012", "RE-00012", 1190));
+        assert!(pays("02.01.2027;Kim;Rechnung RE-00012 über 11,90;11,90;EUR", "RE-00012", 1190), "the same amount twice is fine");
     }
 }

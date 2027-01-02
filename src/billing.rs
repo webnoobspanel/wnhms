@@ -678,7 +678,10 @@ pub async fn refund_part(app: &App, invoice_id: i64, cents: i64, reason: &str, a
         amount_cents => cents, reason, to_credit,
     };
     mail::send(&mut *tx, app, &s, To::User(user_id), &lang, "invoice_corrected", ctx).await?;
-    let how = if sent { key.as_str() } else if to_credit { "credit" } else { "-" };
+    // Not sent by anything here (no gateway took the payment, it cannot refund a part, or it is
+    // switched off): the team has to know that the money is still theirs to send.
+    let by_hand = logf("not sent, send it back by hand", &[]);
+    let how = if sent { key.as_str() } else if to_credit { "credit" } else { by_hand.as_str() };
     crate::log(&mut *tx, actor, &logf("Invoice {}: {} refunded ({}), correction document {}", &[&number, &i18n::money(&i18n::default(), cents), how, &settings::invoice_number(&s, document)])).await?;
     tx.commit().await?;
     Ok((document, sent || to_credit))
@@ -1184,6 +1187,8 @@ mod tests {
             assert!(refund_part(&app, id, cents, reason, None).await.is_err(), "{cents} {reason:?}");
         }
         let (document, sent) = refund_part(&app, id, 300, "Outage on 3 January", None).await.unwrap();
+        let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%not sent, send it back by hand%'").fetch_one(&app.db).await.unwrap();
+        assert_eq!((sent, noted), (false, 1), "paid by bank transfer: the log says the money is still to be sent");
         assert!(!sent, "a bank transfer goes back by the admin's hand");
         let row: (String, i64, i64, i64, bool, String) =
             sqlx::query_as("SELECT status, total_cents, tax_cents, cancels, partial, parties FROM invoices WHERE id = ?").bind(document).fetch_one(&app.db).await.unwrap();

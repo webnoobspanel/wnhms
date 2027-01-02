@@ -159,16 +159,21 @@ pub async fn send_verification(app: &App, user_id: i64) -> Result<()> {
 /// Confirms the address the link was mailed to; a requested new address takes effect with it.
 /// False for an unknown or used link, or if someone else registered the new address meanwhile.
 pub async fn verify_email(app: &App, token: &str) -> Result<bool> {
-    let done = sqlx::query(
+    let done: Result<Option<i64>, sqlx::Error> = sqlx::query_scalar(
         "UPDATE users SET email = CASE WHEN pending_email != '' THEN pending_email ELSE email END,
                 pending_email = '', email_verified = 1, verify_hash = ''
-         WHERE verify_hash = ?",
+         WHERE verify_hash = ? RETURNING id",
     )
     .bind(sha256_hex(token))
-    .execute(&app.db)
+    .fetch_optional(&app.db)
     .await;
     match done {
-        Ok(done) => Ok(done.rows_affected() == 1),
+        Ok(Some(user_id)) => {
+            // A reset link mailed to the address the account just left stops working with it.
+            sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(user_id).execute(&app.db).await?;
+            Ok(true)
+        }
+        Ok(None) => Ok(false),
         Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => Ok(false),
         Err(e) => Err(e.into()),
     }
@@ -191,6 +196,7 @@ pub async fn change_email(app: &App, user: &User, new: &str) -> Result<EmailChan
     let s = crate::settings::load(&app.db).await?;
     if s["smtp_url"].is_empty() || s["mail_from"].is_empty() {
         sqlx::query("UPDATE users SET email = ? WHERE id = ?").bind(new).bind(user.id).execute(&app.db).await?;
+        sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(user.id).execute(&app.db).await?;
         return Ok(EmailChange::Done);
     }
     let token = random_token()?;

@@ -19,7 +19,7 @@ older configuration when it starts.
 | unsuspend | everything back |
 | password | new SFTP password (the database password stays: the site's configuration holds a copy) |
 | change | sets the new plan's disk limit (see `QUOTA_FILESYSTEM`) |
-| custom `backup` | packs the account's files and a database dump into `backups/site-<date>-<time>.tar.gz` in the account (download by SFTP); the three newest are kept |
+| custom `backup` | packs the account's files and a database dump into `backups/site-<date>-<time>.tar.gz` in the account (download by SFTP); the three newest are kept. The dump is written to `database.sql` in the home directory for that moment, so backup and restore refuse while the client keeps a file of that name |
 | custom `restore-backup` | unpacks one of those over the account's files and loads its database dump, with the client's own rights; files made since the backup stay |
 | custom `usage` | measures how much disk space the account uses and shows it on the service page |
 | custom `set-cron`, `remove-cron` | the account's scheduled task: five cron time fields and a command (`*/15 * * * * php public/cron.php`), run as the account's user in its home directory; one per account; off while suspended |

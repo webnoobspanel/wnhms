@@ -23,3 +23,5 @@
 {% macro per_cycle(cycle) %}{% if cycle == "monthly" %} {{ _("/ month") }}{% elif cycle == "quarterly" %} {{ _("/ quarter") }}{% elif cycle == "half-yearly" %} {{ _("/ half year") }}{% elif cycle == "yearly" %} {{ _("/ year") }}{% endif %}{% endmacro %}
 
 {% macro st(status) %}<span class="st st-{{ status }}">{{ status|label }}</span>{% endmacro %}
+{# An invoice's status; a cancellation or correction document says what it is instead. #}
+{% macro invoice_st(v) %}{% if v.partial %}{{ _("Invoice correction") }}{% elif v.cancels %}{{ _("Cancellation document") }}{% else %}{{ st(v.status) }}{% endif %}{% endmacro %}

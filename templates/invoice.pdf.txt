@@ -17,9 +17,11 @@ _
 _
 _
 {% if invoice.cancels %}
-# {{ _("Cancellation document {}", invoice.number) }}
+# {{ _("Invoice correction {}", invoice.number) if invoice.partial else _("Cancellation document {}", invoice.number) }}
 . {{ _("Date: {}", invoice.created_at[:10]|date) }}
-. {{ _("This document cancels invoice") }} {{ refs.cancels }}.
+{% if invoice.partial %}. {{ _("This document gives back part of invoice") }} {{ refs.cancels }}; {{ _("the rest of that invoice stands.") }}
+{% else %}. {{ _("This document cancels invoice") }} {{ refs.cancels }}.
+{% endif %}
 {% else %}
 # {{ _("Invoice {}", invoice.number) }}
 . {{ _("Invoice date: {}", invoice.created_at[:10]|date) }}
@@ -28,6 +30,8 @@ _
 {% endif %}
 {% if refs.cancelled_by %}. {{ _("Cancelled by") }} {{ refs.cancelled_by_number }}{% if invoice.paid_at %} ({{ _("the payment is refunded") }}){% endif %}
 {% endif %}
+{% for c in refs.corrections %}. {{ _("Refunded in part by") }} {{ c[1] }} ({{ c[2]|money }})
+{% endfor %}
 {% endif %}
 _
 ---

@@ -586,6 +586,10 @@ pub async fn cancel_invoice(app: &App, invoice_id: i64, actor: Option<i64>) -> R
 /// ending the services. A refunded invoice is 'cancelled' with `paid_at` still set.
 pub async fn refund_invoice(app: &App, invoice_id: i64, actor: Option<i64>) -> Result<()> {
     let s = settings::load(&app.db).await?;
+    // The gateway would be asked for more than is left, and the documents would give it back twice.
+    if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM invoices WHERE cancels = ? AND partial = 1)").bind(invoice_id).fetch_one(&app.db).await? {
+        bail!("{}", i18n::tr("Part of this invoice was refunded already. Refund the rest as a further part."));
+    }
     let paid: Option<(String, String)> =
         sqlx::query_as("SELECT coalesce(gateway, ''), payment_ref FROM invoices WHERE id = ? AND status = 'paid' AND cancels IS NULL AND payment_ref != ''")
             .bind(invoice_id)
@@ -602,11 +606,93 @@ pub async fn refund_invoice(app: &App, invoice_id: i64, actor: Option<i64>) -> R
     cancel(app, invoice_id, actor, "paid").await
 }
 
+/// Gives back part of a paid invoice (a credit for an outage, a price agreed later): writes a
+/// correction document over that amount and tells the client. The invoice stays paid. The money
+/// goes back to the client's credit if it came from there, through the gateway if that can
+/// refund a part, and otherwise by the admin's hand. Returns the document and whether the money
+/// is on its way without the admin.
+pub async fn refund_part(app: &App, invoice_id: i64, cents: i64, reason: &str, actor: Option<i64>) -> Result<(i64, bool)> {
+    let s = settings::load(&app.db).await?;
+    let reason = reason.trim();
+    let paid: Option<(i64, i64, i64, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT user_id, total_cents, tax_cents, coalesce(gateway, ''), payment_ref,
+                (SELECT coalesce(sum(-total_cents), 0) FROM invoices p WHERE p.cancels = v.id AND p.partial = 1),
+                (SELECT coalesce(sum(-tax_cents), 0) FROM invoices p WHERE p.cancels = v.id AND p.partial = 1)
+         FROM invoices v WHERE id = ? AND status = 'paid' AND cancels IS NULL",
+    )
+    .bind(invoice_id)
+    .fetch_optional(&app.db)
+    .await?;
+    let Some((user_id, total, tax, key, reference, already, already_tax)) = paid else { bail!("{}", i18n::tr("Only a paid invoice can be refunded in part.")) };
+    if reason.is_empty() {
+        bail!("{}", i18n::tr("Please say what the refund is for; it is printed on the document."));
+    }
+    if cents <= 0 || cents > total - already {
+        bail!("{}", i18n::trf("The amount must be more than zero and at most what is left of the invoice ({}).", &[&i18n::money(&i18n::current(), total - already)]));
+    }
+    // The money first: if the gateway refuses, nothing has changed. `already` in the key tells
+    // this refund from the next one, and a second click on the same one changes nothing there.
+    let to_credit = key == "credit";
+    let sent = match app.plugins.gateway(&key).filter(|g| g.enabled(&s)) {
+        Some(gateway) if !reference.is_empty() => gateway.refund_part(&s, &reference, &format!("{invoice_id}-{already}"), cents).await?,
+        _ => false,
+    };
+    let mut tx = app.tx().await?;
+    // Only if nothing was refunded in between (two clicks, two admins): else the sums above are stale.
+    let document = sqlx::query(
+        "INSERT INTO invoices (user_id, status, total_cents, tax_cents, tax_rate_bp, small_business, due_date, cancels, partial, parties, reverse_charge, created_at)
+         SELECT user_id, 'cancelled', -?2, -?3, tax_rate_bp, small_business, date('now', 'localtime'), id, 1, parties, reverse_charge, datetime('now', 'localtime')
+         FROM invoices v WHERE id = ?1 AND status = 'paid'
+           AND (SELECT coalesce(sum(-total_cents), 0) FROM invoices p WHERE p.cancels = v.id AND p.partial = 1) = ?4",
+    )
+    .bind(invoice_id)
+    .bind(cents)
+    // The VAT's share of the part, rounded; the last part takes what rounding left over. Many
+    // small parts each round up, so no part takes more VAT than is left.
+    .bind(if cents == total - already { tax - already_tax } else { ((tax * cents + total / 2) / total).min(tax - already_tax) })
+    .bind(already)
+    .execute(&mut *tx)
+    .await?;
+    if document.rows_affected() != 1 {
+        bail!("{}", i18n::tr("This invoice changed meanwhile. Please look at it again."));
+    }
+    let document = document.last_insert_rowid();
+    sqlx::query("INSERT INTO invoice_items (invoice_id, description, amount_cents) VALUES (?, ?, ?)")
+        .bind(document)
+        .bind(reason)
+        .bind(-cents)
+        .execute(&mut *tx)
+        .await?;
+    let number = settings::invoice_number(&s, invoice_id);
+    if to_credit {
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (?, ?, ?)")
+            .bind(user_id)
+            .bind(cents)
+            .bind(logf("Refund of invoice {}", &[&number]))
+            .execute(&mut *tx)
+            .await?;
+    }
+    let lang = mail::user_lang(&mut *tx, user_id).await?;
+    let ctx = context! {
+        number => &number, document, attach_invoice => document, document_number => settings::invoice_number(&s, document),
+        amount_cents => cents, reason, to_credit,
+    };
+    mail::send(&mut *tx, app, &s, To::User(user_id), &lang, "invoice_corrected", ctx).await?;
+    // Not sent by anything here (no gateway took the payment, it cannot refund a part, or it is
+    // switched off): the team has to know that the money is still theirs to send.
+    let by_hand = logf("not sent, send it back by hand", &[]);
+    let how = if sent { key.as_str() } else if to_credit { "credit" } else { by_hand.as_str() };
+    crate::log(&mut *tx, actor, &logf("Invoice {}: {} refunded ({}), correction document {}", &[&number, &i18n::money(&i18n::default(), cents), how, &settings::invoice_number(&s, document)])).await?;
+    tx.commit().await?;
+    Ok((document, sent || to_credit))
+}
+
 async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> Result<()> {
     let s = settings::load(&app.db).await?;
     let mut tx = app.tx().await?;
     let user_id: Option<i64> =
-        sqlx::query_scalar("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = ? AND cancels IS NULL RETURNING user_id")
+        sqlx::query_scalar("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = ? AND cancels IS NULL
+                AND NOT EXISTS (SELECT 1 FROM invoices p WHERE p.cancels = invoices.id AND p.partial = 1) RETURNING user_id")
             .bind(invoice_id)
             .bind(from)
             .fetch_optional(&mut *tx)
@@ -1089,6 +1175,60 @@ mod tests {
         assert_eq!(count(&app, "SELECT count(*) FROM invoices").await, 1, "no renewal invoice");
         run(&app, "2026-02-10").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn part_of_a_paid_invoice_is_given_back() {
+        let app = app_with_client().await;
+        let id = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap(); // 11.90 with 1.90 VAT
+        assert!(refund_part(&app, id, 100, "Outage", None).await.is_err(), "not paid yet");
+        mark_paid(&app, id, "bank", None).await.unwrap();
+        for (cents, reason) in [(0, "Outage"), (-5, "Outage"), (1191, "Outage"), (100, " ")] {
+            assert!(refund_part(&app, id, cents, reason, None).await.is_err(), "{cents} {reason:?}");
+        }
+        let (document, sent) = refund_part(&app, id, 300, "Outage on 3 January", None).await.unwrap();
+        let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%not sent, send it back by hand%'").fetch_one(&app.db).await.unwrap();
+        assert_eq!((sent, noted), (false, 1), "paid by bank transfer: the log says the money is still to be sent");
+        assert!(!sent, "a bank transfer goes back by the admin's hand");
+        let row: (String, i64, i64, i64, bool, String) =
+            sqlx::query_as("SELECT status, total_cents, tax_cents, cancels, partial, parties FROM invoices WHERE id = ?").bind(document).fetch_one(&app.db).await.unwrap();
+        // 300 gross at 19 %: 47.9 cents of VAT, rounded.
+        assert_eq!((row.0.as_str(), row.1, row.2, row.3, row.4), ("cancelled", -300, -48, id, true));
+        assert!(row.5.contains("seller_name"), "seller and buyer as on the invoice");
+        assert_eq!(count(&app, "SELECT amount_cents FROM invoice_items WHERE description = 'Outage on 3 January'").await, -300);
+        assert_eq!((count(&app, "SELECT count(*) FROM invoices WHERE id = 1 AND status = 'paid'").await, service(&app).await.0.as_str()), (1, "active"));
+        assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE subject LIKE '%RE-00001%' AND body LIKE '%Outage on 3 January%' AND invoice_id = 2").await, 1);
+        // No more than is left, and the invoice is not cancelled as a whole any more.
+        assert!(refund_part(&app, id, 891, "Rest", None).await.is_err());
+        assert!(refund_invoice(&app, id, None).await.is_err());
+        cancel_invoice(&app, id, None).await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM invoices WHERE id = 1 AND status = 'paid'").await, 1);
+        // 1 cent each: the VAT of each part rounds to 0, the last part carries the rest.
+        for _ in 0..3 {
+            refund_part(&app, id, 1, "Cent", None).await.unwrap();
+        }
+        refund_part(&app, id, 887, "Rest", None).await.unwrap();
+        let (sum, tax, items): (i64, i64, i64) =
+            sqlx::query_as("SELECT sum(total_cents), sum(tax_cents), (SELECT sum(amount_cents) FROM invoice_items) FROM invoices").fetch_one(&app.db).await.unwrap();
+        assert_eq!((sum, tax, items), (0, 0, 0), "all given back: the documents come to zero, VAT included");
+
+        // Many small parts: each rounds its VAT up, but together they never give back more VAT than was charged.
+        let many = order(&app, 1, 1, "", "2026-02-01", "", &[]).await.unwrap();
+        mark_paid(&app, many, "bank", None).await.unwrap();
+        for _ in 0..200 {
+            refund_part(&app, many, 4, "Cent", None).await.unwrap();
+        }
+        refund_part(&app, many, 390, "Rest", None).await.unwrap();
+        let (tax, wrong_sign): (i64, i64) = sqlx::query_as("SELECT sum(tax_cents), sum(tax_cents > 0) FROM invoices WHERE cancels = ? AND partial = 1").bind(many).fetch_one(&app.db).await.unwrap();
+        assert_eq!((tax, wrong_sign), (-190, 0));
+
+        // What was paid from credit goes back there.
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 700, 'top-up')").execute(&app.db).await.unwrap();
+        let extra = manual_invoice(&app, 1, "Extra", 700, "2026-03-01").await.unwrap();
+        assert!(pay_from_credit(&app, extra, None).await.unwrap());
+        let (_, sent) = refund_part(&app, extra, 250, "Goodwill", None).await.unwrap();
+        assert!(sent);
+        assert_eq!(credit_balance(&app.db, 1).await.unwrap(), 250);
     }
 
     #[tokio::test]

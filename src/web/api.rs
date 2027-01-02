@@ -24,6 +24,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/invoices/{id}/paid", post(invoice_paid))
         .route("/api/v1/invoices/{id}/cancel", post(invoice_cancel))
         .route("/api/v1/invoices/{id}/refund", post(invoice_refund))
+        .route("/api/v1/invoices/{id}/refund-part", post(invoice_refund_part))
         .route("/api/v1/services/{id}/{action}", post(service_action))
 }
 
@@ -135,6 +136,18 @@ async fn invoice_cancel(State(app): State<App>, Token(user): Token, Path(id): Pa
 async fn invoice_refund(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {
     billing::refund_invoice(&app, id, Some(user.id)).await?;
     invoice_status(&app, id).await
+}
+
+#[derive(Deserialize)]
+struct RefundPart {
+    cents: i64,
+    reason: String,
+}
+
+async fn invoice_refund_part(State(app): State<App>, Token(user): Token, Path(id): Path<i64>, Json(form): Json<RefundPart>) -> Api {
+    let (document, sent) =
+        billing::refund_part(&app, id, form.cents, &form.reason, Some(user.id)).await.map_err(|e| super::bad(format!("{e:#}")))?;
+    ok(json!({ "id": id, "document_id": document, "money_sent": sent }))
 }
 
 async fn service_action(State(app): State<App>, Token(user): Token, Path((id, action)): Path<(i64, String)>) -> Api {

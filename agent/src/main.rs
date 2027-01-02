@@ -103,6 +103,9 @@ async fn main() -> anyhow::Result<()> {
     // Plain HTTP: bind to localhost or a private network and put TLS (reverse proxy) or a VPN in front.
     let bind = var("AGENT_BIND", "127.0.0.1:8090");
     let agent = Arc::new(Agent { secret, config, system: Mutex::new(Real) });
+    // The port first: while the sites are rewritten (minutes on a full server) nobody else on
+    // this machine can take it and receive billing's signed requests. They wait in the queue.
+    let listener = tokio::net::TcpListener::bind(&bind).await?;
     if let Err(e) = hosting::refresh_sites(&mut Real, &agent.config) {
         eprintln!("refreshing the sites failed: {e:#}");
     }
@@ -123,7 +126,6 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
-    let listener = tokio::net::TcpListener::bind(&bind).await?;
     println!("webnoobs-agent listening on {bind}");
     axum::serve(listener, router(agent)).await?;
     Ok(())

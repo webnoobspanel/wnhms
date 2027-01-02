@@ -417,7 +417,12 @@ struct PlanForm {
 async fn service_plan(State(app): State<App>, user: User, Path(id): Path<i64>, Form(form): Form<PlanForm>) -> Page {
     load_service(&app, &user, id).await?;
     let today = billing::today(&app.db).await?;
-    match billing::change_plan(&app, id, form.product_id, &today, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))? {
+    let changed = match billing::change_plan(&app, id, form.product_id, &today, Some(user.id)).await {
+        Ok(changed) => changed,
+        // A downgrade asks the module at once; what it answers in detail is not for the client.
+        Err(e) => return Err(action_failed(&app, &user, id, e).await),
+    };
+    match changed {
         Some(invoice_id) => redirect(&format!("/invoices/{invoice_id}")),
         None => redirect(&format!("/services/{id}")),
     }
@@ -427,6 +432,21 @@ async fn service_plan(State(app): State<App>, user: User, Path(id): Path<i64>, F
 struct ActionInput {
     #[serde(default)]
     input: String,
+}
+
+/// What the client reads when an action on their service failed: the module's own words if it
+/// worded them for the client, else a neutral sentence. The detail (it may hold command lines,
+/// passwords in them, other clients' sites) goes to the log for the team.
+async fn action_failed(app: &App, user: &User, service_id: i64, e: anyhow::Error) -> Error {
+    if let Some(message) = e.downcast_ref::<webnoobs_module::ForClient>() {
+        return bad(message.0.clone());
+    }
+    eprintln!("action on service {service_id} failed: {e:#}");
+    let line = crate::logf("Action on service #{} failed: {}", &[&service_id.to_string(), &format!("{e:#}")]);
+    if let Err(e) = crate::log(&app.db, Some(user.id), &line).await {
+        return e.into();
+    }
+    bad(tr("That did not work. We have been told and will look into it."))
 }
 
 /// Runs an action the service's module offers to the client (e.g. "add a domain").
@@ -439,16 +459,18 @@ async fn service_custom(State(app): State<App>, user: User, Path((id, name)): Pa
     if input.len() > 253 || input.chars().any(char::is_control) {
         return Err(bad(tr("This input is too long or has characters that are not allowed.")));
     }
-    billing::service_custom(&app, id, &name, input, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))?;
+    if let Err(e) = billing::service_custom(&app, id, &name, input, Some(user.id)).await {
+        return Err(action_failed(&app, &user, id, e).await);
+    }
     redirect(&format!("/services/{id}"))
 }
 
 /// Has the module issue new credentials; they appear on the service page.
 async fn service_password(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
     load_service(&app, &user, id).await?;
-    billing::service_action(&app, id, crate::plugins::Action::Password, Some(user.id))
-        .await
-        .map_err(|e| bad(format!("{e:#}")))?;
+    if let Err(e) = billing::service_action(&app, id, crate::plugins::Action::Password, Some(user.id)).await {
+        return Err(action_failed(&app, &user, id, e).await);
+    }
     redirect(&format!("/services/{id}"))
 }
 

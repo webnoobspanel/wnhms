@@ -41,7 +41,7 @@ async fn handle<S: System + Send + 'static>(
     }
     let req: Request = match serde_json::from_slice(&body) {
         Ok(req) => req,
-        Err(e) => return (StatusCode::BAD_REQUEST, format!("bad request: {e}")),
+        Err(e) => return (StatusCode::UNPROCESSABLE_ENTITY, format!("bad request: {e}")),
     };
     eprintln!("{:?} service {} ({})", req.action, req.service.service_id, req.service.label);
     // Shelling out blocks, so keep it off the async workers.
@@ -54,7 +54,12 @@ async fn handle<S: System + Send + 'static>(
         Ok(Ok(data)) => (StatusCode::OK, serde_json::to_string(&Response { data }).unwrap_or_default()),
         Ok(Err(e)) => {
             eprintln!("failed: {e:#}");
-            (StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}"))
+            // 400: worded for the client. Everything else (a program's command line and what it
+            // printed) is for the team only.
+            match e.downcast_ref::<webnoobs_module::ForClient>() {
+                Some(message) => (StatusCode::BAD_REQUEST, message.0.clone()),
+                None => (StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}")),
+            }
         }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("agent crashed: {e}")),
     }
@@ -155,7 +160,8 @@ mod tests {
         assert_eq!(res.data.unwrap()["User"], "wn7");
 
         let (status, body) = call(&request("not a domain;"), "the-real-secret-the-real-secret-!").await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(body.contains("not a valid domain"), "{body}");
+        // Worded for the client: 400 and nothing but the sentence.
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("not a valid domain") && !body.contains("service"), "{body}");
     }
 }

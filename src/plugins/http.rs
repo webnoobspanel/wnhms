@@ -45,6 +45,9 @@ impl Provisioner for Http {
             .await?;
         let status = res.status();
         let text = res.text().await?;
+        if status == reqwest::StatusCode::BAD_REQUEST {
+            return Err(anyhow::Error::new(webnoobs_module::ForClient(text.chars().take(500).collect())));
+        }
         if !status.is_success() {
             bail!("{status}: {}", text.chars().take(500).collect::<String>());
         }
@@ -84,6 +87,9 @@ mod tests {
         if req.action == Action::Custom {
             if req.service.custom_input == "boom" {
                 return (StatusCode::UNPROCESSABLE_ENTITY, "the module says no".into());
+            }
+            if req.service.custom_input == "taken" {
+                return (StatusCode::BAD_REQUEST, "This name is taken.".into());
             }
             data = req.service.data.clone();
             data["Last"] = format!("{}:{}", req.service.custom_action, req.service.custom_input).into();
@@ -153,6 +159,10 @@ mod tests {
         assert!(service(1).await.1.contains(r#""Last":"restart:now""#));
         let err = billing::service_custom(&app, 1, "restart", "boom", None).await.unwrap_err();
         assert!(format!("{err:#}").contains("the module says no"));
+        assert!(err.downcast_ref::<webnoobs_module::ForClient>().is_none(), "a 422 is for the team");
+        // A 400 is the module speaking to the client, and only its sentence is passed on.
+        let err = billing::service_custom(&app, 1, "restart", "taken", None).await.unwrap_err();
+        assert_eq!(err.downcast_ref::<webnoobs_module::ForClient>().map(|m| m.0.as_str()), Some("This name is taken."));
         assert_eq!(mails().await, before);
     }
 }

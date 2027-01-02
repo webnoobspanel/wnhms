@@ -1058,8 +1058,10 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         "SELECT DISTINCT v.id FROM invoices v JOIN invoice_items i ON i.invoice_id = v.id
          WHERE i.upgrade_to IS NOT NULL AND v.status = 'unpaid' AND v.due_date < date(?1, ?2)
            -- not while the bank is collecting it, nor while a mandate waits for the next debit file
+           -- (prepaid only: a file collects top-ups and nothing else, so no debit is coming)
            AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))",
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != '')
+                   AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1'))))",
         today,
         "+0 days",
     )
@@ -2447,11 +2449,13 @@ mod order_tests {
         run(&app, "2026-02-23").await.unwrap();
         let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE id = ?").bind(upgrade).fetch_one(&app.db).await.unwrap();
         assert_eq!(status, "unpaid", "the debit has not been tried yet");
-        sqlx::query("DELETE FROM mandates").execute(&app.db).await.unwrap();
-        sqlx::query("DELETE FROM settings WHERE key LIKE 'sepa_%'").execute(&app.db).await.unwrap();
+        // Prepaid only: a debit collects top-ups and nothing else, so nothing is coming for this one.
+        sqlx::query("INSERT INTO settings VALUES ('prepaid_only', '1')").execute(&app.db).await.unwrap();
         run(&app, "2026-02-23").await.unwrap();
         let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE id = ?").bind(upgrade).fetch_one(&app.db).await.unwrap();
         assert_eq!((status.as_str(), state().await.0), ("cancelled", 1));
+        sqlx::query("DELETE FROM mandates").execute(&app.db).await.unwrap();
+        sqlx::query("DELETE FROM settings WHERE key LIKE 'sepa_%' OR key = 'prepaid_only'").execute(&app.db).await.unwrap();
         // Put the renewal that this run wrote aside, then upgrade for real.
         sqlx::query("DELETE FROM invoice_items WHERE period = '2026-03-01'").execute(&app.db).await.unwrap();
         sqlx::query("UPDATE invoices SET status = 'cancelled' WHERE status = 'unpaid'").execute(&app.db).await.unwrap();

@@ -97,7 +97,10 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
 
 /// Runs the billing job now instead of waiting for the hourly tick.
 async fn run_now(State(app): State<App>, _: Admin) -> Page {
-    billing::run(&app, &billing::today(&app.db).await?).await?;
+    // To its end, also when the admin's connection goes away during a slow module call: a run
+    // stopped between suspending a service and noting it would leave that service half-handled.
+    let (task_app, today) = (app.clone(), billing::today(&app.db).await?);
+    billing::finish(async move { billing::run(&task_app, &today).await }).await?;
     mail::send_pending(&app).await?;
     crate::hooks::deliver(&app).await?;
     redirect("/admin")

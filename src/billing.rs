@@ -270,7 +270,19 @@ pub async fn service_custom(app: &App, service_id: i64, name: &str, input: &str,
     act(app, service_id, Action::Custom, actor, name, input).await
 }
 
+/// Runs `work` to its end even when the request that asked for it is dropped: a visitor who
+/// closes the connection (or a proxy that stops waiting) must not leave a module call without
+/// its result written down, or a paid service without its unsuspension.
+pub(crate) async fn finish<T: Send + 'static>(work: impl Future<Output = Result<T>> + Send + 'static) -> Result<T> {
+    tokio::spawn(i18n::scope(i18n::current(), work)).await?
+}
+
 async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, custom_action: &str, custom_input: &str) -> Result<()> {
+    let (app, custom_action, custom_input) = (app.clone(), custom_action.to_owned(), custom_input.to_owned());
+    finish(async move { act_now(&app, service_id, action, actor, &custom_action, &custom_input).await }).await
+}
+
+async fn act_now(app: &App, service_id: i64, action: Action, actor: Option<i64>, custom_action: &str, custom_input: &str) -> Result<()> {
     let row: Option<(String, String, i64, String, String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT s.status, s.module, u.id, u.email, u.name, p.name, p.config, s.data, s.label,
                 (SELECT json_group_array(json_extract(value, '$.name')) FROM json_each(s.options))
@@ -434,6 +446,9 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
     crate::log(&mut *tx, actor, &logf("Invoice {} paid ({})", &[&number, gateway])).await?;
     tx.commit().await?;
 
+    let app = app.clone();
+    finish(async move {
+    let app = &app;
     for (service_id, _, _, status) in items {
         let action = match status.as_str() {
             "pending" => Action::Create,
@@ -454,10 +469,19 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
         }
     }
     Ok(())
+    })
+    .await
 }
 
 /// Moves a service to another product and tells its module. If the module refuses, nothing changes.
 async fn apply_plan(app: &App, service_id: i64, product_id: i64, actor: Option<i64>) -> Result<()> {
+    // As a whole: dropped between the module's refusal and the step back, the service would
+    // keep a plan and a price the server never got.
+    let app = app.clone();
+    finish(async move { apply_plan_now(&app, service_id, product_id, actor).await }).await
+}
+
+async fn apply_plan_now(app: &App, service_id: i64, product_id: i64, actor: Option<i64>) -> Result<()> {
     let old: (i64, i64) = sqlx::query_as("SELECT product_id, price_cents FROM services WHERE id = ?").bind(service_id).fetch_one(&app.db).await?;
     // The booked options move along at their prices.
     sqlx::query(
@@ -863,6 +887,21 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn work_goes_on_when_the_request_is_dropped() {
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = done.clone();
+        let work = finish(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            flag.store(i18n::current() == "de", std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        });
+        // The visitor gives up after 5 ms; the work is dropped with the request.
+        assert!(i18n::scope("de".into(), tokio::time::timeout(std::time::Duration::from_millis(5), work)).await.is_err());
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(done.load(std::sync::atomic::Ordering::SeqCst), "finished, and in the visitor's language");
+    }
 
     async fn app_with_client() -> App {
         let app = crate::test_app().await;

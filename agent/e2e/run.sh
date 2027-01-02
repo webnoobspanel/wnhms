@@ -456,7 +456,11 @@ CHAIN
 chown wn7 /var/www/wn7/chain.sh
 for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do runuser -u wn7 -- setsid sh /var/www/wn7/chain.sh >/dev/null 2>&1; done
 sleep 1
+echo '* * * * * true' > /var/spool/cron/crontabs/wn7
 expect "terminate" "$(call terminate 7 '')" "200"
+getent group wn7 >/dev/null && fail "the group of the terminated account is still there"
+[ -e /var/spool/cron/crontabs/wn7 ] && fail "the crontab of the terminated account is still there"
+echo "ok: terminate takes the account's group and crontab along"
 sleep 1
 [ -n "$(ps -eo uid= | grep -w "$uid7")" ] && fail "programs of the terminated account are still running: $(ps -eo uid=,args= | grep -w "^ *$uid7" | head -3)"
 id wn7 2>/dev/null && fail "user wn7 still exists"

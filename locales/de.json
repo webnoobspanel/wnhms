@@ -421,6 +421,7 @@
  "This email address belongs to another account.": "Diese E-Mail gehört schon zu einem anderen Konto.",
  "This email address is already registered.": "Diese E-Mail ist schon registriert.",
  "This input is too long or has characters that are not allowed.": "Die Eingabe ist zu lang oder enthält unzulässige Zeichen.",
+ "This invoice was paid through {}, which is switched off now. Switch it on again so the money can be sent back.": "Diese Rechnung wurde über {} bezahlt, das inzwischen abgeschaltet ist. Bitte wieder einschalten, damit das Geld zurückgeschickt werden kann.",
  "This link is invalid or has expired.": "Dieser Link ist ungültig oder abgelaufen.",
  "This plan is not available for this service.": "Dieser Tarif ist für diesen Dienst nicht verfügbar.",
  "This promo code is not valid.": "Dieser Gutscheincode ist nicht gültig.",

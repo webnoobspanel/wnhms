@@ -263,6 +263,20 @@ tar -czf "backups/.$name.part" --exclude=./backups . || [ $? -eq 1 ]
 mv "backups/.$name.part" "backups/$name"; rm -f database.sql
 ls -1 backups | grep -E '^site-[0-9]{8}-[0-9]{6}\.tar\.gz$' | sort -r | tail -n +4 | while read -r old; do rm -f "backups/$old"; done"#;
 
+/// Removes what a failed backup or restore left of its working files, as the account itself.
+const TIDY: &str = "cd \"$1\" && rm -f database.sql database-*.sql backups/.site-*.part";
+
+/// Backup and restore put the database dump at `database.sql` in the home directory and remove
+/// it afterwards. A file the client keeps under that name would be lost, so they are asked to
+/// move it. Only ordinary files count: anything else there is nothing to lose.
+fn dump_name_free(sys: &mut impl System, user: &str, home: &str) -> Result<()> {
+    let free = "for file in \"$1\"/database.sql \"$1\"/database-*.sql; do [ ! -f \"$file\" ] || exit 1; done";
+    if !sys.check("runuser", &["-u", user, "--", "sh", "-c", free, "sh", home])? {
+        return Err(say("Your account has a file named database.sql (or database-….sql). Backups use that name and would replace it; please rename or move the file first.", &[]));
+    }
+    Ok(())
+}
+
 /// `site-20260131-235959.tar.gz` and nothing else: the name goes into a shell command.
 fn backup_name(name: &str) -> bool {
     let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
@@ -382,6 +396,7 @@ thread_local! {
 /// The messages a client may get to read, in German; worded without "Sie" or "du" so they fit
 /// formal and informal German alike. Everything else stays English, for the admin.
 const GERMAN: &[(&str, &str)] = &[
+    ("Your account has a file named database.sql (or database-….sql). Backups use that name and would replace it; please rename or move the file first.", "Im Konto liegt eine Datei namens database.sql (oder database-….sql). Backups nutzen diesen Namen und würden sie ersetzen; bitte die Datei vorher umbenennen oder verschieben."),
     ("\"{}\" is not a valid domain (expected e.g. example.org)", "„{}“ ist keine gültige Domain (erwartet wird z. B. example.org)"),
     ("The domain {} is already in use on this server ({})", "Die Domain {} wird auf diesem Server bereits verwendet ({})"),
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
@@ -534,19 +549,30 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
         }
         Action::Renew => Ok(None),
         Action::Custom if svc.custom_action == "backup" => {
-            if !cfg.mysql.is_empty() {
-                // Root makes the dump, the account's own user writes it into the home directory:
-                // whatever the client has put at that path, only their own rights apply.
-                let script = format!(
-                    "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; {} \"$1\" > \"$tmp\"; \
-                     runuser -u \"$1\" -- sh -c 'umask 077; cat > \"$1/database.sql\"' sh \"$2\" < \"$tmp\"",
-                    cfg.mysqldump
-                );
-                sys.run("sh", &["-c", &script, "sh", user, &acct.home], "").context("dumping the database")?;
+            dump_name_free(sys, user, &acct.home)?;
+            let made = (|| -> Result<()> {
+                if !cfg.mysql.is_empty() {
+                    // Root makes the dump, the account's own user writes it into the home directory:
+                    // whatever the client has put at that path, only their own rights apply.
+                    let script = format!(
+                        "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; {} \"$1\" > \"$tmp\"; \
+                         runuser -u \"$1\" -- sh -c 'umask 077; cat > \"$1/database.sql\"' sh \"$2\" < \"$tmp\"",
+                        cfg.mysqldump
+                    );
+                    sys.run("sh", &["-c", &script, "sh", user, &acct.home], "").context("dumping the database")?;
+                }
+                // shortcut: runs while the request waits, so a site of many gigabytes outlasts the core's
+                // two-minute timeout (the backup still finishes); make it a background job when sites grow.
+                sys.run("runuser", &["-u", user, "--", "sh", "-c", BACKUP, "sh", &acct.home], "").context("writing the backup")?;
+                Ok(())
+            })();
+            if made.is_err() {
+                // Whatever stopped it (a full account, a database that is gone, the deadline, which
+                // gives the script no chance to tidy up): no dump and no half archive stay behind.
+                // They would fill the account, and a dump left lying refuses every later backup.
+                let _ = sys.run("runuser", &["-u", user, "--", "sh", "-c", TIDY, "sh", &acct.home], "");
             }
-            // shortcut: runs while the request waits, so a site of many gigabytes outlasts the core's
-            // two-minute timeout (the backup still finishes); make it a background job when sites grow.
-            sys.run("runuser", &["-u", user, "--", "sh", "-c", BACKUP, "sh", &acct.home], "").context("writing the backup")?;
+            made?;
             let mut data = if svc.data.is_object() { svc.data.clone() } else { json!({}) };
             data["_actions"] = offered_actions(cfg);
             data["Backups"] = json!(backups(sys, &acct).join(", "));
@@ -557,17 +583,27 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             if !backup_name(name) || !backups(sys, &acct).iter().any(|b| b == name) {
                 return Err(say("There is no backup named \"{}\". The names are listed on the service page.", &[name]));
             }
+            dump_name_free(sys, user, &acct.home)?;
             // Unpacked by the account's own user, over what is there: files made since stay.
             let unpack = "set -e; cd \"$1\"; rm -f database.sql; tar -xzf \"backups/$2\"";
-            sys.run("runuser", &["-u", user, "--", "sh", "-c", unpack, "sh", &acct.home, name], "").context("unpacking the backup")?;
-            // The dump comes from the client's own files, so it must not run with more rights than
-            // the client's database user has. The password travels on stdin, not in the process list.
-            if let (Some(client), Some(db_password)) = (cfg.mysql.split_whitespace().next(), svc.data["Database password"].as_str()) {
-                let import = format!(
-                    "read -r MYSQL_PWD; export MYSQL_PWD; cd \"$1\"; [ -f database.sql ] || exit 0; {client} -u \"$2\" \"$2\" < database.sql; rm -f database.sql"
-                );
-                sys.run("runuser", &["-u", user, "--", "sh", "-c", &import, "sh", &acct.home, user], &format!("{db_password}\n")).context("restoring the database")?;
+            let restored = (|| -> Result<()> {
+                sys.run("runuser", &["-u", user, "--", "sh", "-c", unpack, "sh", &acct.home, name], "").context("unpacking the backup")?;
+                // The dump comes from the client's own files, so it must not run with more rights than
+                // the client's database user has. The password travels on stdin, not in the process list.
+                if let (Some(client), Some(db_password)) = (cfg.mysql.split_whitespace().next(), svc.data["Database password"].as_str()) {
+                    let import = format!(
+                        "read -r MYSQL_PWD; export MYSQL_PWD; set -e; cd \"$1\"; [ -f database.sql ] || exit 0; {client} -u \"$2\" \"$2\" < database.sql; rm -f database.sql"
+                    );
+                    sys.run("runuser", &["-u", user, "--", "sh", "-c", &import, "sh", &acct.home, user], &format!("{db_password}\n")).context("restoring the database")?;
+                }
+                Ok(())
+            })();
+            if restored.is_err() {
+                // A full account, a refused import, the deadline: the unpacked dump must not stay.
+                // It would refuse every later backup and restore, for a file the client never made.
+                let _ = sys.run("runuser", &["-u", user, "--", "sh", "-c", TIDY, "sh", &acct.home], "");
             }
+            restored?;
             Ok(None)
         }
         Action::Custom if svc.custom_action == "usage" => {

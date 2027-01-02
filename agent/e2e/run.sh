@@ -119,6 +119,23 @@ expect "backup belongs to the account and is private" "$(stat -c '%U %a' "/var/w
 expect "backup holds the site and the database" "$(tar -tzf "/var/www/wn7/backups/$BACKUP" | tr '\n' ' ')" "./public/marker.txt"
 tar -tzf "/var/www/wn7/backups/$BACKUP" | grep -q '^./database.sql$' || fail "no database dump in the backup"
 [ -e /var/www/wn7/database.sql ] && fail "the dump was left lying in the home directory"
+# A file the client keeps under the dump's name is not replaced: the backup asks them to move it.
+runuser -u wn7 -- sh -c 'echo mine > /var/www/wn7/database.sql'
+CA=backup; CI=
+expect "a backup does not replace the client's own database.sql" "$(call custom 7 example.org)" "rename or move"
+expect "and the file is as it was" "$(cat /var/www/wn7/database.sql)" "mine"
+rm -f /var/www/wn7/database.sql
+# A backup that fails after the dump was written (here: the archive cannot be written) leaves no
+# dump behind; it would stay in the account and refuse every later backup.
+chmod 500 /var/www/wn7/backups
+CA=backup; CI=
+case "$(call custom 7 example.org)" in *200) fail "a backup that could not be written reported success" ;; esac
+[ -e /var/www/wn7/database.sql ] && fail "a failed backup left its dump in the home directory"
+chmod 700 /var/www/wn7/backups
+sleep 1 # a backup's name is its second; the one made above must keep its own
+expect "the next backup works" "$(call custom 7 example.org)" '"Backups":'
+rm -f "/var/www/wn7/backups/$(ls -1 /var/www/wn7/backups | sort | tail -n 1)"
+echo "ok: a failed backup leaves no dump behind"
 CA=usage
 call custom 7 example.org | grep -Eq '"Disk usage":"[0-9]+ MB"' && echo "ok: disk usage is measured" || fail "disk usage was not measured"
 [ -e /run/webnoobs-usage-wn7 ] && fail "the measurement was left lying in /run"
@@ -127,6 +144,13 @@ CA=restore-backup; CI="site-19990101-000000.tar.gz"
 expect "unknown backup is refused" "$(call custom 7 example.org)" "There is no backup named"
 CI='site-20260101-000000.tar.gz; id'
 expect "a name that is no backup name is refused" "$(DATA='{}' call custom 7 example.org)" "There is no backup named"
+# A restore whose import fails must not leave the unpacked dump: it would refuse every later one.
+mkdir /tmp/bad && echo 'THIS IS NOT SQL;' > /tmp/bad/database.sql && tar -czf /var/www/wn7/backups/site-20000101-000000.tar.gz -C /tmp/bad database.sql && chown wn7: /var/www/wn7/backups/site-20000101-000000.tar.gz
+CI=site-20000101-000000.tar.gz; DATA="{\"Database password\":\"$NEWPW\"}"
+case "$(call custom 7 example.org)" in *200) fail "a dump that is no SQL was restored";; esac
+[ -e /var/www/wn7/database.sql ] && fail "a failed restore left its dump in the home directory"
+rm -f /var/www/wn7/backups/site-20000101-000000.tar.gz
+echo "ok: a failed restore leaves no dump behind"
 CI=$BACKUP; DATA="{\"Database password\":\"$NEWPW\"}"
 expect "restore" "$(call custom 7 example.org)" "200"
 DATA=

@@ -211,6 +211,7 @@ i=0; while [ ! -e /var/www/wn7/public/cron-ran ] && [ $i -lt 75 ]; do sleep 1; i
 expect "cron ran the task as the account" "$(stat -c %U /var/www/wn7/public/cron-ran 2>&1)" "wn7"
 expect "removed domain is gone" "$(plain shop.example.com /; cat /tmp/out)" "nginx"
 
+[ "$(id -u wn7)" = 2000007 ] || fail "the account has not the user id of its service number: $(id -u wn7)"
 expect "terminate" "$(call terminate 7 '')" "200"
 id wn7 2>/dev/null && fail "user wn7 still exists"
 [ -e /var/www/wn7 ] && fail "home of wn7 still exists"

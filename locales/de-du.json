@@ -37,6 +37,5 @@
  "Your invoices are charged to the payment method you last paid with, on their due date.": "Deine Rechnungen werden am Fälligkeitstag von dem Zahlungsmittel abgebucht, mit dem du zuletzt bezahlt hast.",
  "Your invoices are collected from account {} (mandate {}, given on {}).": "Deine Rechnungen werden vom Konto {} eingezogen (Mandat {}, erteilt am {}).",
  "Your new token. Copy it now; it is not shown again.": "Dein neues Token. Kopiere es jetzt, es wird nicht noch einmal angezeigt.",
- "_language": "Deutsch (Du)",
- "{} reported a payment for invoice #{}, which was paid another way already. The money has arrived twice: send this payment back.": "{} hat eine Zahlung für Rechnung #{} gemeldet, die bereits auf anderem Weg bezahlt wurde. Das Geld ist doppelt eingegangen: Diese Zahlung bitte zurücküberweisen."
+ "_language": "Deutsch (Du)"
 }

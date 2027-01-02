@@ -539,23 +539,29 @@ async fn promo_toggle(State(app): State<App>, Admin(_): Admin, Path(code): Path<
 
 // ---- reports --------------------------------------------------------------------------------
 
-/// Per month: what was invoiced (cancellation and correction documents count negative, so
-/// cancelled invoices drop out) and what was received, less what was given back in part.
-/// Without credit top-ups: that money counts when the credit pays an invoice, or it would be in
-/// here twice.
-async fn reports(State(app): State<App>, Admin(user): Admin) -> Page {
-    let months: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
+/// The report's rows. A payment counts in the month it came in and stays there; a refund counts
+/// negative in the month of its cancellation or correction document (a closed month does not
+/// change later). Without credit top-ups: that money counts when the credit pays an invoice,
+/// or it would be in here twice.
+async fn months(db: &sqlx::SqlitePool) -> Result<Vec<(String, i64, i64, i64, i64)>, sqlx::Error> {
+    sqlx::query_as(
         "SELECT month, sum(documents), sum(invoiced), sum(tax), sum(received) FROM (
             SELECT substr(created_at, 1, 7) AS month, 1 AS documents, total_cents AS invoiced, tax_cents AS tax, 0 AS received
               FROM invoices WHERE NOT topup
             UNION ALL
-            SELECT substr(paid_at, 1, 7), 0, 0, 0, total_cents FROM invoices WHERE status = 'paid' AND NOT topup
+            SELECT substr(paid_at, 1, 7), 0, 0, 0, total_cents FROM invoices WHERE paid_at IS NOT NULL AND cancels IS NULL AND NOT topup
             UNION ALL
-            SELECT substr(created_at, 1, 7), 0, 0, 0, total_cents FROM invoices WHERE partial = 1
+            SELECT substr(c.created_at, 1, 7), 0, 0, 0, c.total_cents FROM invoices c JOIN invoices o ON o.id = c.cancels WHERE o.paid_at IS NOT NULL AND NOT o.topup
          ) GROUP BY month ORDER BY month DESC LIMIT 36",
     )
-    .fetch_all(&app.db)
-    .await?;
+    .fetch_all(db)
+    .await
+}
+
+/// Per month: what was invoiced (cancellation documents count negative, so cancelled invoices
+/// drop out) and what was received.
+async fn reports(State(app): State<App>, Admin(user): Admin) -> Page {
+    let months = months(&app.db).await?;
     render(&app, "admin/reports.html", Some(&user), context! { months => Serde(months) }).await
 }
 
@@ -1376,6 +1382,19 @@ mod tests {
         )
         .execute(&app.db).await.unwrap();
         assert_eq!(recurring_per_month(&app.db).await.unwrap(), 1000 + 1000 + 300);
+    }
+
+    #[tokio::test]
+    async fn a_refund_does_not_rewrite_the_month_the_money_came_in() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        let id = billing::manual_invoice(&app, 1, "A", 500, "2026-01-01").await.unwrap();
+        billing::mark_paid(&app, id, "bank", None).await.unwrap();
+        sqlx::query("UPDATE invoices SET created_at = '2026-01-10 10:00:00', paid_at = '2026-01-15 10:00:00'").execute(&app.db).await.unwrap();
+        billing::refund_invoice(&app, id, None).await.unwrap();
+        sqlx::query("UPDATE invoices SET created_at = '2026-03-05 10:00:00' WHERE cancels IS NOT NULL").execute(&app.db).await.unwrap();
+        let received: Vec<(String, i64)> = months(&app.db).await.unwrap().into_iter().map(|m| (m.0, m.4)).collect();
+        assert_eq!(received, [("2026-03".to_string(), -500), ("2026-01".to_string(), 500)]);
     }
 
     #[test]

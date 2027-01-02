@@ -806,7 +806,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                     // the agent's own (the database admin command among it) is not for the account.
                     // The main database goes to database.sql, an additional one (wn7_shop) to database-shop.sql.
                     let script = format!(
-                        "set -e; umask 077; user=$1; home=$2; tmp=/run/webnoobs-dump-$user; shift 2; \
+                        "set -e; umask 077; user=$1; home=$2; mkdir -p /var/lib/webnoobs/dumps; tmp=/var/lib/webnoobs/dumps/$user; shift 2; \
                          for db in \"$user\" \"$@\"; do {} \"$db\" > \"$tmp\"; \
                          file=database.sql; [ \"$db\" = \"$user\" ] || file=\"database-${{db#\"$user\"_}}.sql\"; \
                          env -i PATH=\"$PATH\" runuser -u \"$user\" -- sh -c 'umask 077; cat > \"$1/$2\"' sh \"$home\" \"$file\" < \"$tmp\"; done",
@@ -815,10 +815,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                     let more = more_databases(user, &svc.data);
                     let mut args = vec!["-c", script.as_str(), "sh", user, acct.home.as_str()];
                     args.extend(more.iter().map(String::as_str));
+                    // On disk, not in /tmp or /run: those are memory, and a large database would fill them.
                     // The dump lies at a path only root can write to, and is removed here whatever
                     // happened: a step stopped at its deadline is killed and cleans up nothing itself.
                     let dumped = sys.run("sh", &args, "").context("dumping the databases");
-                    sys.remove(&format!("/run/webnoobs-dump-{user}"))?;
+                    sys.remove(&format!("/var/lib/webnoobs/dumps/{user}"))?;
                     dumped?;
                 }
                 // shortcut: runs while the request waits, so a site of many gigabytes outlasts the core's
@@ -933,7 +934,8 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 if !list.contains(&full) {
                     return Err(say("{} is not an additional database of this account", &[&full]));
                 }
-                acct.sql(sys, &format!("DROP DATABASE IF EXISTS `{full}`;\n"))?;
+                // A session the client left open on it must not hold the agent for the whole step.
+                acct.sql(sys, &format!("SET SESSION lock_wait_timeout = 10;\nDROP DATABASE IF EXISTS `{full}`;\n"))?;
                 // Fails when the right is gone already, which is the case when a removal is
                 // repeated because its answer got lost; a right to a database that is gone harms nobody.
                 let _ = acct.sql(sys, &format!("REVOKE ALL PRIVILEGES ON `{user}\\_{name}`.* FROM '{user}'@'localhost';\n"));
@@ -1076,7 +1078,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             if let Some(domain) = served.filter(|_| !cfg.certbot_email.is_empty()) {
                 // A delete that failed (certbot was busy renewing, say) must not pass for done: the
                 // certificate left behind would keep the domain from ever being ordered again.
-                if !sys.check("certbot", &["delete", "--non-interactive", "--cert-name", &domain])? && sys.read(&acct.fullchain(&domain)).is_some() {
+                if !sys.check("certbot", &["delete", "--non-interactive", "--cert-name", &domain])? && sys.read(&format!("{}/../renewal/{domain}.conf", cfg.cert_dir)).is_some() {
                     bail!("the certificate of {domain} could not be deleted; the account is still there, terminate again");
                 }
             }
@@ -1108,7 +1110,8 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             let more: String = more_databases(user, &svc.data).iter().map(|db| format!("DROP DATABASE IF EXISTS `{db}`;\n")).collect();
             // An open session with a transaction would make the drop wait for its lock, for as
             // long as this step may take: end the sessions, and wait a minute at most.
-            let _ = acct.sql(sys, &format!("KILL USER '{user}'@'localhost';\n"));
+            // Locked first: a script that logs in again right after the kill would hold the drop up anew.
+            let _ = acct.sql(sys, &format!("ALTER USER IF EXISTS '{user}'@'localhost' ACCOUNT LOCK;\nKILL USER '{user}'@'localhost';\n"));
             acct.sql(sys, &format!("SET SESSION lock_wait_timeout = 60;\n{more}DROP DATABASE IF EXISTS `{user}`;\nDROP USER IF EXISTS '{user}'@'localhost';\n"))?;
             Ok(None)
         }
@@ -1525,7 +1528,7 @@ pub mod tests {
         // Terminating removes database and certificate; a repeat must not touch the certificate
         // that by then belongs to the domain's next owner.
         apply(&mut sys, &cfg, Action::Terminate, &svc(7, "example.org")).unwrap();
-        assert!(sys.sql.ends_with("KILL USER 'wn7'@'localhost';\nSET SESSION lock_wait_timeout = 60;\nDROP DATABASE IF EXISTS `wn7`;\nDROP USER IF EXISTS 'wn7'@'localhost';\n"));
+        assert!(sys.sql.ends_with("ALTER USER IF EXISTS 'wn7'@'localhost' ACCOUNT LOCK;\nKILL USER 'wn7'@'localhost';\nSET SESSION lock_wait_timeout = 60;\nDROP DATABASE IF EXISTS `wn7`;\nDROP USER IF EXISTS 'wn7'@'localhost';\n"));
         assert!(!sys.files.contains_key("/etc/letsencrypt/live/example.org/fullchain.pem"));
         apply(&mut sys, &cfg, Action::Create, &svc(8, "example.org")).unwrap();
         assert!(sys.files["/etc/nginx/sites-enabled/webnoobs-wn8.conf"].contains("listen 443 ssl;"));
@@ -1670,7 +1673,7 @@ pub mod tests {
 
         // Backups are made and unpacked by the account's own user; only real backup names are accepted.
         let backed_up = custom(&mut sys, 7, "example.org", "backup", "", &data).unwrap().unwrap();
-        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; umask 077; user=$1; home=$2; tmp=/run/webnoobs-dump-$user") && l.ends_with("sh wn7 /var/www/wn7")), "{:?}", sys.log);
+        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; umask 077; user=$1; home=$2; mkdir -p /var/lib/webnoobs/dumps; tmp=/var/lib/webnoobs/dumps/$user") && l.ends_with("sh wn7 /var/www/wn7")), "{:?}", sys.log);
 
         // Additional databases: the account's own names only, granted to its user, part of the backup.
         let shop = custom(&mut sys, 7, "example.org", "add-database", " shop ", &data).unwrap().unwrap();
@@ -1682,7 +1685,7 @@ pub mod tests {
             assert!(custom(&mut sys, 7, "example.org", "add-database", bad, &both).is_err(), "{bad}");
         }
         custom(&mut sys, 7, "example.org", "backup", "", &both).unwrap();
-        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; umask 077; user=$1; home=$2; tmp=/run/webnoobs-dump-$user") && l.ends_with("sh wn7 /var/www/wn7 wn7_shop wn7_blog2")), "{:?}", sys.log);
+        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; umask 077; user=$1; home=$2; mkdir -p /var/lib/webnoobs/dumps; tmp=/var/lib/webnoobs/dumps/$user") && l.ends_with("sh wn7 /var/www/wn7 wn7_shop wn7_blog2")), "{:?}", sys.log);
         // A list the core sends back with foreign names in it reaches no other database.
         let mut forged = both.clone();
         forged["More databases"] = json!("wn7_shop, wn8_shop, mysql, wn7_x`y, wn71");

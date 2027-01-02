@@ -449,7 +449,7 @@ runuser -u wn7 -- mkfifo /var/www/wn7/database.sql
 CA=backup; CI=
 expect "a backup that hangs is stopped" "$(call custom 7 example.org)" "took longer than 15 seconds"
 pgrep -u wn7 -x cat >/dev/null && fail "the stopped step left its process behind"
-[ -e /run/webnoobs-dump-wn7 ] && fail "the stopped backup left the database dump behind"
+[ -e /var/lib/webnoobs/dumps/wn7 ] && fail "the stopped backup left the database dump behind"
 rm -f /var/www/wn7/database.sql
 expect "the agent works again after that" "$(call custom 7 example.org)" '"Backups":'
 # A program of the account that keeps starting its successor must not outlive the account or block its end.

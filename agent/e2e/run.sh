@@ -211,7 +211,19 @@ i=0; while [ ! -e /var/www/wn7/public/cron-ran ] && [ $i -lt 75 ]; do sleep 1; i
 expect "cron ran the task as the account" "$(stat -c %U /var/www/wn7/public/cron-ran 2>&1)" "wn7"
 expect "removed domain is gone" "$(plain shop.example.com /; cat /tmp/out)" "nginx"
 
+# A program of the account that keeps starting its successor must not outlive the account or block its end.
+uid7=$(id -u wn7)
+cat > /var/www/wn7/chain.sh <<'CHAIN'
+#!/bin/sh
+# One successor, then exit: the number of processes stays the same, their ids keep changing.
+setsid sh "$0" &
+CHAIN
+chown wn7 /var/www/wn7/chain.sh
+for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do runuser -u wn7 -- setsid sh /var/www/wn7/chain.sh >/dev/null 2>&1; done
+sleep 1
 expect "terminate" "$(call terminate 7 '')" "200"
+sleep 1
+[ -n "$(ps -eo uid= | grep -w "$uid7")" ] && fail "programs of the terminated account are still running: $(ps -eo uid=,args= | grep -w "^ *$uid7" | head -3)"
 id wn7 2>/dev/null && fail "user wn7 still exists"
 [ -e /var/www/wn7 ] && fail "home of wn7 still exists"
 expect "terminated site is gone" "$(plain example.org /; cat /tmp/out)" "nginx"

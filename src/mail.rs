@@ -9,7 +9,7 @@ use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use sqlx::SqliteExecutor;
 
-const MAX_ATTEMPTS: i64 = 5;
+pub const MAX_ATTEMPTS: i64 = 5;
 /// The template value that names the invoice to attach.
 const ATTACH: &str = "attach_invoice";
 
@@ -38,6 +38,12 @@ pub async fn send(
         .template(s, &format!("mail/{lang}/{name}.txt"))
         .or_else(|_| app.template(s, &format!("mail/{}/{name}.txt", i18n::base(lang))))
         .or_else(|_| app.template(s, &format!("mail/{}/{name}.txt", i18n::SOURCE)))?;
+    // A value the code forgot to hand over would be an empty spot in the mail, without any error.
+    // In tests it is one; on a real server the mail still goes out.
+    #[cfg(test)]
+    for value in template.undeclared_variables(false) {
+        assert!(!ctx.get_attr(&value)?.is_undefined(), "mail {name} ({lang}): nothing was handed over for `{value}`");
+    }
     // The money and date filters format for the recipient, not for whoever triggered the mail.
     let text = i18n::sync_scope(lang.to_owned(), || template.render(ctx))?;
     let (subject, body) = text.split_once('\n').unwrap_or((&text, ""));
@@ -64,7 +70,13 @@ pub async fn queue(ex: impl SqliteExecutor<'_>, to: &str, subject: &str, body: &
 }
 
 async fn queue_user(ex: impl SqliteExecutor<'_>, user_id: i64, subject: &str, body: &str, invoice: Option<i64>) -> Result<()> {
-    sqlx::query("INSERT INTO emails (to_addr, subject, body, invoice_id) SELECT email, ?, ?, ? FROM users WHERE id = ?")
+    // A mail about an invoice goes to the client's address for invoices as well, if they named one.
+    sqlx::query(
+        "INSERT INTO emails (to_addr, subject, body, invoice_id)
+         SELECT email, ?1, ?2, ?3 FROM users WHERE id = ?4 AND password_hash != '' -- a closed account has no address
+         UNION ALL
+         SELECT invoice_email, ?1, ?2, ?3 FROM users WHERE id = ?4 AND ?3 IS NOT NULL AND invoice_email NOT IN ('', email)",
+    )
         .bind(subject)
         .bind(body)
         .bind(invoice)
@@ -84,7 +96,8 @@ pub async fn attachments(app: &App, s: &Settings, invoice: Option<i64>) -> Vec<(
         let (name, pdf) = crate::pdf::invoice(app, s, &invoice, lang.clone()).await?;
         let mut files = vec![(name, pdf, "application/pdf")];
         let company: String = sqlx::query_scalar("SELECT company FROM users WHERE id = ?").bind(invoice.user_id).fetch_one(&app.db).await?;
-        if !company.is_empty() && let Ok((name, xml)) = crate::einvoice::xml(app, s, &invoice, lang).await? {
+        // A top-up is no invoice, so there is no e-invoice of it (or of its cancellation).
+        if !company.is_empty() && !invoice.topup && let Ok((name, xml)) = crate::einvoice::xml(app, s, &invoice, lang).await? {
             files.push((name, xml.into_bytes(), "application/xml"));
         }
         anyhow::Ok(files)
@@ -96,6 +109,12 @@ pub async fn attachments(app: &App, s: &Settings, invoice: Option<i64>) -> Vec<(
 /// Sends queued mails. Does nothing until SMTP is configured, so mails wait in the outbox.
 pub async fn send_pending(app: &App) -> Result<()> {
     let s = settings::load(&app.db).await?;
+    // Mails hold names, addresses and invoice texts: once sent they go after the days the admin
+    // set. Mails still waiting stay, however old.
+    let keep_days: i64 = s["mail_keep_days"].trim().parse().unwrap_or(0);
+    if keep_days > 0 {
+        sqlx::query("DELETE FROM emails WHERE sent_at < datetime('now', '-' || ? || ' days')").bind(keep_days).execute(&app.db).await?;
+    }
     if s["smtp_url"].is_empty() || s["mail_from"].is_empty() {
         return Ok(());
     }
@@ -146,6 +165,25 @@ pub async fn send_pending(app: &App) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn sent_mails_go_after_the_days_the_admin_set() {
+        let app = crate::test_app().await;
+        let left = || async { sqlx::query_scalar::<_, String>("SELECT group_concat(subject) FROM (SELECT subject FROM emails ORDER BY id)").fetch_one(&app.db).await.unwrap() };
+        sqlx::query(
+            "INSERT INTO emails (to_addr, subject, body, sent_at) VALUES ('a@b.c', 'old', '', datetime('now', '-31 days')),
+             ('a@b.c', 'recent', '', datetime('now', '-29 days')), ('a@b.c', 'waiting', '', NULL)",
+        )
+        .execute(&app.db)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE emails SET created_at = datetime('now', '-90 days')").execute(&app.db).await.unwrap();
+        send_pending(&app).await.unwrap();
+        assert_eq!(left().await, "old,recent,waiting", "nothing is deleted unless it is set");
+        sqlx::query("INSERT INTO settings VALUES ('mail_keep_days', '30')").execute(&app.db).await.unwrap();
+        send_pending(&app).await.unwrap();
+        assert_eq!(left().await, "recent,waiting");
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

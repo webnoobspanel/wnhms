@@ -6,8 +6,8 @@
 {% else %}
 <h2>{{ _("Waiting for collection") }}</h2>
 <table>
-  {% for id, number, name, total in waiting %}
-  <tr><td><a href="/invoices/{{ id }}">{{ number }}</a></td><td>{{ name }}</td><td class="num">{{ total|money }}</td></tr>
+  {% for id, number, name, total, due in waiting %}
+  <tr><td><a href="/invoices/{{ id }}">{{ number }}</a></td><td>{{ name }}</td><td>{{ _("Due on {}", due|date) }}</td><td class="num">{{ total|money }}</td></tr>
   {% else %}<tr><td>{{ _("There is nothing to collect at the moment.") }}</td></tr>{% endfor %}
 </table>
 {% if waiting %}
@@ -15,7 +15,7 @@
   <label>{{ _("Collection date") }} <input type="date" name="collect_on" value="{{ soonest }}" required></label>
   <button>{{ _("Make collection file") }}</button>
 </form>
-<p class="muted">{{ _("The file takes all invoices above. Upload it in your bank's online banking; banks want it a few working days before the collection date. The invoices stay open until you confirm here that the money arrived.") }}</p>
+<p class="muted">{{ _("Of the invoices above, the file takes those due by the collection date: clients were told the debit comes on the due date at the earliest. Upload it in your bank's online banking; banks want it a few working days before the collection date. The invoices stay open until you confirm here that the money arrived.") }}</p>
 {% endif %}
 {% endif %}
 
@@ -23,11 +23,11 @@
 <h2>{{ _("Collection files") }}</h2>
 <table>
   <tr><th>{{ _("File") }}</th><th>{{ _("Collection date") }}</th><th>{{ _("Direct debits") }}</th><th class="num">{{ _("Total") }}</th><th></th></tr>
-  {% for id, collect_on, created, count, sum, open in files %}
+  {% for id, collect_on, created, count, sum, open, confirmed in files %}
   <tr>
     <td><a href="/admin/sepa/{{ id }}.xml">sepa-{{ id }}.xml</a> <span class="muted">{{ created|date }}</span></td>
     <td>{{ collect_on|date }}</td><td>{{ count }}</td><td class="num">{{ sum|money }}</td>
-    <td>{% if open %}<form class="inline" method="post" action="/admin/sepa/{{ id }}/paid"><button class="quiet">{{ _("Money arrived: mark {} as paid", open) }}</button></form>{% else %}{{ _("done") }}{% endif %}</td>
+    <td>{% if open or not confirmed %}<form class="inline" method="post" action="/admin/sepa/{{ id }}/paid"><button class="quiet">{{ _("Money arrived: mark {} as paid", open) if open else _("Money arrived") }}</button></form>{% else %}{{ _("done") }}{% endif %}</td>
   </tr>
   {% endfor %}
 </table>

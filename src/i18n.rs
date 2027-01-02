@@ -18,10 +18,22 @@ type Catalog = HashMap<String, String>;
 
 fn catalogs() -> &'static BTreeMap<String, Catalog> {
     static CATALOGS: OnceLock<BTreeMap<String, Catalog>> = OnceLock::new();
-    CATALOGS.get_or_init(|| {
-        let dir = std::env::var("LOCALE_DIR").unwrap_or_else(|_| "locales".into());
+    CATALOGS.get_or_init(|| read_catalogs(std::path::Path::new(&std::env::var("LOCALE_DIR").unwrap_or_else(|_| "locales".into()))))
+}
+
+/// The chosen theme's own wording: `<theme>/locales/<lang>.json` with the texts it changes
+/// (`en.json` rewords the English ones). The theme is one for the whole site, hence a global.
+static THEME: std::sync::RwLock<BTreeMap<String, Catalog>> = std::sync::RwLock::new(BTreeMap::new());
+
+/// Called at start and whenever the settings change.
+pub fn set_theme(dir: Option<std::path::PathBuf>) {
+    *THEME.write().unwrap_or_else(|e| e.into_inner()) = dir.map(|dir| read_catalogs(&dir.join("locales"))).unwrap_or_default();
+}
+
+fn read_catalogs(dir: &std::path::Path) -> BTreeMap<String, Catalog> {
+    {
         let mut all = BTreeMap::new();
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
             let (Some(lang), Some("json")) = (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
             else {
@@ -35,7 +47,7 @@ fn catalogs() -> &'static BTreeMap<String, Catalog> {
             }
         }
         all
-    })
+    }
 }
 
 /// `(code, name)` of every available language, English first.
@@ -61,8 +73,11 @@ pub fn base(lang: &str) -> &str {
 }
 
 pub fn t(lang: &str, key: &str) -> String {
+    let theme = THEME.read().unwrap_or_else(|e| e.into_inner());
+    let themed = |lang: &str| theme.get(lang).and_then(|c| c.get(key));
     let find = |lang: &str| catalogs().get(lang).and_then(|c| c.get(key));
-    find(lang).or_else(|| find(base(lang))).cloned().unwrap_or_else(|| key.to_owned())
+    // The theme's wording first, then ours; a text nobody translated is shown in English.
+    themed(lang).or_else(|| themed(base(lang))).or_else(|| find(lang)).or_else(|| find(base(lang))).or_else(|| themed(SOURCE)).cloned().unwrap_or_else(|| key.to_owned())
 }
 
 /// Translates and fills each `{}` with the next argument.
@@ -175,6 +190,37 @@ mod tests {
         assert_eq!(pick_with("de-du", None, Some("fr")), "de-du");
     }
 
+    /// A translation with a placeholder too few drops a value (an amount, a name) without any error.
+    #[test]
+    fn translations_keep_every_placeholder() {
+        for (language, catalog) in catalogs() {
+            for (english, translated) in catalog {
+                assert_eq!(english.matches("{}").count(), translated.matches("{}").count(), "{language}: {english}");
+                assert!(!translated.trim().is_empty(), "{language}: {english}");
+            }
+        }
+    }
+
+    /// The same for mails: a translated mail names the same values as the English one, so that
+    /// none goes out without its amount, link or date.
+    #[test]
+    fn translated_mails_use_the_values_of_the_english_ones() {
+        let values = |path: &std::path::Path| -> std::collections::BTreeSet<String> {
+            let text = std::fs::read_to_string(path).unwrap();
+            text.split("{{").skip(1).map(|rest| rest.trim_start().chars().take_while(|c| c.is_alphanumeric() || "._".contains(*c)).collect()).collect()
+        };
+        let mut compared = 0;
+        for language in std::fs::read_dir("templates/mail").unwrap().map(|dir| dir.unwrap().path()).filter(|dir| !dir.ends_with("en")) {
+            // A mail a language does not have falls back to the next one; only those it has are compared.
+            for mail in std::fs::read_dir(&language).unwrap().map(|file| file.unwrap().path()) {
+                let english = std::path::Path::new("templates/mail/en").join(mail.file_name().unwrap());
+                assert_eq!(values(&mail), values(&english), "{}", mail.display());
+                compared += 1;
+            }
+        }
+        assert!(compared > 10, "the mail templates were not found");
+    }
+
     #[test]
     fn translates_with_fallback_and_arguments() {
         assert_eq!(t("de", "Invoices"), "Rechnungen");
@@ -185,6 +231,19 @@ mod tests {
         assert_eq!((money("de-du", 1234), date("de-du", "2027-01-30")), ("12,34 €".into(), "30.01.2027".into()));
         assert_eq!(tf("en", "{} of {}", &["1", "2"]), "1 of 2");
         assert_eq!(tf("en", "{} of {}", &["1"]), "1 of {}");
+    }
+
+    /// A mail without an informal version falls back to the formal one, which is right only
+    /// while that text addresses nobody as "Sie".
+    #[test]
+    fn formal_mails_have_an_informal_version() {
+        for entry in std::fs::read_dir("templates/mail/de").unwrap().flatten() {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            // shortcut: a sentence that starts with "Sie" for a thing counts as formal too; reword it or add the file.
+            let formal = text.split(|c: char| !c.is_alphabetic()).any(|word| word == "Sie" || word == "Ihnen" || word.starts_with("Ihr"));
+            let informal = std::path::Path::new("templates/mail/de-du").join(entry.file_name());
+            assert!(!formal || informal.exists(), "{} says Sie, but {} is missing", entry.path().display(), informal.display());
+        }
     }
 
     #[test]
@@ -233,14 +292,14 @@ mod tests {
             }
         }
         // Looked up by value at runtime: statuses and billing cycles (the `label` filter).
-        for dynamic in ["pending", "active", "suspended", "cancelled", "unpaid", "paid", "open", "answered", "closed", "once", "monthly", "quarterly", "half-yearly", "yearly"] {
+        for dynamic in ["pending", "active", "suspended", "cancelled", "unpaid", "past due", "paid", "open", "answered", "closed", "once", "monthly", "quarterly", "half-yearly", "yearly"] {
             used.insert(dynamic.to_owned());
         }
         // Keys of the data our own agent returns; shown translated on the service page.
-        let csv_head = ["Number", "Date", "Net", "VAT rate %", "VAT", "Gross", "Paid on", "Cancels"];
+        let csv_head = ["Number", "Date", "Net", "VAT rate %", "VAT", "Gross", "Paid on", "Cancels", "Country"];
         for dynamic in ["Disk usage", "Measure disk usage", "User", "Password", "Web directory", "Database", "Database user", "Database password", "Database host", "Additional domains", "Add a domain", "Remove a domain", "New database password", "Create backup", "Restore backup", "Backup file", "Backups", "Disk space", "Set scheduled task", "Remove scheduled task", "Scheduled task",
     "Add a mailbox", "New mailbox password", "Remove a mailbox with its mail, or a forwarding address", "Add a forwarding address", "Address (*@example.org for all others) and where its mail goes, e.g. info@example.org kim@example.com", "Address, e.g. info@example.org", "Address", "Mail server (user name: the address)",
-    "Schedule and command, e.g. */15 * * * * php public/cron.php", "Domain", "_language"].into_iter().chain(csv_head) {
+    "Schedule and command, e.g. */15 * * * * php public/cron.php", "Domain", "More databases", "Add a database", "Remove a database with its content", "Name of a few letters and digits, e.g. shop", "_language", "SSH key", "Set SSH key for SFTP", "Remove SSH key", "Public key, e.g. ssh-ed25519 AAAA... name (replaces the one before)"].into_iter().chain(csv_head) {
             used.insert(dynamic.to_owned());
         }
 

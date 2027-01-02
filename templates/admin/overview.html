@@ -3,12 +3,16 @@
 <h1>{{ _("Overview") }}</h1>
 <div class="figures">
   <a href="/admin/invoices?status=unpaid"><strong>{{ unpaid_cents|money }}</strong>{{ _("unpaid invoices: {}", unpaid_count) }}</a>
+  {% if overdue_cents %}<a href="/admin/invoices?status=past+due"><strong>{{ overdue_cents|money }}</strong>{{ _("of it overdue") }}</a>{% endif %}
   <a href="/admin/invoices?status=paid"><strong>{{ month_cents|money }}</strong>{{ _("received this month") }}</a>
   <a href="/admin/services?status=active"><strong>{{ active_services }}</strong>{{ _("active services") }}</a>
+  <a href="/admin/services?status=active"><strong>{{ recurring_cents|money }}</strong>{{ _("per month from running services") }}</a>
   <a href="/admin/services?status=pending"><strong>{{ pending_services }}</strong>{{ _("pending services") }}</a>
   <a href="/admin/tickets?status=open"><strong>{{ open_tickets }}</strong>{{ _("open tickets") }}</a>
+  {% if untaken_tickets and untaken_tickets != open_tickets %}<a href="/admin/tickets?status=open"><strong>{{ untaken_tickets }}</strong>{{ _("open tickets nobody took") }}</a>{% endif %}
   {% if open_cancellations %}<a href="/admin/cancellations"><strong>{{ open_cancellations }}</strong>{{ _("cancellations to handle") }}</a>{% endif %}
   <a href="/admin/clients"><strong>{{ clients }}</strong>{{ _("clients") }}</a>
+  {% if debits_waiting %}<a href="/admin/sepa"><strong>{{ debits_waiting }}</strong>{{ _("direct debits to collect") }}</a>{% endif %}
   <a href="/admin/emails"><strong>{{ queued_mails }}</strong>{{ _("mails waiting to be sent") }}</a>
 </div>
 {% if setup %}
@@ -23,8 +27,14 @@
 <p class="note">{{ _("Your admin account is protected by its password alone. Whoever gets it controls every client account.") }}
   <a href="/profile">{{ _("Set up two-factor login") }}</a></p>
 {% endif %}
+{% for job, error in failing_jobs()|items %}
+<p class="note"><a href="/admin/log">{{ _("A background job fails at the moment ({}): {}", job, error) }}</a></p>
+{% endfor %}
 {% if stuck_events %}
-<p class="note">{{ _("The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.", stuck_events) }}</p>
+<p class="note"><a href="/admin/events">{{ _("The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.", stuck_events) }}</a></p>
+{% endif %}
+{% if failed_mails %}
+<p class="note"><a href="/admin/emails">{{ _("Mails that could not be sent and are no longer tried: {}. The reason is in the mail list.", failed_mails) }}</a></p>
 {% endif %}
 <form method="post" action="/admin/run">
   <p class="actions"><button class="quiet">{{ _("Run billing now") }}</button> <span class="muted">{{ _("It also runs by itself every hour.") }}</span></p>

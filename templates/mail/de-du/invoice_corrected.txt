@@ -1,0 +1,11 @@
+Teil der Rechnung {{ number }} wird erstattet
+
+Hallo,
+
+von der Rechnung {{ number }} erstatten wir {{ amount_cents|money }}{% if to_credit %} auf dein Guthaben bei uns{% endif %}. Der Grund: {{ reason }}
+
+Die Rechnungskorrektur hat die Nummer {{ document_number }}:
+
+{{ base_url }}/invoices/{{ document }}
+
+{{ site }}

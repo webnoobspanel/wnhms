@@ -18,7 +18,7 @@ fn postal(address: &str) -> Option<(String, String, String)> {
 }
 
 /// The IBAN in free text like "IBAN: DE89 3704 0044 0532 0130 00, BIC COBADEFFXXX".
-fn find_iban(text: &str) -> Option<String> {
+pub(crate) fn find_iban(text: &str) -> Option<String> {
     let words: Vec<&str> = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric())).collect();
     (0..words.len()).find_map(|start| {
         let mut joined = String::new();
@@ -185,6 +185,8 @@ pub async fn xml(app: &App, s: &Settings, invoice: &web::Invoice, lang: String) 
         _ => ("S", ""),
     };
     let paid = if invoice.paid_at.is_some() && invoice.cancels.is_none() { invoice.total_cents } else { 0 };
+    // Nothing is to be paid on a cancelled invoice (an expired order) or on a cancellation document.
+    let transfer = invoice.status != "cancelled" && web::client::asks_for_transfer(app, s, invoice).await?;
     let ctx = minijinja::context! {
         number => clean(&invoice.number),
         date => &invoice.created_at[..10],
@@ -194,7 +196,10 @@ pub async fn xml(app: &App, s: &Settings, invoice: &web::Invoice, lang: String) 
         seller => minijinja::value::Serde(seller),
         buyer => minijinja::value::Serde(buyer),
         // 58 = SEPA credit transfer, 1 = not specified (no IBAN known).
-        iban => find_iban(&raw("bank_details")).or_else(|| sepa::iban(&raw("sepa_iban"))),
+        // Also 1 when a direct debit, a saved card or credit pays it: software that follows a 58 transfers the amount a second time.
+        // Where the money goes is never history: an open invoice names today's account, also
+        // when its parties were frozen early (reverse charge), as its page and PDF do.
+        iban => (if invoice.status == "unpaid" { find_iban(&s["bank_details"]).or_else(|| sepa::iban(&s["sepa_iban"])) } else { find_iban(&raw("bank_details")).or_else(|| sepa::iban(&raw("sepa_iban"))) }).filter(|_| transfer),
         category,
         reason,
         percent => format!("{}", invoice.tax_rate_bp as f64 / 100.0),

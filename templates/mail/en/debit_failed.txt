@@ -1,0 +1,9 @@
+Direct debit failed: invoice {{ number }}
+
+Hello,
+
+we could not collect invoice {{ number }} for {{ total_cents|money }} from your account: the bank returned the direct debit. Please pay the invoice another way by {{ due_date|date }}.
+
+{{ base_url }}/invoices/{{ id }}
+
+{{ site }}

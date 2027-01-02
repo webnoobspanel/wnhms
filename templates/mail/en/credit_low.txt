@@ -1,0 +1,9 @@
+Your credit is running low
+
+Hello,
+
+your credit is down to {{ credit_cents|money }}. Your services are paid from it; when it no longer covers an invoice, {% if prepaid_only %}that invoice stays open until you top up{% else %}you get that invoice to pay in the usual way{% endif %}.
+
+{{ base_url }}/dashboard
+
+{{ site }}

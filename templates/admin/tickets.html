@@ -3,15 +3,16 @@
 {% block admin %}
 <h1>{{ _("Tickets") }}</h1>
 {{ status_filter(list, ["open", "answered", "closed"]) }}
+{% if mine %}<p>{{ _("Taken by me:") }} {% for id, subject in mine %}<a href="/tickets/{{ id }}">#{{ id }} {{ subject }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
 <table>
-  <tr><th>{{ _("Ticket") }}</th><th>{{ _("Client") }}</th><th>{{ _("Status") }}</th></tr>
+  <tr><th>{{ _("Ticket") }}</th><th>{{ _("Client") }}</th><th>{{ _("Status") }}</th><th>{{ _("Who handles it") }}</th></tr>
   {% for t in list.rows %}
   <tr>
     <td><a href="/tickets/{{ t.id }}">#{{ t.id }} {{ t.subject }}</a></td>
-    <td><a href="/admin/clients/{{ t.user_id }}">{{ t.email }}</a></td><td>{{ st(t.status) }}</td>
+    <td><a href="/admin/clients/{{ t.user_id }}">{{ t.email }}</a></td><td>{{ st(t.status) }}</td><td>{{ handlers[t.id|string] }}</td>
   </tr>
   {% else %}
-  <tr><td colspan="3">{{ _("No tickets.") }}</td></tr>
+  <tr><td colspan="4">{{ _("No tickets.") }}</td></tr>
   {% endfor %}
 </table>
 {{ pager(list, "/admin/tickets") }}

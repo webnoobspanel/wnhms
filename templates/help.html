@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block main %}
+{% if article %}
+<p><a href="/help">{{ _("All help articles") }}</a></p>
+<article class="paper">
+  <h1>{{ article[0] }}</h1>
+  <p class="pre">{{ article[1] }}</p>
+  <p class="muted">{{ _("Last changed on {}", article[2][:10]|date) }}</p>
+</article>
+{% else %}
+<h1>{{ _("Help") }}</h1>
+<form method="get" class="filter">
+  <label>{{ _("Search") }} <input type="search" name="q" value="{{ q }}"></label>
+  <button>{{ _("Search") }}</button>
+</form>
+<ul>
+  {% for id, title in articles %}<li><a href="/help/{{ id }}">{{ title }}</a></li>
+  {% else %}<li>{{ _("No article found.") }}</li>{% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

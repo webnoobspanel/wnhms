@@ -1,0 +1,9 @@
+Aufladung {{ number }} wurde storniert
+
+Guten Tag,
+
+die Guthabenaufladung {{ number }} wurde storniert{% if refund %}, das Guthaben wird zurückgenommen und Ihre Zahlung erstatten wir zurück{% else %}, es ist nichts mehr zu zahlen{% endif %}. Der Beleg dazu hat die Nummer {{ document_number }}:
+
+{{ base_url }}/invoices/{{ document }}
+
+{{ site }}

@@ -5,7 +5,7 @@
   <tr><th>{{ _("Name") }}</th><th>{{ _("Billing cycle") }}</th><th>{{ _("Module") }}</th><th>{{ _("In the shop") }}</th><th class="num">{{ _("Price") }}</th></tr>
   {% for p in products %}
   <tr>
-    <td><a href="/admin/products/{{ p.id }}">{{ p.name }}</a></td><td>{{ p.cycle|label }}</td><td>{{ p.module }}</td>
+    <td><a href="/admin/products/{{ p.id }}">{{ p.name }}</a></td><td>{{ p.cycle|label }}</td><td>{{ p.module }}{% if p.module == "manual" %} ({{ _("set up by hand") }}){% endif %}</td>
     <td>{{ _("yes") if p.active else _("no") }}</td><td class="num">{{ p.price_cents|money }}</td>
   </tr>
   {% else %}

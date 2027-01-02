@@ -17,7 +17,7 @@
     {% if not done.withdrawal %}<tr><th scope="row">{{ _("Cancel as of") }}</th><td>{{ done.wanted|date if done.wanted else _("the earliest possible date") }}</td></tr>{% endif %}
   </table>
 </div>
-<p class="muted noprint">{{ _("We have also sent this confirmation to your email address. You can print this page or save it as a PDF.") }}</p>
+<p class="muted noprint">{{ _("You can print this page or save it as a PDF. A confirmation by email is on its way as well, unless several have gone to this address in the last hour.") }}</p>
 {% else %}
 {% if withdrawal %}
 <h1>{{ _("Withdraw from a contract") }}</h1>

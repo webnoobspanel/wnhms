@@ -11,8 +11,10 @@
   <tr><th scope="row">{{ _(key) }}</th><td>{{ value }}</td></tr>
   {% endfor %}
 </table>
+{% if service.status == "suspended" and not user.is_admin %}<p class="note">{{ _("Suspended: if an invoice is overdue, paying it switches the service on again by itself; for anything else, please open a ticket.") }}</p>{% endif %}
+{% if service.status == "pending" and not user.is_admin %}<p class="note">{{ _("Not started yet: the service starts once its invoice is paid. If it is paid already, we are setting it up and write to you when it is ready.") }}</p>{% endif %}
 
-{% if service.status == "active" and has_password %}
+{% if service.status == "active" and has_password and module != "manual" %}
 <form method="post" action="/services/{{ service.id }}/password"><p class="actions"><button class="quiet">{{ _("Generate a new password") }}</button>
   <span class="muted">{{ _("The current password stops working.") }}</span></p></form>
 {% endif %}
@@ -20,7 +22,7 @@
 {% if service.status == "active" %}
 {% for name, label, ask in actions %}
 <form class="stack" method="post" action="/services/{{ service.id }}/action/{{ name }}">
-  {% if ask %}<label>{{ _(ask) }} <input name="input" required maxlength="253"></label>{% endif %}
+  {% if ask %}<label>{{ _(ask) }} <input name="input" required maxlength="2000"></label>{% endif %}
   <button class="quiet">{{ _(label) }}</button>
 </form>
 {% endfor %}
@@ -30,7 +32,7 @@
 <h2>{{ _("Change plan") }}</h2>
 <form class="stack" method="post" action="/services/{{ service.id }}/plan">
   <label>{{ _("New plan") }}
-    <select name="product_id">{% for id, name, price in plans %}<option value="{{ id }}">{{ name }} ({{ price|money }})</option>{% endfor %}</select>
+    <select name="product_id" required><option value="" disabled selected>{{ _("Please choose") }}</option>{% for id, name, price in plans %}<option value="{{ id }}">{{ name }} ({{ price|money }})</option>{% endfor %}</select>
   </label>
   <button class="quiet">{{ _("Change plan") }}</button>
 </form>
@@ -39,11 +41,25 @@
 
 {% if service.next_due and service.status in ["active", "suspended"] %}
   {% if service.cancel_at_period_end %}
-  <p>{{ _("Cancelled to {}. The service keeps running until then.", service.next_due|date) }}</p>
-  <form method="post" action="/services/{{ service.id }}/cancel"><p class="actions"><button>{{ _("Withdraw cancellation") }}</button></p></form>
+  <p>{{ _("Cancelled to {}. The service keeps running until then.", service.next_due|date) if service.status == "active" else _("Cancelled to {}.", service.next_due|date) }}</p>
+  <form method="post" action="/services/{{ service.id }}/cancel"><input type="hidden" name="withdraw" value="1"><p class="actions"><button>{{ _("Withdraw cancellation") }}</button></p></form>
+  {% elif collecting %}
+  <p class="muted">{{ _("The next term is already being collected by direct debit. Once that has gone through, you can cancel to the end of that term.") }}</p>
+  {% elif term_begun %}
+  <p class="muted">{{ _("The current term has begun and its invoice is still open. Once it is paid, you can cancel to the end of this term.") }}</p>
   {% else %}
   <form method="post" action="/services/{{ service.id }}/cancel"><p class="actions"><button class="danger">{{ _("Cancel to {}", service.next_due|date) }}</button></p></form>
   {% endif %}
+{% endif %}
+
+{% if billed %}
+<h2>{{ _("Invoices for this service") }}</h2>
+<table>
+  <tr><th>{{ _("No.") }}</th><th>{{ _("Status") }}</th><th>{{ _("Due") }}</th><th class="num">{{ _("Amount") }}</th></tr>
+  {% for id, number, status, due, total in billed %}
+  <tr><td><a href="/invoices/{{ id }}">{{ number }}</a></td><td>{{ st(status) }}</td><td>{{ due|date }}</td><td class="num">{{ total|money }}</td></tr>
+  {% endfor %}
+</table>
 {% endif %}
 
 {% if user.is_admin %}
@@ -56,12 +72,25 @@
   {% endif %}
 {% endfor %}
 </div>
+{% if module == "manual" %}
+<form class="stack" method="post" action="/admin/services/{{ service.id }}/access">
+  <label>{{ _("Access details for the client, one per line, like User: kim") }}
+    <textarea name="access" rows="4" maxlength="2000">{% for key, value in data %}{{ key }}: {{ value }}
+{% endfor %}</textarea></label>
+  <button class="quiet">{{ _("Save access details") }}</button>
+</form>
+{% endif %}
 {% if service.status in ["active", "suspended"] %}
 <form class="stack" method="post" action="/admin/services/{{ service.id }}/billing">
   <label>{{ _("Price in € (gross)") }} <input name="price" value="{{ price_plain }}" required inputmode="decimal"></label>
   {% if service.next_due %}<label>{{ _("Next due date") }} <input type="date" name="next_due" value="{{ service.next_due }}" required></label>{% endif %}
   <button class="quiet">{{ _("Save price and due date") }}</button>
   <p class="muted">{{ _("Applies from the next renewal. A plan change sets the price back to the list price.") }}</p>
+</form>
+<form class="stack" method="post" action="/admin/services/{{ service.id }}/grace">
+  <label>{{ _("Do not suspend for an unpaid invoice until (empty = as usual)") }} <input type="date" name="until" value="{{ grace_until }}"></label>
+  <button class="quiet">{{ _("Save the wait") }}</button>
+  <p class="muted">{{ _("For a client who has promised to pay. Reminders still go out. A service that is suspended already stays so until you unsuspend it.") }}</p>
 </form>
 {% endif %}
 <form class="stack" method="post" action="/admin/services/{{ service.id }}/module">

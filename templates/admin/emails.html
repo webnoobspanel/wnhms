@@ -1,9 +1,14 @@
 {% extends "admin/base.html" %}
 {% block admin %}
 <h1>{{ _("Emails") }}</h1>
+<form class="actions" method="get" action="/admin/emails">
+  <input type="search" name="q" value="{{ search }}" aria-label="{{ _("Recipient or subject") }}" placeholder="{{ _("Recipient or subject") }}">
+  <button class="quiet">{{ _("Search") }}</button>
+</form>
 <p class="muted">{{ _("The latest 100. After 5 failed attempts a mail is no longer sent.") }}</p>
+<form method="post" action="/admin/emails/retry"><p class="actions"><button class="quiet">{{ _("Try the failed mails again") }}</button></p></form>
 <table>
-  <tr><th>{{ _("To") }}</th><th>{{ _("Subject") }}</th><th>{{ _("Created") }}</th><th>{{ _("Sent") }}</th><th>{{ _("Error") }}</th></tr>
+  <tr><th>{{ _("To") }}</th><th>{{ _("Subject") }}</th><th>{{ _("Created") }} (UTC)</th><th>{{ _("Sent") }} (UTC)</th><th>{{ _("Error") }}</th></tr>
   {% for to, subject, created_at, sent_at, attempts, last_error in emails %}
   <tr>
     <td>{{ to }}</td><td>{{ subject }}</td><td>{{ created_at|date }}</td>

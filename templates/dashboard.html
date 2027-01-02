@@ -1,8 +1,22 @@
 {% extends "base.html" %}
-{% from "_macros.html" import st, pager %}
+{% from "_macros.html" import st, invoice_st, pager %}
 {% block main %}
 <h1>{{ _("Client area") }}</h1>
-{% if credit_cents %}<p>{{ _("Your credit: {}", credit_cents|money) }}</p>{% endif %}
+{% if credits %}
+<details>
+  <summary>{{ _("Your credit: {}", credit_cents|money) }}</summary>
+  <table>
+    {% for amount, note, at in credits %}<tr><td>{{ at[:10]|date }}</td><td>{{ note }}</td><td class="num">{{ amount|money }}</td></tr>{% endfor %}
+  </table>
+</details>
+{% elif topup_min %}<p>{{ _("Your credit: {}", credit_cents|money) }}</p>
+{% endif %}
+{% if topup_min %}
+<form method="post" action="/credit/topup">
+  <p class="actions"><label>{{ _("Top up credit, at least {}", topup_min|money) }} <input name="amount" inputmode="decimal" required size="8"></label> <button class="quiet">{{ _("Top up") }}</button></p>
+  <p class="muted">{% if prepaid_only %}{{ _("Credit pays your invoices and renewals by itself for as long as it lasts.") }}{% else %}{{ _("New renewals are paid from your credit for as long as it lasts. An invoice that is already open you pay with it on the invoice's page.") }}{% endif %}</p>
+</form>
+{% endif %}
 {% if news %}<p class="note">{{ _("News") }}: <a href="/news">{{ news }}</a></p>{% endif %}
 {% if must_verify %}
 <form class="note" method="post" action="/verify">
@@ -10,6 +24,7 @@
   <p class="actions"><button class="quiet">{{ _("Send the mail again") }}</button></p>
 </form>
 {% endif %}
+{% if address_missing %}<p class="note">{{ _("Your invoices have no postal address yet.") }} <a href="/profile">{{ _("Profile") }}</a></p>{% endif %}
 
 <h2>{{ _("Services") }}</h2>
 <table>
@@ -26,10 +41,11 @@
 </table>
 
 <h2>{{ _("Invoices") }}</h2>
+{% if unpaid_cents %}<p>{{ _("Unpaid in total: {}", unpaid_cents|money) }}</p>{% endif %}
 <table>
   <tr><th>{{ _("No.") }}</th><th>{{ _("Status") }}</th><th>{{ _("Due") }}</th><th class="num">{{ _("Amount") }}</th></tr>
   {% for v in invoices.rows %}
-  <tr><td><a href="/invoices/{{ v.id }}">{{ v.number }}</a></td><td>{{ st(v.status) }}</td><td>{{ v.due_date|date }}</td><td class="num">{{ v.total_cents|money }}</td></tr>
+  <tr><td><a href="/invoices/{{ v.id }}">{{ v.number }}</a></td><td>{{ invoice_st(v) }}</td><td>{{ v.due_date|date }}</td><td class="num">{{ v.total_cents|money }}</td></tr>
   {% else %}
   {% if more.page == 1 %}<tr><td colspan="4">{{ _("No invoices.") }}</td></tr>{% endif %}
   {% endfor %}
@@ -45,8 +61,9 @@
 {% endif %}
 {{ pager(more, "/dashboard") }}
 <h3>{{ _("New ticket") }}</h3>
+{% if has_help %}<p class="muted">{{ _("Many questions are answered in the") }} <a href="/help">{{ _("help articles") }}</a>.</p>{% endif %}
 <form class="stack" method="post" action="/tickets">
-  <label>{{ _("Subject") }} <input name="subject" required></label>
+  <label>{{ _("Subject") }} <input name="subject" required maxlength="150"></label>
   <label>{{ _("Message") }} <textarea name="body" rows="5" required></textarea></label>
   <button>{{ _("Open ticket") }}</button>
 </form>

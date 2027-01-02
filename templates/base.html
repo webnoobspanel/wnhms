@@ -12,6 +12,7 @@
   <a class="brand" href="/">{{ site }}</a>
   <a href="/">{{ _("Shop") }}</a>
   {% if has_news %}<a href="/news">{{ _("News") }}</a>{% endif %}
+  {% if has_help %}<a href="/help">{{ _("Help") }}</a>{% endif %}
   {% if user %}
     {% if cart_count %}<a href="/cart">{{ _("Cart ({})", cart_count) }}</a>{% endif %}
     <a href="/dashboard">{{ _("Client area") }}</a>
@@ -34,9 +35,11 @@
     <a href="/admin/sepa">{{ _("Direct debits") }}</a>
     <a href="/admin/cancellations">{{ _("Cancellations") }}</a>
     <a href="/admin/news">{{ _("News") }}</a>
+    <a href="/admin/help">{{ _("Help") }}</a>
     <a href="/admin/emails">{{ _("Emails") }}</a>
     <a href="/admin/log">{{ _("Activity log") }}</a>
     <a href="/admin/api">{{ _("API tokens") }}</a>
+    <a href="/admin/events">{{ _("Webhook events") }}</a>
     <a href="/admin/settings">{{ _("Settings") }}</a>
     {% endif %}
   {% else %}

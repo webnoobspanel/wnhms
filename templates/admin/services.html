@@ -3,6 +3,7 @@
 {% block admin %}
 <h1>{{ _("Services") }}</h1>
 {{ status_filter(list, ["pending", "active", "suspended", "cancelled"]) }}
+{% if user.is_admin %}<p><a href="/admin/services.csv">{{ _("Download the running services (CSV)") }}</a></p>{% endif %}
 <table>
   <tr><th>{{ _("No.") }}</th><th>{{ _("Client") }}</th><th>{{ _("Product") }}</th><th>{{ _("Status") }}</th><th>{{ _("Due") }}</th><th class="num">{{ _("Price") }}</th></tr>
   {% for s in list.rows %}

@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block main %}
 <h1>{{ _("Profile") }}</h1>
+{#- Admins are never held up for an unconfirmed address, so they are not asked either. -#}
+{% if pending_email %}<form method="post" action="/profile/email/keep"><p class="note">{{ _("Your change of address to {} waits for its confirmation: open the link in the mail we sent there.", pending_email) }} <button class="quiet">{{ _("Keep my current address") }}</button></p></form>
+{% elif user.unconfirmed and not user.is_admin %}<form method="post" action="/profile/confirm"><p class="note">{{ _("Your email address is not confirmed yet. The link is in our welcome mail.") }} <button class="quiet">{{ _("Send the link again") }}</button></p></form>{% endif %}
 {% if message %}<p class="note" role="alert">{{ message }}</p>{% endif %}
 <form class="stack" method="post" action="/profile">
   <label>{{ _("Name") }} <input name="name" value="{{ user.name }}" required autocomplete="name"></label>
@@ -9,6 +12,7 @@
   <label>{{ _("VAT ID (businesses, optional)") }} <input name="vat_id" value="{{ vat_id }}"></label>
   <label>{{ _("Reference on e-invoices (optional; public authorities: the Leitweg-ID)") }} <input name="buyer_reference" value="{{ buyer_reference }}" maxlength="100"></label>
   <label>{{ _("Country as a two-letter code such as AT (empty: the same country as ours)") }} <input name="country" value="{{ country }}" maxlength="2" pattern="[A-Za-z]{2}" autocomplete="country"></label>
+  <label>{{ _("Second address for invoices, e.g. your bookkeeping (optional; gets the invoice mails with the PDF as well)") }} <input type="email" name="invoice_email" value="{{ invoice_email }}" maxlength="200"></label>
   <button>{{ _("Save") }}</button>
 </form>
 
@@ -32,7 +36,8 @@
 
 {% if saved_method %}
 <h2>{{ _("Saved payment method") }}</h2>
-<p>{{ _("Your invoices are charged to the payment method you last paid with, on their due date.") }}</p>
+{# Only where the billing run does charge it: not in prepaid-only mode, not while a mandate collects. #}
+{% if not prepaid_only and not (sepa.enabled and sepa.mandate) %}<p>{{ _("Your invoices are charged to the payment method you last paid with, on their due date.") }}</p>{% endif %}
 <form method="post" action="/profile/payment-method/remove"><p class="actions"><button class="quiet">{{ _("Remove payment method") }}</button></p></form>
 {% endif %}
 
@@ -64,6 +69,7 @@
 <p><code>{{ pending }}</code></p>
 <form class="stack" method="post" action="/profile/2fa/confirm">
   <label>{{ _("Code from the app") }} <input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+  <label>{{ _("Current password") }} <input type="password" name="current" required autocomplete="current-password"></label>
   <button>{{ _("Switch on two-factor login") }}</button>
 </form>
 {% else %}
@@ -71,10 +77,16 @@
 <form method="post" action="/profile/2fa/start"><p class="actions"><button class="quiet">{{ _("Set up two-factor login") }}</button></p></form>
 {% endif %}
 
+<h2>{{ _("Sign out everywhere") }}</h2>
+<p>{{ _("Phone lost, or still logged in on someone else's computer? This ends your login on every device and browser, this one included.") }}</p>
+<form method="post" action="/logout/everywhere"><p class="actions"><button class="quiet">{{ _("Sign out on all devices") }}</button></p></form>
+
+{% if not user.is_admin and not user.is_support %}
 <h2>{{ _("Close account") }}</h2>
 <p>{{ _("Deletes your account and your personal data for good. Invoices are kept for as long as the law requires. This works once nothing is running, unpaid or left as credit.") }}</p>
 <form class="stack" method="post" action="/profile/close">
   <label>{{ _("Current password") }} <input type="password" name="current" required autocomplete="current-password"></label>
   <button class="danger">{{ _("Close my account for good") }}</button>
 </form>
+{% endif %}
 {% endblock %}

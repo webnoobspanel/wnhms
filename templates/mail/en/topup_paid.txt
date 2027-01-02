@@ -1,0 +1,9 @@
+Your credit was topped up
+
+Hello,
+
+thank you, your payment for top-up {{ number }} has arrived and is now credit.
+
+Your credit: {{ base_url }}/dashboard
+
+{{ site }}

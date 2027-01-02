@@ -11,9 +11,9 @@
 {% endif %}
 <table>
   <tr><th>{{ _("Name") }}</th><th>{{ _("Made by") }}</th><th>{{ _("Created") }}</th><th>{{ _("Last used") }}</th><th></th></tr>
-  {% for id, name, owner, created_at, last_used_at in tokens %}
+  {% for id, name, owner, created_at, last_used_at, read_only in tokens %}
   <tr>
-    <td>{{ name }}</td><td>{{ owner }}</td><td>{{ created_at|date }}</td><td>{{ last_used_at|date if last_used_at else _("never") }}</td>
+    <td>{{ name }}{% if read_only %} <span class="muted">({{ _("reads only") }})</span>{% endif %}</td><td>{{ owner }}</td><td>{{ created_at|date }}</td><td>{{ last_used_at|date if last_used_at else _("never") }}</td>
     <td><form class="inline" method="post" action="/admin/api/{{ id }}/delete"><button class="danger">{{ _("Delete") }}</button></form></td>
   </tr>
   {% else %}
@@ -23,6 +23,7 @@
 <h2>{{ _("New token") }}</h2>
 <form class="stack" method="post">
   <label>{{ _("What is it for?") }} <input name="name" required></label>
+  <label class="check"><input type="checkbox" name="read_only" value="1"> {{ _("May only read (for monitoring and statistics)") }}</label>
   <button>{{ _("Create token") }}</button>
 </form>
 {% endblock %}

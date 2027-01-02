@@ -4,7 +4,7 @@
 FROM rust:1-bookworm
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nginx php-fpm php-mysql mariadb-server curl openssl procps quota cron \
-    postfix dovecot-imapd dovecot-lmtpd ssl-cert \
+    postfix dovecot-imapd dovecot-lmtpd ssl-cert openssh-server openssh-client \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./

@@ -131,6 +131,9 @@ fn mac(secret: &str, t: &str, body: &[u8]) -> Hmac<Sha256> {
     mac
 }
 
+/// How many `v1=` values of one header are looked at. Two are in use while a secret is rotated.
+const MAX_SIGNATURES: usize = 8;
+
 /// The header value for a request sent at unix time `t`.
 pub fn sign(secret: &str, t: i64, body: &[u8]) -> String {
     format!("t={t},v1={}", hex(&mac(secret, &t.to_string(), body).finalize().into_bytes()))
@@ -141,17 +144,35 @@ pub fn sign(secret: &str, t: i64, body: &[u8]) -> String {
 pub fn signature_ok(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
     let fields = || header.split(',').filter_map(|f| f.split_once('='));
     let Some(t) = fields().find(|(k, _)| *k == "t").map(|(_, v)| v) else { return false };
-    if secret.is_empty() || t.parse::<i64>().map_or(true, |t| (now - t).abs() > MAX_SKEW_SECS) {
+    if secret.is_empty() || t.parse::<i64>().map_or(true, |t| now.abs_diff(t) > MAX_SKEW_SECS as u64) {
         return false;
     }
+    // Hashed once, whatever the header holds: the header is the sender's, and thousands of `v1=`
+    // fields each hashing a large body again would keep the receiver busy for minutes, unsigned.
+    let mac = mac(secret, t, body);
     fields()
         .filter(|(k, _)| *k == "v1")
-        .any(|(_, sig)| unhex(sig).is_some_and(|sig| mac(secret, t, body).verify_slice(&sig).is_ok()))
+        .take(MAX_SIGNATURES)
+        .any(|(_, sig)| unhex(sig).is_some_and(|sig| mac.clone().verify_slice(&sig).is_ok()))
 }
 
 pub fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
+
+/// A failure worded for the client ("This domain is already in use"). A module answers it with
+/// status 400 and the text as body. Any other failure is for the team: its text may hold command
+/// lines, paths and other sites' names, so the client gets a neutral sentence instead.
+#[derive(Debug)]
+pub struct ForClient(pub String);
+
+impl std::fmt::Display for ForClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ForClient {}
 
 #[cfg(test)]
 mod tests {
@@ -163,11 +184,20 @@ mod tests {
         let good = sign("whsec", 1000, body);
         assert!(signature_ok("whsec", &good, body, 1100));
         assert!(!signature_ok("whsec", &good, body, 2000), "too old");
+        // A time from the far end of the number range is refused like any other wrong one, without an overflow.
+        assert!(!signature_ok("whsec", "t=-9223372036854775808,v1=00", body, 1100) && !signature_ok("whsec", "t=9223372036854775807,v1=00", body, -5));
         assert!(!signature_ok("other", &good, body, 1100), "wrong secret");
         assert!(!signature_ok("whsec", &good, b"{}", 1100), "tampered body");
         assert!(!signature_ok("", &sign("", 1000, body), body, 1000), "unconfigured secret");
         assert!(!signature_ok("whsec", "garbage", body, 1000));
         assert!(!signature_ok("whsec", "t=1000,v1=zz", body, 1000));
+        // A second signature (secret rotation) still counts; a header stuffed with fields costs one hash.
+        assert!(signature_ok("whsec", &good.replace(",v1=", ",v1=00,v1="), body, 1100));
+        let big = vec![b'x'; 2_000_000];
+        let stuffed = format!("t=1000{}", ",v1=".repeat(100_000));
+        let started = std::time::Instant::now();
+        assert!(!signature_ok("whsec", &stuffed, &big, 1000));
+        assert!(started.elapsed().as_secs() < 5, "hashed the body once per field");
     }
 
     #[test]

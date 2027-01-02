@@ -57,7 +57,7 @@ body { margin: 0; display: grid; grid-template-columns: 15rem minmax(0, 1fr); mi
 .rail .who { font-size: .85rem; color: #9aa1c9; padding: 0 .65rem .5rem; overflow-wrap: anywhere; }
 
 /* ---- content ---- */
-main { padding: 2rem clamp(1rem, 4vw, 3rem) 4rem; max-width: 68rem; width: 100%; min-width: 0; }
+main { padding: 2rem clamp(1rem, 4vw, 3rem) 4rem; max-width: 68rem; width: 100%; min-width: 0; overflow-wrap: break-word; }
 h1, h2, h3 { font-family: "Bricolage", system-ui, sans-serif; font-stretch: 85%; color: var(--ink); line-height: 1.15; }
 h1 { font-size: 2.25rem; font-weight: 700; margin: 0 0 1.25rem; }
 h2 { font-size: 1.4rem; font-weight: 650; margin: 2.5rem 0 .75rem; }
@@ -69,6 +69,10 @@ a:hover { color: var(--ink); }
 .muted { color: var(--quiet); }
 .error { color: var(--stop); font-weight: 600; }
 .pre, pre { white-space: pre-wrap; font: inherit; margin: 0; }
+/* A word without a place to break (a web address) is cut inside its cell instead of widening the table. */
+td { max-width: 30rem; }
+/* An invoice number stays in one piece: a narrow table would break it at its dash. */
+td a[href^="/invoices/"] { white-space: nowrap; }
 
 /* ---- tables: a ledger on a white panel ---- */
 table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -76,6 +80,8 @@ th, td { text-align: left; padding: .6rem .9rem; border-bottom: 1px solid var(--
 tr:last-child > * { border-bottom: 0; }
 tr:first-child > th:not([scope]) { font-size: .85rem; font-weight: 600; color: var(--quiet); background: #f6f8fc; }
 th[scope="row"] { font-weight: 600; white-space: nowrap; width: 15rem; }
+/* On a phone the row heading is as wide as its text, so what stands beside it keeps room. */
+@media (max-width: 40rem) { th[scope="row"] { width: auto; } }
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 tbody tr:hover td { background: #fafbfe; }
 
@@ -117,6 +123,7 @@ form.filter label { flex: 1; font-size: .85rem; color: var(--quiet); display: gr
 .figures strong { display: block; font: 700 1.75rem/1.2 "Bricolage", system-ui, sans-serif; font-stretch: 85%; color: var(--ink); font-variant-numeric: tabular-nums; }
 .msg { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--off); border-radius: var(--radius); padding: .75rem 1rem; margin: .75rem 0; white-space: pre-wrap; max-width: 46rem; }
 .msg.staff { border-left-color: var(--ink); }
+.msg.internal { border-style: dashed; background: transparent; }
 .msg header { font-size: .85rem; color: var(--quiet); margin-bottom: .35rem; white-space: normal; }
 .msg header strong { color: var(--text); }
 .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-bottom: 1.5rem; }
@@ -142,6 +149,8 @@ form.stack + form.stack, table + form.stack { margin-top: 1rem; }
   h1 { font-size: 1.75rem; }
   .parties { grid-template-columns: 1fr; gap: 1rem; }
   table { display: block; overflow-x: auto; }
+  /* The rows still fill the panel, or their lines would end where the text does. */
+  table > tbody { display: table; width: 100%; }
 }
 
 @media print {

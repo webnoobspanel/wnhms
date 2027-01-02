@@ -3,16 +3,17 @@
 <h1>{{ _("Promo codes") }}</h1>
 <p>{{ _("A code takes a percentage off the first invoice of an order (price and setup fee). Renewals cost the normal price.") }}</p>
 <table>
-  <tr><th>{{ _("Code") }}</th><th class="num">{{ _("Discount") }}</th><th class="num">{{ _("Used") }}</th><th>{{ _("Status") }}</th><th></th></tr>
-  {% for code, percent, uses, max_uses, active in promos %}
+  <tr><th>{{ _("Code") }}</th><th class="num">{{ _("Discount") }}</th><th class="num">{{ _("Used") }}</th><th>{{ _("Ends on") }}</th><th>{{ _("Status") }}</th><th></th></tr>
+  {% for code, percent, uses, max_uses, active, valid_until, over in promos %}
   <tr>
     <th scope="row">{{ code }}</th><td class="num">{{ percent }} %</td>
     <td class="num">{{ uses }}{% if max_uses %} / {{ max_uses }}{% endif %}</td>
-    <td>{{ _("on") if active else _("off") }}</td>
-    <td><form class="inline" method="post" action="/admin/promos/{{ code }}/toggle"><button class="quiet">{{ _("Switch off") if active else _("Switch on") }}</button></form></td>
+    <td>{{ valid_until|date }}</td>
+    <td>{{ _("over") if over else (_("on") if active else _("off")) }}</td>
+    <td><form class="inline" method="post" action="/admin/promos/{{ code }}/toggle">{% if not active %}<input type="hidden" name="on" value="1">{% endif %}<button class="quiet">{{ _("Switch off") if active else _("Switch on") }}</button></form></td>
   </tr>
   {% else %}
-  <tr><td colspan="5">{{ _("No promo codes yet.") }}</td></tr>
+  <tr><td colspan="6">{{ _("No promo codes yet.") }}</td></tr>
   {% endfor %}
 </table>
 <h2>{{ _("New promo code") }}</h2>
@@ -20,6 +21,7 @@
   <label>{{ _("Code") }} <input name="code" required pattern="[A-Za-z0-9-]+"></label>
   <label>{{ _("Discount in percent") }} <input name="percent" required type="number" min="1" max="100"></label>
   <label>{{ _("How often it can be used (empty = no limit)") }} <input name="max_uses" type="number" min="0"></label>
+  <label>{{ _("Ends on (the last day it is taken; empty = no end)") }} <input name="valid_until" type="date"></label>
   <button>{{ _("Create promo code") }}</button>
 </form>
 {% endblock %}

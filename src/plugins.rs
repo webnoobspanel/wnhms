@@ -88,6 +88,11 @@ pub trait Gateway: Send + Sync {
     async fn refund(&self, _settings: &Settings, _reference: &str, _invoice_id: i64) -> Result<bool> {
         Ok(false)
     }
+    /// Sends part of a payment back. `key` names this refund: a repeated call with it is harmless.
+    /// `Ok(false)`: this gateway cannot, the admin has to do it by hand.
+    async fn refund_part(&self, _settings: &Settings, _reference: &str, _key: &str, _cents: i64) -> Result<bool> {
+        Ok(false)
+    }
     /// Deletes what the gateway saved under this reference.
     async fn forget(&self, _settings: &Settings, _customer: &str) -> Result<()> {
         Ok(())
@@ -195,7 +200,7 @@ impl Gateway for Stripe {
             Some(customer) => form.push(("customer", customer)),
             None => form.extend([("customer_creation", "always"), ("customer_email", inv.email.as_str())]),
         }
-        let res: Value = reqwest::Client::new()
+        let res: Value = stripe_http()
             .post(format!("{}/v1/checkout/sessions", stripe_base(s)))
             .bearer_auth(&s["stripe_secret_key"])
             .form(&form)
@@ -219,15 +224,24 @@ impl Gateway for Stripe {
 
     async fn charge(&self, s: &Settings, inv: &InvoiceCtx) -> Result<Option<String>> {
         let Some(customer) = inv.customer("stripe") else { return Ok(None) };
-        let (http, base) = (reqwest::Client::new(), stripe_base(s));
+        let (http, base) = (stripe_http(), stripe_base(s));
         let methods: Value = http
-            .get(format!("{base}/v1/customers/{customer}/payment_methods?limit=1"))
+            // Cards only: they answer at once. A bank debit stays "processing" for days, and in
+            // that time the invoice would be reminded and the service suspended over money on its way.
+            // shortcut: a saved bank debit is not charged by the run, that client pays by hand; give invoices a "being charged" state when that is wanted.
+            .get(format!("{base}/v1/customers/{customer}/payment_methods?type=card&limit=1"))
             .bearer_auth(&s["stripe_secret_key"])
             .send()
             .await?
             .json()
             .await?;
-        let Some(method) = methods["data"][0]["id"].as_str() else { return Ok(None) };
+        // An error answer (key changed, rate limit, outage) has no list either; it is not "no card saved".
+        if !methods["data"].is_array() {
+            bail!("Stripe did not list the payment methods: {}", methods["error"]["message"].as_str().unwrap_or("no list in the answer"));
+        }
+        // The client was told this invoice would be charged: no card there is a charge that failed
+        // (logged, and where the run mails about failed charges, mailed), not a silent nothing.
+        let Some(method) = methods["data"][0]["id"].as_str() else { bail!("no card is saved at Stripe for this client") };
         let (total, id) = (inv.total_cents.to_string(), inv.id.to_string());
         let res: Value = http
             .post(format!("{base}/v1/payment_intents"))
@@ -257,7 +271,7 @@ impl Gateway for Stripe {
     }
 
     async fn refund(&self, s: &Settings, reference: &str, invoice_id: i64) -> Result<bool> {
-        let res: Value = reqwest::Client::new()
+        let res: Value = stripe_http()
             .post(format!("{}/v1/refunds", stripe_base(s)))
             .bearer_auth(&s["stripe_secret_key"])
             // Stripe answers a repeated request with the first result instead of refunding twice.
@@ -274,8 +288,24 @@ impl Gateway for Stripe {
         }
     }
 
+    async fn refund_part(&self, s: &Settings, reference: &str, key: &str, cents: i64) -> Result<bool> {
+        let res: Value = stripe_http()
+            .post(format!("{}/v1/refunds", stripe_base(s)))
+            .bearer_auth(&s["stripe_secret_key"])
+            .header("Idempotency-Key", format!("webnoobs-refund-{key}"))
+            .form(&[("payment_intent", reference), ("amount", &cents.to_string())])
+            .send()
+            .await?
+            .json()
+            .await?;
+        match res["status"].as_str() {
+            Some("succeeded" | "pending") => Ok(true),
+            _ => bail!("stripe: {}", res["error"]["message"].as_str().or(res["status"].as_str()).unwrap_or("refund failed")),
+        }
+    }
+
     async fn forget(&self, s: &Settings, customer: &str) -> Result<()> {
-        let res = reqwest::Client::new()
+        let res = stripe_http()
             .delete(format!("{}/v1/customers/{customer}", stripe_base(s)))
             .bearer_auth(&s["stripe_secret_key"])
             .send()
@@ -286,6 +316,12 @@ impl Gateway for Stripe {
         }
         Ok(())
     }
+}
+
+/// The billing run waits for each call: a connection Stripe accepted and never answers must not
+/// hold invoices, reminders and suspensions up until somebody restarts the server.
+fn stripe_http() -> reqwest::Client {
+    reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap_or_default()
 }
 
 /// Where Stripe's API is. `STRIPE_API_BASE` (or the setting of that name, for tests) points the
@@ -322,7 +358,9 @@ fn stripe_payment(event: &Value) -> Result<Option<Payment>> {
             .and_then(|s| s.parse().ok())
             .context("stripe: session without invoice reference")?,
         amount_cents: session["amount_total"].as_i64().context("stripe: session without amount")?,
-        customer: session["customer"].as_str().map(str::to_owned),
+        // Only what was paid at once is a card we can charge again. A bank debit that succeeded
+        // days later leaves no card behind: saving its customer would promise charges that fail.
+        customer: session["customer"].as_str().filter(|_| event["type"] == "checkout.session.completed").map(str::to_owned),
         reference: session["payment_intent"].as_str().map(str::to_owned),
     }))
 }
@@ -340,7 +378,8 @@ mod tests {
         let paid = Some(Payment { invoice_id: 42, amount_cents: 499, customer: Some("cus_1".into()), reference: Some("pi_1".into()) });
         assert_eq!(stripe_payment(&event("checkout.session.completed", "paid")).unwrap(), paid);
         assert_eq!(stripe_payment(&event("checkout.session.completed", "unpaid")).unwrap(), None);
-        assert_eq!(stripe_payment(&event("checkout.session.async_payment_succeeded", "paid")).unwrap(), paid);
+        let by_debit = Some(Payment { invoice_id: 42, amount_cents: 499, customer: None, reference: Some("pi_1".into()) });
+        assert_eq!(stripe_payment(&event("checkout.session.async_payment_succeeded", "paid")).unwrap(), by_debit, "paid, and no card to keep");
         assert_eq!(stripe_payment(&event("charge.refunded", "paid")).unwrap(), None);
         // Our own off-session charges name the invoice; payment intents of checkouts do not.
         let intent = |metadata: Value| serde_json::json!({"type": "payment_intent.succeeded", "data": {"object": {"id": "pi_2", "amount_received": 700, "metadata": metadata}}});

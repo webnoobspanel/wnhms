@@ -161,7 +161,8 @@ async fn mandate_give(State(app): State<App>, user: User, Form(form): Form<Manda
         return Err(Error::NotFound);
     }
     let iban = iban(&form.iban).ok_or_else(|| bad(tr("This IBAN is not valid. Please check it.")))?;
-    if text(&form.holder, 70).is_empty() {
+    // The bank format takes 70 characters; more is not a name.
+    if text(&form.holder, 70).is_empty() || form.holder.trim().chars().count() > 70 {
         return Err(bad(tr("Please enter the account holder.")));
     }
     if form.accept.is_none() {
@@ -191,21 +192,26 @@ async fn mandate_revoke(State(app): State<App>, user: User) -> Page {
 }
 
 /// Open invoices of clients with a mandate that are in no file yet.
-const COLLECTABLE: &str = "v.status = 'unpaid' AND v.total_cents > 0 AND v.sepa_file_id IS NULL
-    AND EXISTS (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)";
+/// Not the renewal of a service its client has cancelled to the end of the term: that period
+/// never starts, and the invoice is dropped when the service ends.
+pub(crate) const COLLECTABLE: &str = "v.status = 'unpaid' AND v.total_cents > 0 AND v.sepa_file_id IS NULL
+    AND EXISTS (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services s ON s.id = i.service_id
+                    WHERE i.invoice_id = v.id AND s.cancel_at_period_end AND i.period = s.next_due)
+    AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1'))";
 
 async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     let s = settings::load(&app.db).await?;
-    let waiting: Vec<(i64, String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT v.id, u.name, v.total_cents FROM invoices v JOIN users u ON u.id = v.user_id WHERE {COLLECTABLE} ORDER BY v.id"
+    let waiting: Vec<(i64, String, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT v.id, u.name, v.total_cents, v.due_date FROM invoices v JOIN users u ON u.id = v.user_id WHERE {COLLECTABLE} ORDER BY v.id"
     )))
     .fetch_all(&app.db)
     .await?;
-    let waiting: Vec<(i64, String, String, i64)> =
-        waiting.into_iter().map(|(id, name, total)| (id, settings::invoice_number(&s, id), name, total)).collect();
+    let waiting: Vec<(i64, String, String, i64, String)> =
+        waiting.into_iter().map(|(id, name, total, due)| (id, settings::invoice_number(&s, id), name, total, due)).collect();
     // Per file: how much it collects and how many of its invoices are still unpaid.
-    let files: Vec<(i64, String, String, i64, i64, i64)> = sqlx::query_as(
-        "SELECT f.id, f.collect_on, date(f.created_at), count(v.id), coalesce(sum(v.total_cents), 0), coalesce(sum(v.status = 'unpaid'), 0)
+    let files: Vec<(i64, String, String, i64, i64, i64, bool)> = sqlx::query_as(
+        "SELECT f.id, f.collect_on, date(f.created_at), count(v.id), coalesce(sum(v.total_cents), 0), coalesce(sum(v.status = 'unpaid'), 0), f.confirmed_at IS NOT NULL
          FROM sepa_files f LEFT JOIN invoices v ON v.sepa_file_id = f.id GROUP BY f.id ORDER BY f.id DESC LIMIT 24",
     )
     .fetch_all(&app.db)
@@ -218,7 +224,12 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     .await?;
     let collecting: Vec<(i64, String, i64, String, i64)> =
         collecting.into_iter().map(|(id, file, name, total)| (id, settings::invoice_number(&s, id), file, name, total)).collect();
-    let soonest: String = sqlx::query_scalar("SELECT date('now', 'localtime', '+3 days')").fetch_one(&app.db).await?;
+    // Three days for the bank, and late enough that the file takes at least the first waiting invoice.
+    let soonest: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT max(date('now', 'localtime', '+3 days'), coalesce((SELECT min(v.due_date) FROM invoices v WHERE {COLLECTABLE}), ''))"
+    )))
+    .fetch_one(&app.db)
+    .await?;
     let ctx = context! { enabled => enabled(&s), waiting => Serde(waiting), collecting => Serde(collecting), files => Serde(files), soonest };
     render(&app, "admin/sepa.html", Some(&user), ctx).await
 }
@@ -242,7 +253,12 @@ async fn file_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<F
         return Err(bad(tr("The collection date must be a day after today.")));
     }
     let file = sqlx::query("INSERT INTO sepa_files (collect_on, xml) VALUES (?, '')").bind(&form.collect_on).execute(&mut *tx).await?.last_insert_rowid();
-    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE invoices AS v SET sepa_file_id = ?1 WHERE {COLLECTABLE}"))).bind(file).execute(&mut *tx).await?;
+    // Not before its due date: that is what the invoice mail announced to the client.
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE invoices AS v SET sepa_file_id = ?1 WHERE {COLLECTABLE} AND v.due_date <= ?2")))
+        .bind(file)
+        .bind(&form.collect_on)
+        .execute(&mut *tx)
+        .await?;
     let rows: Vec<(i64, i64, i64, String, String, String)> = sqlx::query_as(
         "SELECT v.id, v.total_cents, m.id, m.iban, m.holder, date(m.signed_at) FROM invoices v
          JOIN mandates m ON m.user_id = v.user_id AND m.revoked_at IS NULL WHERE v.sepa_file_id = ? ORDER BY v.id",
@@ -251,7 +267,7 @@ async fn file_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<F
     .fetch_all(&mut *tx)
     .await?;
     if rows.is_empty() {
-        return Err(bad(tr("There is nothing to collect at the moment.")));
+        return Err(bad(tr("No waiting invoice is due by that day.")));
     }
     let debits: Vec<Debit> = rows
         .into_iter()
@@ -282,22 +298,74 @@ async fn file_paid(State(app): State<App>, Admin(user): Admin, Path(file): Path<
     for invoice_id in open {
         billing::mark_paid(&app, invoice_id, "sepa", Some(user.id)).await?;
     }
+    // In the file, but paid another way or cancelled before the bank paid out: the debit took
+    // that money all the same. Nothing here can send it back, so the team is told (once).
+    let s = settings::load(&app.db).await?;
+    let twice: Vec<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE sepa_file_id = ?1 AND ?1 > 0 AND status IN ('paid', 'cancelled') AND coalesce(gateway, '') != 'sepa'")
+        .bind(file)
+        .fetch_all(&app.db)
+        .await?;
+    for invoice_id in twice {
+        #[rustfmt::skip] // the i18n test needs the key right behind the opening parenthesis
+        let note = logf("Invoice {} was collected with SEPA file #{}, but was paid another way or cancelled before. The client has paid twice: send the debit back.", &[&settings::invoice_number(&s, invoice_id), &file.to_string()]);
+        if !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM activity WHERE text = ?)").bind(&note).fetch_one(&app.db).await? {
+            crate::log(&app.db, Some(user.id), &note).await?;
+        }
+    }
+    sqlx::query("UPDATE sepa_files SET confirmed_at = coalesce(confirmed_at, datetime('now', 'localtime')) WHERE id = ?").bind(file).execute(&app.db).await?;
     redirect("/admin/sepa")
 }
 
 /// A debit came back: the invoice leaves direct debit for good and the client pays another way.
 async fn debit_failed(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
     let s = settings::load(&app.db).await?;
-    let done = sqlx::query("UPDATE invoices SET sepa_file_id = 0 WHERE id = ? AND status = 'unpaid' AND sepa_file_id > 0").bind(id).execute(&app.db).await?;
-    if done.rows_affected() > 0 {
+    if debit_returned(&app, &s, id).await? {
         crate::log(&app.db, Some(user.id), &logf("Direct debit failed for invoice {}", &[&settings::invoice_number(&s, id)])).await?;
     }
     redirect(&format!("/invoices/{id}"))
 }
 
+/// Takes the invoice out of direct debit and tells the client. Until now they were told to do
+/// nothing, and a returned debit comes back long after the due date: so the invoice gets a new
+/// due date a week from now and its reminders start over, instead of a suspension the same hour.
+async fn debit_returned(app: &App, s: &Settings, id: i64) -> anyhow::Result<bool> {
+    let mut tx = app.tx().await?;
+    let row: Option<(i64, i64, String)> = sqlx::query_as(
+        "UPDATE invoices SET sepa_file_id = 0, reminders = 0, due_date = max(due_date, date('now', 'localtime', '+7 days'))
+         WHERE id = ? AND status = 'unpaid' AND sepa_file_id > 0 RETURNING user_id, total_cents, due_date",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((user_id, total_cents, due_date)) = row else { return Ok(false) };
+    let lang = crate::mail::user_lang(&mut *tx, user_id).await?;
+    let ctx = context! { id, number => settings::invoice_number(s, id), total_cents, due_date };
+    crate::mail::send(&mut *tx, app, s, crate::mail::To::User(user_id), &lang, "debit_failed", ctx).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_returned_debit_gives_the_client_a_week_and_a_mail() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ('a@b.c', 'A', 'x')").execute(&app.db).await.unwrap();
+        let s = settings::load(&app.db).await.unwrap();
+        let id = billing::manual_invoice(&app, 1, "Setup", 1500, "2020-01-01").await.unwrap();
+        assert!(!debit_returned(&app, &s, id).await.unwrap(), "not in a collection file: nothing to take back");
+        sqlx::query("UPDATE invoices SET sepa_file_id = 3, reminders = 2").execute(&app.db).await.unwrap();
+        assert!(debit_returned(&app, &s, id).await.unwrap());
+        let (file, reminders, week): (i64, i64, bool) =
+            sqlx::query_as("SELECT sepa_file_id, reminders, due_date = date('now', 'localtime', '+7 days') FROM invoices").fetch_one(&app.db).await.unwrap();
+        assert_eq!((file, reminders, week), (0, 0, true));
+        let mail: String = sqlx::query_scalar("SELECT subject || body FROM emails ORDER BY id DESC").fetch_one(&app.db).await.unwrap();
+        assert!(mail.contains("Direct debit failed") && mail.contains("15.00"), "{mail}");
+        // Suspension counts from the new due date, so tomorrow's run leaves the client alone.
+        assert!(!debit_returned(&app, &s, id).await.unwrap(), "once");
+    }
 
     #[test]
     fn iban_check() {

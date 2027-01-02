@@ -64,8 +64,13 @@ Rust modules can use the `webnoobs-module` crate (`signature_ok`, `Request`, `Re
 - Success: any 2xx. The body may be `{"data": {…}}`; that object replaces the service's stored data
   and is shown to the client on the service page as a key/value list (login name, IP address, …).
   Without `data`, the stored data stays.
-- Failure: any other status with a plain-text message. The admin sees it; the service keeps its
-  state and the action can be retried from the service page.
+- Failure: any other status with a plain-text message. The service keeps its state and the
+  action can be retried from the service page.
+  - Status `400`: the message is worded for the client ("This domain is already in use") and a
+    client who started the action gets to read it. Put nothing in it they should not see.
+  - Any other status: the message is for the team (admin pages, the API and the log show it). A
+    client who started the action reads a neutral sentence instead, so a command line, a path or
+    another client's name in it does no harm.
 
 The timeout is 120 seconds.
 
@@ -101,9 +106,9 @@ VM, change a PHP version. It offers them under the reserved key `_actions` in it
 
 Each entry becomes a button on the page of an active service, with a text field if `ask` is
 set. Pressing it sends the module the action `custom` with `service.custom_action` (the name)
-and `service.custom_input` (what the client typed, at most 253 characters, never trusted: check
-it). Answer as for any action: new `data` to store (include `_actions` again), or an error
-status with a message the client gets to read. Keys starting with `_` are not shown to the
+and `service.custom_input` (what the client typed, at most 2000 characters, never trusted: check
+it). Answer as for any action: new `data` to store (include `_actions` again), or status
+`400` with a message the client gets to read (any other error status is shown to the team only). Keys starting with `_` are not shown to the
 client. Only names the stored `_actions` list offers are ever sent.
 
 ## Event webhook (any language)
@@ -118,19 +123,31 @@ choose a secret. webnoobs then sends each event as a `POST` with a JSON body:
 | Event | `data` |
 |---|---|
 | `client.created` | `client_id` |
+| `client.updated` | `client_id`. Email, name, company, address, VAT id or country changed. The values are not sent; look the client up with `GET /api/v1/clients?q=` |
+| `client.closed` | `client_id`. The account was closed and its personal data removed: delete what you keep about this client |
+| `credit.booked` | `credit_id`, `client_id`, `amount_cents` (positive: the client now has this with you; negative: spent on an invoice or taken back), `invoice_id` (the invoice it paid, else null) |
 | `invoice.created`, `invoice.paid`, `invoice.cancelled` | `invoice_id`, `client_id`, `status`; on `invoice.created` also `cancels` (set on a cancellation document) |
 | `service.created`, `service.active`, `service.suspended`, `service.cancelled`, `service.pending` | `service_id`, `client_id`, `product_id`, `status` |
+| `service.cancel_requested`, `service.cancel_withdrawn` | the same. The client asked for the service to end with its paid period, or took that back |
+| `service.plan_changed` | the same, with the new `product_id`. If the module refuses the change it is undone, and a second event carries the old product again |
 | `ticket.created` | `ticket_id`, `client_id` |
 | `ticket.message` | `ticket_id`, `author_id` |
+| `ticket.closed`, `ticket.reopened` | `ticket_id`, `client_id`. Closed by either side or by itself; reopened when someone writes into a closed ticket |
 | `cancellation.received` | `cancellation_id`, `client_id` (null if no client has that address) |
+| `test.ping` | nothing. Sent by the button on the admin's "Webhook events" page, to try your receiver |
 
-Events carry ids, not personal data; read the details through the [API](api.md).
+Events carry ids, not personal data; read the details through the [API](api.md). `data` is an
+object; only a row damaged in the database goes out as it is, as a text value.
 
 - The call is signed like the calls to provisioning modules (see "Authentication" above), in the
   header `X-Webnoobs-Signature`, with your secret. Check it.
 - Answer with a 2xx status within 10 seconds. Anything else is tried again with growing pauses,
   12 times over about 10 hours; later events wait meanwhile, so they arrive in order.
 - An event can arrive twice (your answer got lost): use `id` to notice.
+- The admin's "Webhook events" page lists the latest 100 events with when each was sent or how
+  often it was tried. After 12 failed tries an event is given up and the ones behind it go on.
+  The button "Send the waiting events again now" on that page makes every unsent event due
+  again, also the given-up ones, once your receiver is repaired.
 
 ## Built-in plugins (Rust)
 
@@ -144,7 +161,8 @@ Payment gateways, and modules that should ship inside the binary, implement a tr
   amount against the invoice before marking it paid. A gateway that can keep a payment method
   returns its reference in `Payment::customer` and implements `charge` (the daily run calls it
   once for each invoice on its due date) and `forget`. One that can send money back returns the
-  payment's reference in `Payment::reference` (and from `charge`) and implements `refund`.
+  payment's reference in `Payment::reference` (and from `charge`) and implements `refund`, and `refund_part` if it
+  can send back a part.
 - `Provisioner`: one `apply(action, service, settings)` method (see `Manual`).
 
 To try the Stripe gateway without a Stripe account, run Stripe's mock server

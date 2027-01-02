@@ -1,0 +1,25 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>{{ _("Webhook events") }}</h1>
+<p class="muted">{{ _("The latest 100 events for the event webhook. One that fails holds back those after it and is tried again with growing pauses.") }}</p>
+<table>
+  <tr><th>#</th><th>{{ _("Event") }}</th><th>{{ _("Created") }}</th><th>{{ _("Sent") }}</th></tr>
+  {% for id, event, data, created_at, sent_at, tries in events %}
+  <tr>
+    <td>{{ id }}</td><td>{{ event }} <span class="muted">{{ data }}</span></td><td>{{ created_at|date }}</td>
+    <td>{% if sent_at %}{{ sent_at|date }}{% elif tries >= max_tries %}{{ _("given up after {} tries", tries) }}{% else %}{{ _("waiting") }}{% if tries %}, {{ _("tries: {}", tries) }}{% endif %}{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="4">{{ _("No events yet. They are only kept while an event webhook is set.") }}</td></tr>
+  {% endfor %}
+</table>
+{% if events|selectattr(4, "none")|list %}
+<form method="post" action="/admin/events"><p class="actions"><button class="quiet">{{ _("Send the waiting events again now") }}</button></p></form>
+{% endif %}
+{% if not hook_set %}
+<p class="note"><a href="/admin/settings">{{ _("No event webhook is set, so nothing is sent or kept. Enter its URL in the settings to test it.") }}</a></p>
+{% else %}
+<form method="post" action="/admin/events/test"><p class="actions"><button class="quiet">{{ _("Webhook test: send an event") }}</button>
+  <span class="muted">{{ _("Sends test.ping, and the list shows within seconds whether the receiving system answered.") }}</span></p></form>
+{% endif %}
+{% endblock %}

@@ -2,6 +2,7 @@
 {% from "_macros.html" import per_cycle %}
 {% block main %}
 <h1>{{ _("Products") }}</h1>
+{% if no_admin %}<p class="note">{{ _("Setting up: register, then make your account the admin on the server:") }}<br><code>webnoobs admin {{ user.email if user else "you@example.com" }}</code></p>{% endif %}
 {% if not products %}<p>{{ _("There are no products yet.") }}</p>{% else %}
 {% for group in products|groupby("category") %}
 {% if group.grouper %}<h2>{{ group.grouper }}</h2>{% endif %}
@@ -12,7 +13,7 @@
     <td class="pre">{{ p.description }}</td>
     <td class="num">{{ p.price_cents|money }}{{ per_cycle(p.cycle) }}
       {% if p.setup_cents %}<br><span class="muted">{{ _("+ {} setup", p.setup_cents|money) }}</span>{% endif %}</td>
-    <td><a class="button" href="/order/{{ p.id }}">{{ _("Order") }}</a></td>
+    <td>{% if p.stock == 0 %}{{ _("Sold out") }}{% else %}<a class="button" href="/order/{{ p.id }}">{{ _("Order") }}</a>{% endif %}</td>
   </tr>
   {% endfor %}
 </table>

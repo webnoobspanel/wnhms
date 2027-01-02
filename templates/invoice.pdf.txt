@@ -17,17 +17,21 @@ _
 _
 _
 {% if invoice.cancels %}
-# {{ _("Cancellation document {}", invoice.number) }}
+# {{ _("Invoice correction {}", invoice.number) if invoice.partial else _("Cancellation document {}", invoice.number) }}
 . {{ _("Date: {}", invoice.created_at[:10]|date) }}
-. {{ _("This document cancels invoice") }} {{ refs.cancels }}.
+{% if invoice.partial %}. {{ _("This document gives back part of invoice") }} {{ refs.cancels }}; {{ _("the rest of that invoice stands.") }}
+{% else %}. {{ _("This document cancels invoice") }} {{ refs.cancels }}.
+{% endif %}
 {% else %}
-# {{ _("Invoice {}", invoice.number) }}
-. {{ _("Invoice date: {}", invoice.created_at[:10]|date) }}
+# {{ _("Credit top-up {}", invoice.number) if invoice.topup else _("Invoice {}", invoice.number) }}
+. {{ _("Date: {}", invoice.created_at[:10]|date) if invoice.topup else _("Invoice date: {}", invoice.created_at[:10]|date) }}
 . {{ _("Due on {}", invoice.due_date|date) }}
-{% if invoice.status != "unpaid" %}. {{ invoice.status|label|capitalize }}{% if invoice.paid_at %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
+{% if invoice.status != "unpaid" %}. {{ invoice.status|label|capitalize }}{% if invoice.paid_at and invoice.status == "paid" %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
 {% endif %}
 {% if refs.cancelled_by %}. {{ _("Cancelled by") }} {{ refs.cancelled_by_number }}{% if invoice.paid_at %} ({{ _("the payment is refunded") }}){% endif %}
 {% endif %}
+{% for c in refs.corrections %}. {{ _("Refunded in part by") }} {{ c[1] }} ({{ c[2]|money }})
+{% endfor %}
 {% endif %}
 _
 ---
@@ -53,8 +57,25 @@ _
 {% endif %}
 {% if invoice.reverse_charge %}. {{ _("Reverse charge: the recipient of the service owes the VAT.") }}
 {% endif %}
-{% if not invoice.cancels %}~ {{ _("Unless stated otherwise, the service date is the invoice date.") }}
+{% if debit %}. {{ _("We collect this invoice by SEPA direct debit from account {} (mandate {}). You do not need to do anything.", debit[1], debit[0]) }}
+_
+{% elif charged %}. {{ _("Your saved payment method is charged with this invoice on the due date. You do not need to do anything.") }}
+_
+{% endif %}
+{% if invoice.topup and not invoice.cancels %}~ {{ _("This is a request for payment, not an invoice. The amount becomes credit; VAT is shown on the invoices that are paid from it.") }}
+{% elif not invoice.cancels %}~ {{ _("Unless stated otherwise, the service date is the invoice date.") }}
 {% endif %}
 _
+{% if invoice.status == "unpaid" and not invoice.cancels and seller.bank and transfer %}. {{ _("Bank details for a transfer:") }}
+{% for line in seller.bank|lines %}. {{ line }}
+{% endfor %}
+. {{ _("Payment reference: {}", invoice.number) }}
+_
+{% endif %}
 {% for line in seller.footer|lines %}~ {{ line }}
 {% endfor %}
+{% if giro_line %}_
+. {{ _("Code for your banking app (fills in the transfer):") }}
+_
+@ {{ giro_line }}
+{% endif %}

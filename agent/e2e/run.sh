@@ -148,11 +148,16 @@ runuser -u wn7 -- setsid sh /var/www/wn7/chain.sh >/dev/null 2>&1 &
 # And one that stops everything of the account over and over, the agent's helper included.
 printf '#!/bin/sh\nwhile :; do kill -s STOP -1 2>/dev/null; done\n' > /var/www/wn7/stop.sh; chown wn7: /var/www/wn7/stop.sh
 for n in $(seq 40); do runuser -u wn7 -- setsid sh /var/www/wn7/stop.sh >/dev/null 2>&1 & done
+# A database session that is open when the suspension comes must not go on working.
+mariadb -u wn7 -p"$DBPW" wn7 -e 'SELECT SLEEP(300)' >/dev/null 2>&1 &
 sleep 1
+[ "$(mariadb -N -e "SELECT count(*) FROM information_schema.processlist WHERE user = 'wn7'")" = 1 ] || fail "the test's own database session did not start"
 pgrep -u wn7 sleep >/dev/null || fail "the test's own process did not start"
 began=$(date +%s)
 expect "suspend" "$(call suspend 7 example.org)" "200"
 [ $(( $(date +%s) - began )) -lt 60 ] || fail "the account held its own suspension up"
+[ "$(mariadb -N -e "SELECT count(*) FROM information_schema.processlist WHERE user = 'wn7'")" = 0 ] || fail "a database session of the suspended account is still open"
+echo "ok: suspension ends the account's open database sessions"
 expect "suspended site answers 503" "$(site example.org /)" "503"
 sleep 1
 pgrep -u wn7 >/dev/null && fail "a suspended account still has processes running: $(pgrep -u wn7 -a | head -3)"

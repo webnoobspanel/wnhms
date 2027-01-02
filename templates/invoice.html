@@ -53,7 +53,7 @@
 </table>
 {% if invoice.small_business %}<p>{{ _("Under § 19 UStG no VAT is charged.") }}</p>{% endif %}
 {% if invoice.reverse_charge %}<p>{{ _("Reverse charge: the recipient of the service owes the VAT.") }}</p>{% endif %}
-{% if invoice.topup %}<p>{{ _("This is a request for payment, not an invoice. The amount becomes credit; VAT is shown on the invoices that are paid from it.") }}</p>
+{% if invoice.topup and not invoice.cancels %}<p>{{ _("This is a request for payment, not an invoice. The amount becomes credit; VAT is shown on the invoices that are paid from it.") }}</p>
 {% elif not invoice.cancels %}<p class="muted">{{ _("Unless stated otherwise, the service date is the invoice date.") }}</p>{% endif %}
 {% if seller.footer %}<p class="pre">{{ seller.footer }}</p>{% endif %}
 </div>
@@ -75,6 +75,9 @@
 <div class="qr" role="img" aria-label="{{ _("QR code for your banking app") }}">{{ giro|safe }}</div>{% endif %}
 {% if g.online %}<form method="post" action="/invoices/{{ invoice.id }}/pay/{{ g.key }}"><p class="actions"><button>{{ _("Pay now") }}</button></p></form>{% endif %}
 {% endfor %}
+{% if invoice.topup and invoice.status == "unpaid" and not invoice.sepa_file_id and user.id == invoice.user_id %}
+<form method="post" action="/credit/topup/{{ invoice.id }}/withdraw"><p class="actions"><button class="quiet">{{ _("Withdraw this top-up") }}</button></p></form>
+{% endif %}
 {% if prepaid_only and invoice.status == "unpaid" and credit_cents < invoice.total_cents %}
 <p class="note">{{ _("This invoice is paid from your credit. Your credit: {}", credit_cents|money) }}{% if can_top_up and not user.is_admin %} · <a href="/dashboard">{{ _("Top up credit") }}</a>{% endif %}</p>
 {% elif invoice.status == "unpaid" and not gateways and not debit and not prepaid_only %}<p class="note">{{ _("No payment method is set up at the moment. Please contact us.") }}</p>{% endif %}

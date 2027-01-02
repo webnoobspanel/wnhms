@@ -96,7 +96,8 @@ pub async fn attachments(app: &App, s: &Settings, invoice: Option<i64>) -> Vec<(
         let (name, pdf) = crate::pdf::invoice(app, s, &invoice, lang.clone()).await?;
         let mut files = vec![(name, pdf, "application/pdf")];
         let company: String = sqlx::query_scalar("SELECT company FROM users WHERE id = ?").bind(invoice.user_id).fetch_one(&app.db).await?;
-        if !company.is_empty() && let Ok((name, xml)) = crate::einvoice::xml(app, s, &invoice, lang).await? {
+        // A top-up is no invoice, so there is no e-invoice of it (or of its cancellation).
+        if !company.is_empty() && !invoice.topup && let Ok((name, xml)) = crate::einvoice::xml(app, s, &invoice, lang).await? {
             files.push((name, xml.into_bytes(), "application/xml"));
         }
         anyhow::Ok(files)

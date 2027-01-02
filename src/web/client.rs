@@ -25,6 +25,7 @@ pub fn routes() -> Router<App> {
         .route("/invoices/{id}/pay/{gateway}", post(pay))
         .route("/invoices/{id}/credit", post(pay_credit))
         .route("/credit/topup", post(topup))
+        .route("/credit/topup/{id}/withdraw", post(topup_withdraw))
         .route("/services/{id}", get(service))
         .route("/services/{id}/cancel", post(service_cancel))
         .route("/services/{id}/password", post(service_password))
@@ -346,7 +347,8 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
 /// The mandate (reference, masked IBAN, date) an open invoice is collected with, if it is.
 async fn collected(app: &App, s: &settings::Settings, invoice: &Invoice) -> Result<Option<(String, String, String)>, sqlx::Error> {
     match (invoice.status.as_str(), invoice.sepa_file_id) {
-        ("unpaid", None | Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(app, s, invoice.user_id).await,
+        // Prepaid only: no direct debit collects an invoice for services.
+        ("unpaid", None | Some(1..)) if invoice.total_cents > 0 && (invoice.topup || !settings::prepaid_only(s)) => crate::sepa::mandate(app, s, invoice.user_id).await,
         _ => Ok(None),
     }
 }
@@ -356,6 +358,7 @@ async fn collected(app: &App, s: &settings::Settings, invoice: &Invoice) -> Resu
 async fn charged(app: &App, invoice: &Invoice) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND u.pay_customer != ''
+           AND NOT v.topup AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')
            AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
                 (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))
          FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?",
@@ -448,6 +451,9 @@ struct Topup {
 async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> Page {
     let s = settings::load(&app.db).await?;
     let min = billing::topup_min_cents(&s).ok_or(Error::NotFound)?;
+    if auth::must_verify(&app, &user).await? {
+        return Err(bad(tr("Please confirm your email address first: open the link in the mail we sent you.")));
+    }
     let lang = i18n::current();
     let amount = crate::parse_cents(&form.amount).filter(|cents| (min..=billing::TOPUP_MAX_CENTS).contains(cents)).ok_or_else(|| {
         bad(trf("Please enter an amount between {} and {}.", &[&i18n::money(&lang, min), &i18n::money(&lang, billing::TOPUP_MAX_CENTS)]))
@@ -459,6 +465,17 @@ async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> P
         None => billing::topup_invoice(&app, user.id, amount, &billing::today(&app.db).await?).await?,
     };
     redirect(&format!("/invoices/{id}"))
+}
+
+/// The client takes an unpaid top-up back (a wrong amount, a change of mind).
+async fn topup_withdraw(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
+    let invoice = load_invoice(&app, &user, id).await?;
+    // Not one a direct debit is collecting: the bank has it.
+    if invoice.user_id != user.id || !invoice.topup || invoice.status != "unpaid" || invoice.sepa_file_id.unwrap_or(0) > 0 {
+        return Err(Error::NotFound);
+    }
+    billing::cancel_invoice(&app, id, Some(user.id)).await?;
+    redirect("/dashboard")
 }
 
 /// Sends the client to the gateway's hosted payment page.

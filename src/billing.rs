@@ -479,6 +479,34 @@ async fn unbook_unless_paid_from_credit(db: &SqlitePool, invoice_id: i64) -> Res
     Ok(undone.rows_affected() == 0)
 }
 
+/// Prepaid only: credit pays the open invoices for services, oldest first, as far as it reaches.
+/// In that mode nothing else pays them, so no payment can cross this one. Not the renewal of a
+/// service cancelled to the end of its term: that period never starts. With the other payment
+/// methods on, the client decides with "Pay with credit" instead.
+pub async fn pay_open_from_credit(app: &App, user_id: Option<i64>) -> Result<()> {
+    if !settings::prepaid_only(&settings::load(&app.db).await?) {
+        return Ok(());
+    }
+    // shortcut: tries every open invoice on each call; fine up to thousands, then filter by balance in SQL.
+    let waiting: Vec<i64> = sqlx::query_scalar(
+        "SELECT v.id FROM invoices v WHERE (?1 IS NULL OR v.user_id = ?1) AND v.status = 'unpaid' AND NOT v.topup AND v.total_cents > 0
+           AND coalesce(v.sepa_file_id, 0) = 0 -- in a file from before the mode was switched on: the bank collects it
+           AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services s ON s.id = i.service_id
+                           WHERE i.invoice_id = v.id AND s.cancel_at_period_end AND i.period = s.next_due)
+         ORDER BY v.id",
+    )
+    .bind(user_id)
+    .fetch_all(&app.db)
+    .await?;
+    for open in waiting {
+        // One invoice that fails must not keep the others (or the top-up that led here) from being booked.
+        if let Err(e) = pay_from_credit(app, open, None).await {
+            eprintln!("paying invoice {open} from credit failed: {e:#}");
+        }
+    }
+    Ok(())
+}
+
 /// Marks an unpaid invoice paid, moves next_due forward and activates/unsuspends its services.
 /// Safe to call twice (gateway webhooks retry): the second call does nothing.
 pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<i64>) -> Result<()> {
@@ -553,21 +581,9 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
             paid_but_failed(app, &s, service_id, &e).await?;
         }
     }
-    // Fresh credit pays what is open, oldest first: that is what the client topped up for.
-    // Not what a direct debit is collecting, or it would be paid twice.
-    let waiting: Vec<i64> = sqlx::query_scalar(
-        "SELECT v.id FROM invoices v WHERE v.user_id = ?1 AND v.status = 'unpaid' AND NOT v.topup AND v.total_cents > 0 AND coalesce(v.sepa_file_id, 0) = 0
-           AND EXISTS (SELECT 1 FROM invoices t WHERE t.id = ?2 AND t.topup) ORDER BY v.id",
-    )
-    .bind(user_id)
-    .bind(invoice_id)
-    .fetch_all(&app.db)
-    .await?;
-    for open in waiting {
-        // The top-up stands whatever happens here; the client can still pay with the button.
-        if let Err(e) = Box::pin(pay_from_credit(app, open, None)).await {
-            eprintln!("paying from credit failed: {e:#}");
-        }
+    // Prepaid only: the top-up was made to pay what is open.
+    if sqlx::query_scalar("SELECT topup FROM invoices WHERE id = ?").bind(invoice_id).fetch_one(&app.db).await? {
+        Box::pin(pay_open_from_credit(app, Some(user_id))).await?;
     }
     Ok(())
 }
@@ -778,7 +794,7 @@ pub async fn refund_part(app: &App, invoice_id: i64, cents: i64, reason: &str, a
         "SELECT user_id, total_cents, tax_cents, coalesce(gateway, ''), payment_ref,
                 (SELECT coalesce(sum(-total_cents), 0) FROM invoices p WHERE p.cancels = v.id AND p.partial = 1),
                 (SELECT coalesce(sum(-tax_cents), 0) FROM invoices p WHERE p.cancels = v.id AND p.partial = 1)
-         FROM invoices v WHERE id = ? AND status = 'paid' AND cancels IS NULL",
+         FROM invoices v WHERE id = ? AND status = 'paid' AND cancels IS NULL AND NOT topup", // a top-up goes back whole, with its credit
     )
     .bind(invoice_id)
     .fetch_optional(&app.db)
@@ -874,8 +890,8 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
             .await?;
         freeze_parties(&mut tx, &s, invoice_id).await?;
         let document = sqlx::query(
-            "INSERT INTO invoices (user_id, status, total_cents, tax_cents, tax_rate_bp, small_business, due_date, cancels, parties, reverse_charge, created_at)
-             SELECT user_id, 'cancelled', -total_cents, -tax_cents, tax_rate_bp, small_business, date('now', 'localtime'), id, parties, reverse_charge, datetime('now', 'localtime')
+            "INSERT INTO invoices (user_id, status, total_cents, tax_cents, tax_rate_bp, small_business, due_date, cancels, parties, reverse_charge, topup, created_at)
+             SELECT user_id, 'cancelled', -total_cents, -tax_cents, tax_rate_bp, small_business, date('now', 'localtime'), id, parties, reverse_charge, topup, datetime('now', 'localtime')
              FROM invoices WHERE id = ?",
         )
         .bind(invoice_id)
@@ -1040,6 +1056,10 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     )
     .await?;
 
+    // 2b. Prepaid only: credit that came in without a top-up (booked by the team, a refund) pays
+    //     what is open before anyone is suspended for it.
+    pay_open_from_credit(app, None).await?;
+
     // 3. Suspend services whose invoice is overdue.
     let overdue_sql = "SELECT DISTINCT s.id FROM services s
          JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id
@@ -1048,7 +1068,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
            AND s.grace_until < ?1
            -- not while a direct debit is to collect it: that wait is ours, not the client's
            AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))";
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != '') AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')))))";
     let overdue = ids(app, overdue_sql, today, SUSPEND_DAYS_AFTER_DUE).await?;
 
     // 4. Optionally terminate services that stayed suspended and unpaid. Destroys customer data,
@@ -1178,9 +1198,10 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         "UPDATE invoices AS v SET charge_tried = 1
          WHERE v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND v.due_date <= ?1
            AND (SELECT pay_customer FROM users WHERE id = v.user_id) != ''
-           AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')) -- prepaid only: services are paid from credit
+           -- a top-up is paid by the client's own hand; prepaid only: services are paid from credit
+           AND NOT v.topup AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')
            AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != '') AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')))))
          RETURNING id, user_id",
     )
     .bind(today)
@@ -1239,7 +1260,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
             "UPDATE invoices AS v SET reminders = reminders + 1
              WHERE status = 'unpaid' AND NOT topup AND reminders = ?1 AND due_date <= date(?2, ?3)
                AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                    (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))
+                    (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != '') AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')))))
              RETURNING id, user_id, total_cents",
         )
         .bind(sent as i64)
@@ -1869,16 +1890,53 @@ mod tests {
         run(&app, "2026-01-25").await.unwrap();
         let renewal = count(&app, "SELECT max(id) FROM invoices").await;
         assert!(!status(renewal).await);
-        let more = topup_invoice(&app, 1, 1000, "2026-01-26").await.unwrap();
-        mark_paid(&app, more, "bank", None).await.unwrap();
+        // The mandate is no reason to wait: nothing collects this invoice, so it is reminded and the service suspended.
+        run(&app, "2026-02-10").await.unwrap();
+        assert_eq!((service(&app).await.0.as_str(), count(&app, "SELECT count(*) FROM emails WHERE subject LIKE '%eminder%'").await), ("suspended", 2));
+        // Credit the team books pays it with the next run.
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 1000, 'cash')").execute(&app.db).await.unwrap();
+        run(&app, "2026-02-11").await.unwrap();
         assert!(status(renewal).await);
-        assert_eq!(balance().await, 620);
+        assert_eq!((service(&app).await.0.as_str(), balance().await), ("active", 620));
 
         // With enough credit an order is paid on the spot.
         sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 2000, 'gift')").execute(&app.db).await.unwrap();
         let second = order(&app, 1, 1, "", "2026-01-27", "", &[]).await.unwrap();
         assert!(status(second).await);
         assert_eq!(balance().await, 1430);
+    }
+
+    #[tokio::test]
+    async fn credit_pays_by_itself_only_where_it_should() {
+        let app = app_with_client().await;
+        let paid = |id: i64| { let app = app.clone(); async move { count(&app, &format!("SELECT status = 'paid' FROM invoices WHERE id = {id}")).await == 1 } };
+        // With other payment methods on, a top-up pays nothing by itself: a transfer or a card
+        // charge for the open invoice may be on its way.
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        let topup = topup_invoice(&app, 1, 2000, "2026-01-01").await.unwrap();
+        mark_paid(&app, topup, "bank", None).await.unwrap();
+        assert!(!paid(first).await);
+        assert!(pay_from_credit(&app, first, Some(1)).await.unwrap());
+        // Prepaid only: the renewal of a service cancelled to the end of its term is left alone.
+        sqlx::query("INSERT INTO settings VALUES ('prepaid_only', '1')").execute(&app.db).await.unwrap();
+        run(&app, "2026-01-25").await.unwrap();
+        let renewal = count(&app, "SELECT max(id) FROM invoices").await;
+        assert!(!paid(renewal).await, "8.10 does not cover it");
+        sqlx::query("UPDATE services SET cancel_at_period_end = 1").execute(&app.db).await.unwrap();
+        let more = topup_invoice(&app, 1, 1000, "2026-01-26").await.unwrap();
+        mark_paid(&app, more, "bank", None).await.unwrap();
+        run(&app, "2026-01-27").await.unwrap();
+        assert!(!paid(renewal).await);
+        assert_eq!(credit_balance(&app.db, 1).await.unwrap(), 1810);
+    }
+
+    #[tokio::test]
+    async fn a_top_up_is_not_refunded_in_part() {
+        let app = app_with_client().await;
+        let topup = topup_invoice(&app, 1, 5000, "2026-01-01").await.unwrap();
+        mark_paid(&app, topup, "bank", None).await.unwrap();
+        assert!(refund_part(&app, topup, 3000, "changed their mind", None).await.is_err());
+        assert_eq!(credit_balance(&app.db, 1).await.unwrap(), 5000);
     }
 
     #[tokio::test]

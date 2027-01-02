@@ -182,10 +182,13 @@ pub fn remove(sys: &mut impl System, cfg: &Config, user: &str, address: &str) ->
     let (Some(at), Some((local, domain))) = (boxes.iter().position(|(a, _)| a == address), address.split_once('@')) else {
         return Err(say("There is no address {}", &[address]));
     };
-    boxes.remove(at);
+    // A forwarding address has no login, so no session to end.
+    let mailbox = !boxes.remove(at).1.starts_with('>');
     store(sys, cfg, user, &boxes, suspended)?;
-    end_sending_once(sys, user);
-    end_reading(sys, address);
+    if mailbox {
+        end_sending_once(sys, user);
+        end_reading(sys, address);
+    }
     // Deleted by the account's own user: whatever the client has put at that path, only their
     // own rights apply.
     let dir = format!("{}/{user}/mail/{domain}/{local}", cfg.web_root);

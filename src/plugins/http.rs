@@ -55,7 +55,7 @@ impl Provisioner for Http {
             bail!("{status}: {}", text.chars().take(500).collect::<String>());
         }
         // An empty body or one without "data" keeps the stored data.
-        Ok(serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get("data").cloned()))
+        Ok(serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get("data").cloned()).filter(|data| !data.is_null()))
     }
 }
 

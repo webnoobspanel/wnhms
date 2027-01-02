@@ -121,12 +121,12 @@ chown wn8:wn8 /var/www/wn8/public/tmp.php
 expect "PHP's temporary files stay in the account" "$(site other.org /tmp.php; cat /tmp/out)" "/var/www/wn8/tmp:no-tmp:own-ok"
 rm -f /var/www/wn8/public/tmp.php /var/www/wn8/tmp/t*
 # An account cannot fill the server with programs: past its limit, starting one more fails.
-runuser -u wn8 -- sh -c 'i=0; while [ $i -lt 260 ]; do sleep 60 & i=$((i+1)); done 2>/dev/null; wait' >/dev/null 2>&1 &
+runuser -u wn8 -- sh -c 'i=0; while [ $i -lt 1100 ]; do sleep 60 & i=$((i+1)); done 2>/dev/null; wait' >/dev/null 2>&1 &
 sleep 3
 RUNNING=$(pgrep -u wn8 -c sleep || true)
 pkill -KILL -u wn8 sleep || true
-[ "$RUNNING" -gt 100 ] && [ "$RUNNING" -le 200 ] || fail "an account started $RUNNING programs at once; its limit is 200"
-echo "ok: an account's programs are limited ($RUNNING of 260 started)"
+[ "$RUNNING" -gt 500 ] && [ "$RUNNING" -le 1000 ] || fail "an account started $RUNNING programs at once; its limit is 1000"
+echo "ok: an account's programs are limited ($RUNNING of 1100 started)"
 # Nor through PHP's cache of compiled scripts, which all accounts share: once a visitor made PHP
 # compile wn7's file, wn8 including it must not get the cached copy, and wn8 has no say over the cache.
 cat > /var/www/wn8/public/cache.php <<'PHP'
@@ -524,6 +524,7 @@ for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do runuser -u wn7 -
 sleep 1
 echo '* * * * * true' > /var/spool/cron/crontabs/wn7
 [ "$(id -u wn7)" = 2000007 ] || fail "the account has not the user id of its service number: $(id -u wn7)"
+[ "$(id -g wn7)" = 2000007 ] || fail "the account has not the group id of its service number: $(id -g wn7)"
 expect "terminate" "$(call terminate 7 '')" "200"
 getent group wn7 >/dev/null && fail "the group of the terminated account is still there"
 [ -e /var/spool/cron/crontabs/wn7 ] && fail "the crontab of the terminated account is still there"

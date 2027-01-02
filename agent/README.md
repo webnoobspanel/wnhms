@@ -173,9 +173,11 @@ Three settings of the server that the agent cannot make for you:
 
 ## Limits
 
-At its first start the agent writes `/etc/security/limits.d/webnoobs.conf`: 200 programs at a
+At its first start the agent writes `/etc/security/limits.d/webnoobs.conf`: 1000 programs at a
 time for each hosting account. Change the number there if you like; the agent leaves an existing
-file alone. It holds for SFTP logins, scheduled tasks and the agent's own helpers. What PHP code
+file alone (one that still holds the 200 of earlier versions is replaced). It holds for SFTP
+logins, scheduled tasks and the agent's own helpers, and every open IMAP connection to one of
+the account's mailboxes counts as one of its programs. What PHP code
 starts is not counted by it (PHP-FPM starts its workers itself); there the `TasksMax` of the
 PHP-FPM unit is the limit, for all accounts together.
 
@@ -183,7 +185,10 @@ One database and one scheduled task per account. At most 200 mail addresses per 
 choice of PHP version. Disk quotas do not count
 the database. Passwords are stored in the billing database so the client can read them; clients can
 have a new SFTP password generated, but not choose one. The agent itself speaks plain HTTP: put a
-TLS reverse proxy or a VPN between it and the billing core.
+TLS reverse proxy or a VPN between it and the billing core. Let the proxy wait as long as billing
+does, two minutes (nginx: `proxy_read_timeout 130s;`, its default is one): a proxy that gives up
+sooner reports a failure to billing for an action the agent then still carries out, and the
+answer of a long one (a new password after a large backup ahead of it) is lost.
 
 ## Testing
 

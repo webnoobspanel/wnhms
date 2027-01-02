@@ -480,7 +480,7 @@ pub fn retry_certificate(sys: &mut impl System, cfg: &Config, name: &str) -> Res
 /// the agent), suspended ones as suspended. Run at start.
 pub fn refresh_sites(sys: &mut impl System, cfg: &Config) -> Result<()> {
     // Written once; the operator may change the number, so a file that is there stays.
-    if sys.read(PROCESS_LIMIT.0).is_none() {
+    if sys.read(PROCESS_LIMIT.0).is_none_or(|old| old == PROCESS_LIMIT_BEFORE) {
         sys.write(PROCESS_LIMIT.0, PROCESS_LIMIT.1)?;
     }
     // `publish` removes a vhost nginx rejects; with nginx broken beforehand that would be every site.
@@ -672,7 +672,8 @@ pub fn say(text: &str, args: &[&str]) -> anyhow::Error {
 /// Whether cron takes this time field: numbers, ranges and steps within the field's bounds. A
 /// field it rejects ("61", "5-1", "*/0") makes it skip the whole file without a word to anyone.
 fn cron_field(field: &str, low: u32, high: u32) -> bool {
-    let number = |n: &str| n.parse::<u32>().ok().filter(|n| n.to_string().len() <= 2 && (low..=high).contains(n));
+    // Digits only: Rust would read "+5" as a number, cron would not and drops the whole file.
+    let number = |n: &str| n.parse::<u32>().ok().filter(|m| n.bytes().all(|b| b.is_ascii_digit()) && n.len() <= 2 && (low..=high).contains(m));
     field.split(',').all(|item| {
         let (range, step) = item.split_once('/').map_or((item, None), |(range, step)| (range, Some(step)));
         let range_ok = range == "*"
@@ -681,7 +682,7 @@ fn cron_field(field: &str, low: u32, high: u32) -> bool {
                 // cron takes a step only after a range or a star.
                 None => step.is_none() && number(range).is_some(),
             };
-        range_ok && step.is_none_or(|step| step.parse::<u32>().is_ok_and(|step| (1..=high).contains(&step)))
+        range_ok && step.is_none_or(|step| step.bytes().all(|b| b.is_ascii_digit()) && step.parse::<u32>().is_ok_and(|step| (1..=high).contains(&step)))
     })
 }
 
@@ -691,7 +692,10 @@ fn cron_field(field: &str, low: u32, high: u32) -> bool {
 /// for them (SFTP logins, scheduled tasks, the agent's own helpers).
 // shortcut: PHP's workers are started by PHP-FPM, not through PAM, so what PHP code starts is not
 // under this limit (the unit's TasksMax is); give each account a systemd slice when that matters.
-const PROCESS_LIMIT: (&str, &str) = ("/etc/security/limits.d/webnoobs.conf", "# Written by webnoobs-agent when missing; change the number as you like.\n@webnoobs hard nproc 200\n");
+const PROCESS_LIMIT: (&str, &str) = ("/etc/security/limits.d/webnoobs.conf", "# Written by webnoobs-agent when missing; change the number as you like.\n@webnoobs hard nproc 1000\n");
+/// What earlier versions wrote: too few, since every open IMAP connection of the account's
+/// mailboxes is a program of the account too. Replaced where the operator has not changed it.
+const PROCESS_LIMIT_BEFORE: &str = "# Written by webnoobs-agent when missing; change the number as you like.\n@webnoobs hard nproc 200\n";
 
 /// Connections one account's database login may hold at a time. The server has 151 for
 /// everybody by default; without a limit one site (or one script in a loop) takes them all.
@@ -751,8 +755,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 // with it whatever that one left outside its home (a setuid file in /var/tmp, say).
                 let uid = (UID_BASE + user[2..].parse::<u64>().context("the account name has no number")?).to_string();
                 // No shell: access is SFTP only (see README for the sshd Match block).
+                // The group the same: useradd alone would number it after the highest there is,
+                // which is the number of the account terminated last whenever that was the newest.
+                sys.run("groupadd", &["--force", "--gid", &uid, user], "")?;
                 #[rustfmt::skip]
-                sys.run("useradd", &["--uid", &uid, "--no-log-init", "--create-home", "--home-dir", &acct.home, "--shell", "/usr/sbin/nologin", "--groups", "webnoobs", user], "")?;
+                sys.run("useradd", &["--uid", &uid, "--gid", user, "--no-log-init", "--create-home", "--home-dir", &acct.home, "--shell", "/usr/sbin/nologin", "--groups", "webnoobs", user], "")?;
             }
             let disk = set_quota(sys, cfg, user, svc)?;
             // Always a fresh password, so a retried create still ends with one the client was told.
@@ -837,9 +844,13 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // The task the client had set is in the service's data.
             // One that is refused (saved before the time fields were checked) must not keep a paid
             // site locked: it stays off, and the client sets it anew.
+            // Only the refusal: a file that could not be written is a failure like any other.
             if let Some(task) = svc.data["Scheduled task"].as_str()
                 && let Err(e) = acct.schedule(sys, Some(task))
             {
+                if e.downcast_ref::<webnoobs_module::ForClient>().is_none() {
+                    return Err(e);
+                }
                 eprintln!("{user}: the scheduled task was not set again: {e:#}");
             }
             acct.publish_site(sys, &domain, false)?;
@@ -1288,7 +1299,8 @@ pub mod tests {
             sys.log,
             [
                 "groupadd --force webnoobs",
-                "useradd --uid 2000007 --no-log-init --create-home --home-dir /var/www/wn7 --shell /usr/sbin/nologin --groups webnoobs wn7",
+                "groupadd --force --gid 2000007 wn7",
+                "useradd --uid 2000007 --gid wn7 --no-log-init --create-home --home-dir /var/www/wn7 --shell /usr/sbin/nologin --groups webnoobs wn7",
                 "chpasswd ",
                 "runuser -u wn7 -- sh -c mkdir -p \"$1\" && cd \"$1\" && { [ -e index.html ] || [ -e index.php ] || cat > index.html; } sh /var/www/wn7/public",
                 "chown -R wn7:wn7 /var/www/wn7",

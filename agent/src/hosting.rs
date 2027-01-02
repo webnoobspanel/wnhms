@@ -642,6 +642,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
     if !matches!(action, Action::Create | Action::Terminate | Action::Renew) && !sys.check("id", &["-u", user])? {
         return Err(say("This hosting account does not exist on the server (any more).", &[]));
     }
+    // Billing offers clients no actions on a suspended service, but a request that was on its way
+    // when the suspension came arrives after it. A mailbox, a scheduled task, an SSH key or a
+    // rewritten site then would bring the account back to life. Measuring disk usage changes nothing.
+    if matches!(action, Action::Custom) && svc.custom_action != "usage" && sys.read(&acct.vhost).is_some_and(|conf| conf.contains("return 503")) {
+        return Err(say("This account is suspended.", &[]));
+    }
     match action {
         Action::Create => {
             let domain = valid_domain(&svc.label)?;
@@ -726,7 +732,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             mail::suspend(sys, cfg, user, true)?;
             // Last, when nothing can start new ones: what the account left running (a mailer, a
             // miner, open SFTP and mail sessions) ends with the suspension. None running is fine.
-            sys.run("sh", &["-c", "pkill -KILL -u \"$1\" || true", "sh", user], "")?;
+            // First as the account itself, "everything I may signal": one pass of the kernel, which
+            // also gets a program that keeps starting its successor and slips through pkill's list.
+            // setpriv, not runuser: the account is locked by now and PAM would turn runuser away.
+            let end = "setpriv --reuid \"$1\" --regid \"$1\" --clear-groups kill -KILL -1 2>/dev/null; pkill -KILL -u \"$1\" || true";
+            sys.run("sh", &["-c", end, "sh", user], "")?;
             Ok(None)
         }
         Action::Unsuspend => {
@@ -938,12 +948,6 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             Ok(Some(data))
         }
         Action::Custom => {
-            // Billing offers clients no actions on a suspended service, but a request that was
-            // on its way when the suspension came arrives after it; writing the site or a
-            // mailbox then would bring the account back to life.
-            if sys.read(&acct.vhost).is_some_and(|conf| conf.contains("return 503")) {
-                return Err(say("This account is suspended.", &[]));
-            }
             let domain = valid_domain(&svc.label)?;
             let alias = valid_domain(&svc.custom_input)?;
             let before = acct.aliases(sys, &domain);
@@ -1165,7 +1169,13 @@ pub mod tests {
         // A client's action that arrives after the suspension does not bring the site back.
         let mut late = svc(7, "example.org");
         (late.custom_action, late.custom_input) = ("add-domain".into(), "late.example.com".into());
-        let late = apply(&mut sys, &cfg, Action::Custom, &late).unwrap_err();
+        let refused = apply(&mut sys, &cfg, Action::Custom, &late).unwrap_err();
+        for action in ["backup", "set-cron", "add-mailbox", "new-database-password"] {
+            late.custom_action = action.into();
+            let err = apply(&mut sys, &cfg, Action::Custom, &late).unwrap_err();
+            assert!(err.to_string().contains("suspended"), "{action}: {err}");
+        }
+        let late = refused;
         assert!(late.to_string().contains("suspended") && sys.files[VHOST].contains("return 503"), "{late}");
         assert!(!sys.files.contains_key(POOL), "no PHP while suspended");
         assert!(sys.log.contains(&"usermod --lock --expiredate 1 wn7".to_string()));

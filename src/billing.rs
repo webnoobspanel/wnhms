@@ -210,12 +210,20 @@ pub async fn order_lines(app: &App, user_id: i64, lines: &[Line], today: &str, p
     let mut ordered: Vec<(i64, String, i64, i64, String, String)> = vec![];
     for line in lines {
         let product_id = line.product_id;
-        let (name, price, setup, details, cycle): (String, i64, i64, String, String) =
+        let product: Result<(String, i64, i64, String, String)> =
             sqlx::query_as("SELECT name, price_cents, setup_cents, description, cycle FROM products WHERE id = ? AND active")
                 .bind(product_id)
                 .fetch_optional(&mut *tx)
                 .await?
-                .ok_or_else(|| anyhow!("product {product_id} not orderable"))?;
+                .ok_or_else(|| anyhow!("product {product_id} not orderable"));
+        // Taken out of the shop while it lay in the cart: say which line it is, in the client's words.
+        let (name, price, setup, details, cycle) = match product {
+            Ok(product) => product,
+            Err(e) => match sqlx::query_scalar::<_, String>("SELECT name FROM products WHERE id = ?").bind(product_id).fetch_optional(&mut *tx).await? {
+                Some(name) => bail!("{}", crate::i18n::trf("{} is no longer available. Please remove it from your cart.", &[&name])),
+                None => return Err(e),
+            },
+        };
         // One off the stock, if the product has one; the check and the taking are one statement,
         // so two orders at once cannot both get the last one.
         let left: Option<i64> = sqlx::query_scalar("UPDATE products SET stock = stock - 1 WHERE id = ? AND stock != 0 AND stock != -1 RETURNING stock")
@@ -230,12 +238,19 @@ pub async fn order_lines(app: &App, user_id: i64, lines: &[Line], today: &str, p
         // Each option once, however often the caller names it.
         let options: std::collections::BTreeSet<i64> = line.options.iter().copied().collect();
         for option_id in options {
-            let (option, cents): (String, i64) = sqlx::query_as("SELECT name, price_cents FROM product_options WHERE id = ? AND product_id = ? AND active")
+            let option: Result<(String, i64)> = sqlx::query_as("SELECT name, price_cents FROM product_options WHERE id = ? AND product_id = ? AND active")
                 .bind(option_id)
                 .bind(product_id)
                 .fetch_optional(&mut *tx)
                 .await?
-                .ok_or_else(|| anyhow!("option {option_id} is not available for product {product_id}"))?;
+                .ok_or_else(|| anyhow!("option {option_id} is not available for product {product_id}"));
+            let (option, cents) = match option {
+                Ok(option) => option,
+                Err(e) => match sqlx::query_scalar::<_, String>("SELECT name FROM product_options WHERE id = ? AND product_id = ?").bind(option_id).bind(product_id).fetch_optional(&mut *tx).await? {
+                    Some(option) => bail!("{}", crate::i18n::trf("The option {} of {} is no longer available. Please remove the product from your cart and add it again.", &[&option, &name])),
+                    None => return Err(e),
+                },
+            };
             price += cents;
             details += &format!("\n+ {option}");
             chosen.push(serde_json::json!({ "name": option, "price": cents }));

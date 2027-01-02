@@ -37,6 +37,7 @@
  "The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.": "Der Ereignis-Webhook antwortet nicht: {} Ereignisse warten. Prüfe die URL in den Einstellungen und das empfangende System.",
  "The link is on its way again. Please look into your mailbox.": "Der Link ist wieder unterwegs. Bitte sieh in dein Postfach.",
  "The link was sent a moment ago. Please wait five minutes before asking again.": "Der Link wurde gerade erst gesendet. Bitte warte fünf Minuten, bevor du ihn erneut anforderst.",
+ "The option {} of {} is no longer available. Please remove the product from your cart and add it again.": "Die Option {} von {} ist nicht mehr erhältlich. Bitte entferne das Produkt aus dem Warenkorb und lege es neu hinein.",
  "This invoice is paid from your credit. Your credit: {}": "Diese Rechnung wird aus deinem Guthaben bezahlt. Dein Guthaben: {}",
  "This link is invalid or has expired. A link that changes your address works while you are logged in: log in, then open it again.": "Dieser Link ist ungültig oder abgelaufen. Ein Link, der deine Adresse ändert, funktioniert, während du angemeldet bist: melde dich an und öffne ihn dann noch einmal.",
  "Two-factor login is on: logging in needs a code from your authenticator app.": "Die Zwei-Faktor-Anmeldung ist an: Zum Anmelden brauchst du einen Code aus deiner Authenticator-App.",
@@ -65,5 +66,6 @@
  "Your invoices have no postal address yet.": "Deine Rechnungen tragen noch keine Postanschrift.",
  "Your new token. Copy it now; it is not shown again.": "Dein neues Token. Kopiere es jetzt, es wird nicht noch einmal angezeigt.",
  "Your saved payment method is charged with this invoice on the due date. You do not need to do anything.": "Diese Rechnung buchen wir am Fälligkeitstag von deinem gespeicherten Zahlungsmittel ab. Du musst nichts weiter tun.",
- "_language": "Deutsch (Du)"
+ "_language": "Deutsch (Du)",
+ "{} is no longer available. Please remove it from your cart.": "{} ist nicht mehr erhältlich. Bitte entferne es aus dem Warenkorb."
 }

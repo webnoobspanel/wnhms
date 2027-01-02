@@ -1287,6 +1287,12 @@ async fn full_journey() {
     stranger.post(&format!("/cart/{first}/remove"), "").await;
     assert!(client.page("/cart").await.contains("cart-a.de"), "only its owner empties a cart");
     client.post(&format!("/cart/{first}/remove"), "").await;
+    // A product taken out of the shop while it lies in the cart: the refusal names it, in German.
+    sqlx::query("UPDATE products SET active = 0 WHERE id = 2").execute(&app.db).await.unwrap();
+    let gone = client.send("POST", "/cart", "", None).await;
+    let product: String = sqlx::query_scalar("SELECT name FROM products WHERE id = 2").fetch_one(&app.db).await.unwrap();
+    assert!(gone.status == StatusCode::BAD_REQUEST && gone.body.contains(&format!("{product} ist nicht mehr erh\u{e4}ltlich")), "{}", gone.body);
+    sqlx::query("UPDATE products SET active = 1 WHERE id = 2").execute(&app.db).await.unwrap();
     let ordered = client.post("/cart", "").await;
     let cart_invoice: i64 = ordered.trim_start_matches("/invoices/").parse().unwrap();
     let lines: Vec<String> = sqlx::query_scalar("SELECT s.label FROM invoice_items i JOIN services s ON s.id = i.service_id WHERE i.invoice_id = ? ORDER BY i.id")

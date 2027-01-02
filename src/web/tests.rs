@@ -1550,6 +1550,8 @@ async fn saved_payment_method_pays_due_invoices() {
     };
 
     // First payment through the checkout page: Stripe is asked to keep the payment method.
+    // An invoice that was overdue before any payment method was saved.
+    let old = crate::billing::manual_invoice(&app, 1, "Old", 900, "2025-06-01").await.unwrap();
     let first = crate::billing::manual_invoice(&app, 1, "Setup", 1500, "2026-01-01").await.unwrap();
     assert_eq!(kim.post(&format!("/invoices/{first}/pay/stripe"), "").await, "https://pay.test/session");
     assert!(last().contains("customer_creation=always") && last().contains("setup_future_usage%5D=off_session"), "{}", last());
@@ -1582,6 +1584,7 @@ async fn saved_payment_method_pays_due_invoices() {
     sqlx::query("UPDATE invoices SET sepa_file_id = 0 WHERE id = ?").bind(second).execute(&app.db).await.unwrap();
     assert!(!kim.page(&format!("/invoices/{second}")).await.contains("buchen wir am F\u{e4}lligkeitstag"));
     sqlx::query("UPDATE invoices SET sepa_file_id = NULL WHERE id = ?").bind(second).execute(&app.db).await.unwrap();
+    assert_eq!(status(old).await.0, "unpaid", "saving a payment method is no consent to charge what was overdue before");
     crate::billing::run(&app, "2026-01-15").await.unwrap();
     assert_eq!(status(second).await, ("paid".into(), Some("stripe".into())));
     assert_eq!(last(), format!("intent webnoobs-invoice-{second} cus_1 pm_1 true {second}"));

@@ -773,9 +773,12 @@ async fn saved_payment_method_pays_due_invoices() {
             a.lock().unwrap().push(format!("checkout {body}"));
             Json(json!({ "url": "https://pay.test/session" }))
         }))
-        .route("/v1/customers/{customer}/payment_methods", get(|axum::extract::RawQuery(query): axum::extract::RawQuery| async move {
+        .route("/v1/customers/{customer}/payment_methods", get(|Path(customer): Path<String>, axum::extract::RawQuery(query): axum::extract::RawQuery| async move {
             // The newest method is a bank debit, which takes days; asked for cards, Stripe lists the card.
             let card = query.unwrap_or_default().contains("type=card");
+            if customer == "cus_debit_only" {
+                return Json(json!({ "data": if card { json!([]) } else { json!([{ "id": "pm_debit" }]) } }));
+            }
             Json(json!({ "data": [{ "id": if card { "pm_1" } else { "pm_debit" } }] }))
         }))
         .route("/v1/payment_intents", post(move |headers: axum::http::HeaderMap, Form(form): Form<HashMap<String, String>>| async move {
@@ -860,4 +863,13 @@ async fn saved_payment_method_pays_due_invoices() {
     assert!(!kim.page("/profile").await.contains("Gespeichertes Zahlungsmittel"));
     crate::billing::run(&app, "2026-02-01").await.unwrap();
     assert_eq!(status(third).await.0, "unpaid", "nothing saved, nothing charged");
+
+    // A client whose saved method is a bank debit only: the charge that was announced is reported
+    // as failed, it does not just not happen.
+    sqlx::query("UPDATE users SET pay_gateway = 'stripe', pay_customer = 'cus_debit_only'").execute(&app.db).await.unwrap();
+    let fourth = crate::billing::manual_invoice(&app, 1, "More", 500, "2026-03-01").await.unwrap();
+    crate::billing::run(&app, "2026-03-15").await.unwrap();
+    assert_eq!(status(fourth).await.0, "unpaid");
+    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%no card is saved%'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(told, 2, "one line each for the two open invoices");
 }

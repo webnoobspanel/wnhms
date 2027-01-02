@@ -794,7 +794,11 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         "SELECT DISTINCT v.id FROM invoices v JOIN invoice_items i ON i.invoice_id = v.id
          JOIN services s ON s.id = i.service_id
          WHERE v.status = 'unpaid' AND coalesce(v.sepa_file_id, 0) = 0 -- not while the bank is collecting it
-           AND ((s.status = 'pending' AND v.due_date < date(?1, ?2)) OR s.status = 'cancelled')",
+           -- An order of a client with a mandate waits for the next debit file, and that client
+           -- was told to do nothing: the wait is ours. After a debit came back (0) it is theirs again.
+           AND ((s.status = 'pending' AND v.due_date < date(?1, ?2)
+                 AND (v.sepa_file_id = 0 OR NOT EXISTS (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))
+                OR s.status = 'cancelled')",
         today,
         EXPIRE_UNPAID_ORDER_AFTER,
     )
@@ -1088,6 +1092,19 @@ mod tests {
         assert_eq!(service(&app).await.0, "active");
         assert_eq!(count(&app, "SELECT count(*) FROM invoices").await, 1, "no renewal invoice");
         run(&app, "2026-02-10").await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn an_order_waiting_for_the_debit_file_does_not_expire() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'A')").execute(&app.db).await.unwrap();
+        order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap(); // due 01-08
+        run(&app, "2026-02-20").await.unwrap();
+        assert_eq!(service(&app).await.0, "pending", "the team makes the debit files, monthly at some hosts");
+        // The debit came back: now it is an unpaid order like any other.
+        sqlx::query("UPDATE invoices SET sepa_file_id = 0").execute(&app.db).await.unwrap();
+        run(&app, "2026-02-20").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
     }
 

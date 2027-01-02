@@ -366,7 +366,7 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
 /// that prints bank details then gets the invoice paid twice.
 pub(crate) async fn asks_for_transfer(app: &App, s: &settings::Settings, invoice: &Invoice) -> Result<bool, sqlx::Error> {
     let from_credit = settings::prepaid_only(s) && !invoice.topup;
-    Ok(!from_credit && collected(app, s, invoice).await?.is_none() && !charged(app, invoice).await?)
+    Ok(!from_credit && !being_collected(invoice) && collected(app, s, invoice).await?.is_none() && !charged(app, invoice).await?)
 }
 
 /// The mandate (reference, masked IBAN, date) an open invoice is collected with, if it is.
@@ -395,6 +395,12 @@ async fn charged(app: &App, invoice: &Invoice) -> Result<bool, sqlx::Error> {
     .await
 }
 
+/// Whether an open invoice is in a direct debit file the bank has. Paying it another way as
+/// well would pay it twice, also after the mandate was revoked: the file is out.
+fn being_collected(invoice: &Invoice) -> bool {
+    invoice.status == "unpaid" && invoice.sepa_file_id.is_some_and(|file| file > 0)
+}
+
 async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
     let s = settings::load(&app.db).await?;
     let invoice = load_invoice(&app, &user, id).await?;
@@ -407,7 +413,9 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
     // A top-up the debit has not picked up yet can be paid another way: the debit comes two weeks
     // later at the earliest, too late for a client whose service waits for the credit.
     let debit_waits = invoice.topup && invoice.sepa_file_id.is_none();
-    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && (debit.is_none() || debit_waits) && !prepaid_only {
+    // In a file the bank has: it is collected even if the mandate was revoked since.
+    let in_file = being_collected(&invoice);
+    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && (debit.is_none() || debit_waits) && !prepaid_only && !in_file {
         app.plugins
             .gateways
             .iter()
@@ -425,7 +433,8 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
         .and_then(|iban| totp::qr_svg(&giro_code(&s["company_name"], &iban, invoice.total_cents, &ictx.number)).ok());
     let ctx = context! {
         giro,
-        credit_cents => if debit.is_some() { 0 } else { billing::credit_balance(&app.db, invoice.user_id).await? },
+        in_file,
+        credit_cents => if debit.is_some() || in_file { 0 } else { billing::credit_balance(&app.db, invoice.user_id).await? },
         // Whether cancelling this paid invoice sends the money back by itself.
         payment_ref => sqlx::query_scalar::<_, bool>("SELECT payment_ref != '' FROM invoices WHERE id = ?").bind(id).fetch_one(&app.db).await?,
         // None = the e-invoice can be made; else what the admin has to fill in first.
@@ -464,7 +473,9 @@ fn e_invoice_missing(missing: &[String]) -> String {
 }
 
 async fn pay_credit(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
-    load_invoice(&app, &user, id).await?;
+    if being_collected(&load_invoice(&app, &user, id).await?) {
+        return redirect(&format!("/invoices/{id}"));
+    }
     if !billing::pay_from_credit(&app, id, Some(user.id)).await? {
         return Err(bad(tr("The credit does not cover this invoice.")));
     }
@@ -523,7 +534,7 @@ async fn topup_withdraw(State(app): State<App>, user: User, Path(id): Path<i64>)
 async fn pay(State(app): State<App>, user: User, Path((id, key)): Path<(i64, String)>) -> Page {
     let s = settings::load(&app.db).await?;
     let invoice = load_invoice(&app, &user, id).await?;
-    if invoice.status != "unpaid" {
+    if invoice.status != "unpaid" || being_collected(&invoice) {
         return redirect(&format!("/invoices/{id}"));
     }
     if settings::prepaid_only(&s) && !invoice.topup {

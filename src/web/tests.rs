@@ -1801,3 +1801,22 @@ async fn a_reset_link_does_not_outlive_the_address_it_went_to() {
     let (email, links): (String, i64) = sqlx::query_as("SELECT email, (SELECT count(*) FROM password_resets) FROM users").fetch_one(&app.db).await.unwrap();
     assert_eq!((email.as_str(), links), ("new@x.de", 0));
 }
+
+#[tokio::test]
+async fn an_invoice_in_a_debit_file_is_not_paid_another_way_as_well() {
+    let app = crate::test_app().await;
+    sqlx::query("INSERT INTO settings VALUES ('bank_details', 'IBAN DE00')").execute(&app.db).await.unwrap();
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    let invoice = crate::billing::manual_invoice(&app, 1, "Setup", 1500, "2026-01-01").await.unwrap();
+    sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 5000, 'gift')").execute(&app.db).await.unwrap();
+    let page = format!("/invoices/{invoice}");
+    assert!(kim.page(&page).await.contains("IBAN DE00"));
+    // The file went to the bank; the client has no mandate (any more).
+    sqlx::query("UPDATE invoices SET sepa_file_id = 3").execute(&app.db).await.unwrap();
+    let shown = kim.page(&page).await;
+    assert!(shown.contains("bereits per Lastschrift eingezogen") && !shown.contains("IBAN DE00") && !shown.contains(&format!("{page}/credit")), "{shown}");
+    kim.send("POST", &format!("{page}/credit"), "", None).await;
+    let status: String = sqlx::query_scalar("SELECT status FROM invoices").fetch_one(&app.db).await.unwrap();
+    assert_eq!(status, "unpaid", "credit does not pay what the bank collects");
+}

@@ -64,8 +64,13 @@ Rust modules can use the `webnoobs-module` crate (`signature_ok`, `Request`, `Re
 - Success: any 2xx. The body may be `{"data": {…}}`; that object replaces the service's stored data
   and is shown to the client on the service page as a key/value list (login name, IP address, …).
   Without `data`, the stored data stays.
-- Failure: any other status with a plain-text message. The admin sees it; the service keeps its
-  state and the action can be retried from the service page.
+- Failure: any other status with a plain-text message. The service keeps its state and the
+  action can be retried from the service page.
+  - Status `400`: the message is worded for the client ("This domain is already in use") and a
+    client who started the action gets to read it. Put nothing in it they should not see.
+  - Any other status: the message is for the team (admin pages, the API and the log show it). A
+    client who started the action reads a neutral sentence instead, so a command line, a path or
+    another client's name in it does no harm.
 
 The timeout is 120 seconds.
 
@@ -102,8 +107,8 @@ VM, change a PHP version. It offers them under the reserved key `_actions` in it
 Each entry becomes a button on the page of an active service, with a text field if `ask` is
 set. Pressing it sends the module the action `custom` with `service.custom_action` (the name)
 and `service.custom_input` (what the client typed, at most 253 characters, never trusted: check
-it). Answer as for any action: new `data` to store (include `_actions` again), or an error
-status with a message the client gets to read. Keys starting with `_` are not shown to the
+it). Answer as for any action: new `data` to store (include `_actions` again), or status
+`400` with a message the client gets to read (any other error status is shown to the team only). Keys starting with `_` are not shown to the
 client. Only names the stored `_actions` list offers are ever sent.
 
 ## Event webhook (any language)

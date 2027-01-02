@@ -76,7 +76,7 @@ echo '<?php echo @file_get_contents("/var/www/wn7/public/secret.php") === false 
 chown wn8:wn8 /var/www/wn8/public/spy.php
 expect "accounts can't read each other" "$(site other.org /spy.php; cat /tmp/out)" "denied"
 expect "domain is unique" "$(call create 9 example.org)" "already in use"
-expect "bad domain is refused" "$(call create 9 'x;y')" "422"
+expect "bad domain is refused" "$(call create 9 'x;y')" "400"
 
 # The client's own actions: additional domains.
 CA=add-domain; CI=shop.example.com

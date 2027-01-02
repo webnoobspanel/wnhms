@@ -30,6 +30,7 @@
  "You have no services yet.": "Du hast noch keine Dienste.",
  "Your account cannot be closed yet: it still has running services, open invoices or credit. Cancel or settle those first, or write to us.": "Dein Konto kann noch nicht geschlossen werden: Es gibt noch laufende Dienste, offene Rechnungen oder Guthaben. Bitte kündige bzw. begleiche diese zuerst oder schreib uns.",
  "Your admin account is protected by its password alone. Whoever gets it controls every client account.": "Dein Admin-Konto ist nur durch das Passwort geschützt. Wer es kennt, kontrolliert alle Kundenkonten.",
+ "Your cart has changed meanwhile. Please look at it again.": "Dein Warenkorb hat sich inzwischen geändert. Bitte sieh ihn dir noch einmal an.",
  "Your cart is empty.": "Dein Warenkorb ist leer.",
  "Your cart is full. Please order what is in it first.": "Dein Warenkorb ist voll. Bitte bestelle zuerst, was darin liegt.",
  "Your credit: {}": "Dein Guthaben: {}",

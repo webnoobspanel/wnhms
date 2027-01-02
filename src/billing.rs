@@ -237,7 +237,11 @@ pub async fn order_lines(app: &App, user_id: i64, lines: &[Line], today: &str, p
     let free = items.iter().map(|i| i.amount_cents).sum::<i64>() == 0;
     let invoice_id = insert_invoice(&mut tx, app, &s, user_id, &lang, &due, &items).await?;
     if from_cart {
-        sqlx::query("DELETE FROM cart WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
+        // A second click on "order" has read the same cart; the first one has emptied it by now.
+        let taken = sqlx::query("DELETE FROM cart WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
+        if taken.rows_affected() != lines.len() as u64 {
+            bail!("{}", i18n::tr("Your cart has changed meanwhile. Please look at it again."));
+        }
     }
     tx.commit().await?;
     if free {
@@ -998,11 +1002,11 @@ mod tests {
         sqlx::query("INSERT INTO products (name, price_cents, setup_cents, cycle, module, ask) VALUES ('Domain', 1200, 500, 'yearly', 'manual', 'Domain')")
             .execute(&app.db).await.unwrap();
         sqlx::query("INSERT INTO promo_codes (code, percent) VALUES ('HALB', 50)").execute(&app.db).await.unwrap();
-        sqlx::query("INSERT INTO cart (user_id, product_id) VALUES (1, 1)").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO cart (user_id, product_id) VALUES (1, 1), (1, 2), (1, 2)").execute(&app.db).await.unwrap();
         let line = |product_id, label: &str| Line { product_id, label: label.into(), options: vec![] };
         assert!(order_lines(&app, 1, &[], "2026-01-31", "", true).await.is_err());
         assert!(order_lines(&app, 1, &[line(1, ""), line(9, "")], "2026-01-31", "", true).await.is_err());
-        assert_eq!(count(&app, "SELECT (SELECT count(*) FROM services) + (SELECT count(*) FROM invoices) - (SELECT count(*) FROM cart)").await, -1, "a failed order leaves nothing behind");
+        assert_eq!(count(&app, "SELECT (SELECT count(*) FROM services) + (SELECT count(*) FROM invoices) - (SELECT count(*) FROM cart)").await, -3, "a failed order leaves nothing behind");
 
         let invoice = order_lines(&app, 1, &[line(1, ""), line(2, "a.de"), line(2, "b.de")], "2026-01-31", "halb", true).await.unwrap();
         let items: Vec<(String, i64)> = sqlx::query_as("SELECT description, amount_cents FROM invoice_items WHERE invoice_id = ? ORDER BY id").bind(invoice).fetch_all(&app.db).await.unwrap();

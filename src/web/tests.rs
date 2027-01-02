@@ -1443,6 +1443,18 @@ async fn stripe_webhook_pays_the_invoice() {
     }
     let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%which is cancelled%'").fetch_one(&app.db).await.unwrap();
     assert_eq!(noted, 1);
+
+    // Nor is a second payment: the invoice went through the bank, then the card payment arrives too.
+    let double = crate::billing::manual_invoice(&app, 1, "Twice", 900, "2026-01-01").await.unwrap();
+    crate::billing::mark_paid(&app, double, "bank", None).await.unwrap();
+    let body = event(900).replace(&format!("\"{invoice}\""), &format!("\"{double}\""));
+    for _ in 0..2 {
+        assert_eq!(hook(body.clone(), signed(&body, "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    }
+    // Stripe repeating the event for the invoice it paid itself is no second payment.
+    assert_eq!(hook(event(1500), signed(&event(1500), "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%arrived twice%'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(noted, 1);
 }
 
 /// Stripe keeps the payment method of the first checkout; later invoices are charged to it on

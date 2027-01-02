@@ -1193,7 +1193,26 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     for together in due.chunk_by(|a, b| (a.1, &a.3) == (b.1, &b.3)) {
         let (user_id, next_due) = (together[0].1, &together[0].3);
         let lang = mail::user_lang(&app.db, user_id).await?;
-        let items: Vec<Item> = together
+        let mut tx = app.tx().await?;
+        // The list is as old as the groups before this one took (their modules are asked on
+        // payment): what was cancelled, ended or moved to another plan since is left out and
+        // read again by the next run.
+        let mut still = vec![];
+        for row in together {
+            let same: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM services WHERE id = ? AND status = 'active' AND NOT cancel_at_period_end AND next_due = ? AND price_cents = ?)")
+                .bind(row.0)
+                .bind(next_due)
+                .bind(row.2)
+                .fetch_one(&mut *tx)
+                .await?;
+            if same {
+                still.push(row);
+            }
+        }
+        if still.is_empty() {
+            continue;
+        }
+        let items: Vec<Item> = still
             .iter()
             .map(|(service_id, _, price, _, name, label, details, cycle)| Item {
                 service_id: Some(*service_id),
@@ -1204,7 +1223,6 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
                 amount_cents: *price,
             })
             .collect();
-        let mut tx = app.tx().await?;
         // A term that began in the past (the client paid the one before late, the team released a
         // hold, an import) is not written as overdue already: the client would be suspended again
         // within the hour, for an invoice they had no day to pay. It falls due today instead.

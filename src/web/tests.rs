@@ -479,11 +479,17 @@ async fn full_journey() {
     let resets = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM password_resets WHERE user_id = 2").fetch_one(&app.db).await.unwrap() };
     assert_eq!(resets().await, 1, "saving without a new address ends nothing");
     sqlx::query("UPDATE users SET verify_hash = 'welcome' WHERE id = 2").execute(&app.db).await.unwrap();
+    let open: Vec<(String, i64, String)> = sqlx::query_as("SELECT token, user_id, expires_at FROM sessions WHERE user_id = 2").fetch_all(&app.db).await.unwrap();
     admin.post("/admin/clients/2", "name=Kim&email=kim2%40x.de&company=&address=").await;
     assert_eq!(resets().await, 0, "a corrected address ends the reset links that went to the old one");
+    assert_eq!(client.post("/profile", "").await, "/login", "and the sessions of whoever came in through it");
     let link: String = sqlx::query_scalar("SELECT verify_hash FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
     assert_eq!(link, "", "and the welcome link that went there");
     admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=&address=").await;
+    // The journey goes on as Kim.
+    for (token, user, until) in open {
+        sqlx::query("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").bind(token).bind(user).bind(until).execute(&app.db).await.unwrap();
+    }
     let taken = admin.send("POST", "/admin/clients/2", "name=Kim&email=eve%40x.de&company=&address=", None).await;
     assert_eq!(taken.status, StatusCode::BAD_REQUEST);
     let log = admin.page("/admin/log").await;
@@ -1568,11 +1574,16 @@ async fn api_writes_a_one_off_invoice() {
     let written = script.send("POST", "/api/v1/invoices", r#"{"client_id": 2, "description": "Two hours of migration", "amount_cents": 15000}"#, None).await;
     let id = serde_json::from_str::<serde_json::Value>(&written.body).unwrap()["invoice_id"].as_i64().expect(&written.body);
     assert!(client.page(&format!("/invoices/{id}")).await.contains("Two hours of migration"));
+    // A line break in the description would cost the PDF's line its amount: the document has one line.
+    let broken = script.send("POST", "/api/v1/invoices", r#"{"client_id": 2, "description": "Server move\n2 hours", "amount_cents": 15000}"#, None).await;
+    let broken = serde_json::from_str::<serde_json::Value>(&broken.body).unwrap()["invoice_id"].as_i64().expect(&broken.body);
+    assert!(client.page(&format!("/invoices/{broken}")).await.contains("Server move 2 hours"));
+    assert!(script.send("POST", "/api/v1/tickets", r#"{"client_id": 2, "subject": "Maintenance\nSaturday", "message": "x"}"#, None).await.status.is_client_error());
     for wrong in [r#"{"client_id": 2, "description": " ", "amount_cents": 100}"#, r#"{"client_id": 2, "description": "x", "amount_cents": 0}"#, r#"{"client_id": 2, "description": "x", "amount_cents": 9000000000000000000}"#, r#"{"client_id": 999, "description": "x", "amount_cents": 100}"#] {
         let refused = script.send("POST", "/api/v1/invoices", wrong, None).await;
         assert!(refused.status.is_client_error() && !refused.body.contains("9.99"), "{wrong}: {}", refused.body);
     }
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM invoices").fetch_one(&app.db).await.unwrap(), 1);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM invoices").fetch_one(&app.db).await.unwrap(), 2);
 }
 
 #[tokio::test]

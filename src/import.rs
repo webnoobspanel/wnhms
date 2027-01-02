@@ -106,6 +106,9 @@ pub async fn run(app: &App, kind: &str, text: &str) -> Result<String> {
             for (n, row) in table.rows.iter().enumerate() {
                 let line = n + 2;
                 let (email, product, label, due) = (table.get(row, "email"), table.get(row, "product"), table.get(row, "label"), table.get(row, "next_due"));
+                if label.chars().count() > 253 || label.chars().any(char::is_control) {
+                    bail!("line {line}: the label is one line of at most 253 characters");
+                }
                 let user: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
                     .bind(email)
                     .fetch_optional(&mut *tx)

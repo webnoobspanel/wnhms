@@ -789,6 +789,9 @@ pub async fn ticket_for(app: &App, user: &crate::auth::User, id: i64, subject: &
     if subject.is_empty() || body.is_empty() {
         return Err(bad(tr("Subject and message must not be empty.")));
     }
+    if subject.chars().count() > 150 || subject.chars().any(char::is_control) {
+        return Err(bad(tr("Please keep the subject to one line of at most 150 characters.")));
+    }
     // Not for the team's own accounts, and not for closed ones (their password hash is empty).
     sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE id = ? AND NOT is_admin AND NOT is_support AND password_hash != ''")
         .bind(id)
@@ -900,7 +903,8 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
         return Err(bad(tr("Please enter your name and a valid email address.")));
     }
     // As the client's own form: what is saved here, they must be able to save again.
-    if !super::details_ok(form.company.trim(), form.address.trim(), form.vat_id.trim()) {
+    let reference = form.buyer_reference.trim();
+    if !super::details_ok(form.company.trim(), form.address.trim(), form.vat_id.trim()) || reference.chars().count() > 200 || reference.chars().any(char::is_control) {
         return Err(bad(tr("Company, address or tax details are too long or have characters that are not allowed.")));
     }
     if email.len() > 254 || email.chars().any(char::is_whitespace) {
@@ -942,6 +946,10 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
         // Also without a pending change: the welcome link went to the old (mistyped) address and
         // would confirm the new one for whoever got that mail.
         sqlx::query("UPDATE users SET pending_email = '', verify_hash = '' WHERE id = ?").bind(id).execute(&app.db).await?;
+        // And whoever came in through the old address (a reset link in a stranger's mailbox) is out.
+        if id != user.id {
+            sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(id).execute(&app.db).await?;
+        }
     }
     crate::log(&app.db, Some(user.id), &logf("Client #{} edited", &[&id.to_string()])).await?;
     redirect(&format!("/admin/clients/{id}"))
@@ -1055,11 +1063,12 @@ async fn news_delete(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64
     redirect("/admin/news")
 }
 
-/// Cancellations from the public form, the open ones first.
+/// Cancellations from the public form, the open ones first; among them those of a known client,
+/// so a flood of made-up ones cannot push a real one off the page.
 async fn cancellations(State(app): State<App>, Admin(user): Admin) -> Page {
     let rows: Vec<(i64, String, String, String, bool, String, String, Option<i64>, bool, String, bool)> = sqlx::query_as(
         "SELECT id, name, email, contract, extraordinary, reason, wanted, user_id, handled, created_at, withdrawal
-         FROM cancellations ORDER BY handled, id DESC LIMIT 100",
+         FROM cancellations ORDER BY handled, user_id IS NULL, id DESC LIMIT 100",
     )
     .fetch_all(&app.db)
     .await?;

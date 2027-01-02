@@ -332,6 +332,9 @@ pub async fn invoice_doc(app: &App, s: &settings::Settings, invoice: &Invoice) -
     .bind(id)
     .fetch_all(&app.db)
     .await?;
+    // One line each: the PDF is built line by line, and a description with a line break in it
+    // (from the API or an import) would lose its amount there.
+    let items: Vec<_> = items.into_iter().map(|(text, a, b, c, d)| (text.split_whitespace().collect::<Vec<_>>().join(" "), a, b, c, d)).collect();
     // Closed invoices show seller and buyer as they were then, open ones as they are now.
     let (name, company, address, vat_id, parties): (String, String, String, String, String) = sqlx::query_as(
         "SELECT u.name, u.company, u.address, u.vat_id, v.parties FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?",

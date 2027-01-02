@@ -230,9 +230,10 @@ async fn set_language(State(app): State<App>, axum::extract::Path(code): axum::e
         .unwrap_or("/");
     // The answer to a form (a refusal, say) has that form's address, which only takes the form:
     // back to the page the form is on.
-    let back = match *back.splitn(4, '/').collect::<Vec<_>>() {
+    let back = match *back.split('/').collect::<Vec<_>>() {
         ["", "profile", _, ..] => "/profile".to_owned(),
-        ["", kind @ ("services" | "invoices" | "tickets"), id, _] => format!("/{kind}/{id}"),
+        ["", kind @ ("services" | "invoices" | "tickets"), id, _, ..] | ["", "admin", kind @ ("services" | "invoices" | "tickets"), id, _, ..] => format!("/{kind}/{id}"),
+        ["", "admin", kind @ ("clients" | "products"), id, _, ..] => format!("/admin/{kind}/{id}"),
         ["", "credit", ..] | ["", "tickets"] => "/dashboard".to_owned(),
         _ => back.to_owned(),
     };

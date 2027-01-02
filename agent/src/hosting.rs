@@ -700,7 +700,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 // As the account itself, signal "everything I may signal": one pass of the kernel.
                 // A process that keeps starting its successor slips through pkill's list, and
                 // userdel refuses while anything of the account is left running.
-                sys.check("runuser", &["-u", user, "--", "kill", "-KILL", "-1"])?;
+                // That helper runs as the account, so the account can stop it (kill -STOP -1 in a
+                // loop): root's pkill goes first and last, and the helper gets ten seconds and an
+                // empty environment (the agent's own is not for a process of the account).
+                sys.check("pkill", &["-KILL", "-u", user])?;
+                #[rustfmt::skip]
+                sys.check("env", &["-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "timeout", "-s", "KILL", "10", "runuser", "-u", user, "--", "kill", "-KILL", "-1"])?;
                 sys.check("pkill", &["-KILL", "-u", user])?;
                 sys.run("userdel", &["--remove", user], "")?;
             }

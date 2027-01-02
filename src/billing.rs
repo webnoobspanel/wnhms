@@ -1034,7 +1034,9 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         app,
         "SELECT DISTINCT v.id FROM invoices v JOIN invoice_items i ON i.invoice_id = v.id
          WHERE i.upgrade_to IS NOT NULL AND v.status = 'unpaid' AND v.due_date < date(?1, ?2)
-           AND coalesce(v.sepa_file_id, 0) = 0", // not while the bank is collecting it
+           -- not while the bank is collecting it, nor while a mandate waits for the next debit file
+           AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL)))",
         today,
         "+0 days",
     )
@@ -2399,6 +2401,12 @@ mod order_tests {
         let before = invoices().await;
         run(&app, "2026-02-21").await.unwrap();
         assert_eq!(invoices().await, before);
+        // With a mandate the client waits for the debit, so the invoice waits for the next file.
+        sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'A')").execute(&app.db).await.unwrap();
+        run(&app, "2026-02-23").await.unwrap();
+        let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE id = ?").bind(upgrade).fetch_one(&app.db).await.unwrap();
+        assert_eq!(status, "unpaid", "the debit has not been tried yet");
+        sqlx::query("DELETE FROM mandates").execute(&app.db).await.unwrap();
         run(&app, "2026-02-23").await.unwrap();
         let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE id = ?").bind(upgrade).fetch_one(&app.db).await.unwrap();
         assert_eq!((status.as_str(), state().await.0), ("cancelled", 1));

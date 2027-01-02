@@ -66,10 +66,27 @@ async fn insert_invoice(
     due_date: &str,
     items: &[Item<'_>],
 ) -> Result<i64> {
+    insert_invoice_as(conn, app, s, user_id, lang, due_date, items, false).await
+}
+
+/// `topup`: a request to pay money in as credit. No VAT on it and no reverse charge: the VAT is
+/// on the invoices the credit pays later, and the client gets the whole amount as credit.
+#[allow(clippy::too_many_arguments)]
+async fn insert_invoice_as(
+    conn: &mut SqliteConnection,
+    app: &App,
+    s: &Settings,
+    user_id: i64,
+    lang: &str,
+    due_date: &str,
+    items: &[Item<'_>],
+    topup: bool,
+) -> Result<i64> {
     // Reverse charge: the client pays the net price of each item and owes the VAT themselves.
     let (reverse_charge, country): (bool, String) =
         sqlx::query_as("SELECT reverse_charge, country FROM users WHERE id = ?").bind(user_id).fetch_one(&mut *conn).await?;
-    let reverse_charge = reverse_charge && !settings::small_business(s);
+    // A top-up is credit in full: no reverse charge on it.
+    let reverse_charge = reverse_charge && !settings::small_business(s) && !topup;
     let net_rate = if reverse_charge { settings::tax_rate_bp(s) } else { 0 };
     let mut amounts: Vec<i64> = items.iter().map(|item| net_of_gross(item.amount_cents, net_rate)).collect();
     // Each item is rounded on its own; the last one takes the leftover cent so that the total is
@@ -80,10 +97,10 @@ async fn insert_invoice(
         *last += leftover;
     }
     // A consumer abroad pays the same price; with One-Stop-Shop rates the VAT in it is their country's.
-    let rate = if reverse_charge { 0 } else { settings::tax_rate_for(s, &country) };
+    let rate = if reverse_charge || topup { 0 } else { settings::tax_rate_for(s, &country) };
     let id = sqlx::query(
-        "INSERT INTO invoices (user_id, total_cents, tax_cents, tax_rate_bp, small_business, due_date, reverse_charge, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))",
+        "INSERT INTO invoices (user_id, total_cents, tax_cents, tax_rate_bp, small_business, due_date, reverse_charge, topup, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))",
     )
     .bind(user_id)
     .bind(total)
@@ -92,6 +109,7 @@ async fn insert_invoice(
     .bind(settings::small_business(s))
     .bind(due_date)
     .bind(reverse_charge)
+    .bind(topup)
     .execute(&mut *conn)
     .await?
     .last_insert_rowid();
@@ -278,6 +296,28 @@ pub async fn manual_invoice(app: &App, user_id: i64, description: &str, amount_c
     Ok(id)
 }
 
+/// Most a client can pay in at once.
+// shortcut: fixed at 10,000.00; make it a setting when a host asks for another limit.
+pub const TOPUP_MAX_CENTS: i64 = 1_000_000;
+
+/// The smallest top-up the host allows, or None if clients cannot top up themselves.
+pub fn topup_min_cents(s: &Settings) -> Option<i64> {
+    crate::parse_cents(&s["topup_min"]).filter(|min| (1..=TOPUP_MAX_CENTS).contains(min))
+}
+
+/// Prepaid: a request for payment over `amount_cents`. Paid by any payment method, it becomes
+/// credit (see `mark_paid`), which pays invoices and renewals from then on.
+pub async fn topup_invoice(app: &App, user_id: i64, amount_cents: i64, today: &str) -> Result<i64> {
+    let s = settings::load(&app.db).await?;
+    let mut tx = app.tx().await?;
+    let due: String = sqlx::query_scalar("SELECT date(?, '+14 days')").bind(today).fetch_one(&mut *tx).await?;
+    let lang = mail::user_lang(&mut *tx, user_id).await?;
+    let item = Item { service_id: None, period: None, description: crate::i18n::tf(&lang, "Credit top-up", &[]), details: String::new(), cycle: None, amount_cents };
+    let id = insert_invoice_as(&mut tx, app, &s, user_id, &lang, &due, &[item], true).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
 /// Runs the provisioning module, then stores the resulting status and tells the client.
 /// `actor` is the admin who asked for it, None for the system.
 pub async fn service_action(app: &App, service_id: i64, action: Action, actor: Option<i64>) -> Result<()> {
@@ -406,7 +446,7 @@ pub async fn pay_from_credit(app: &App, invoice_id: i64, actor: Option<i64>) -> 
     let booked = sqlx::query(
         "INSERT OR IGNORE INTO credits (user_id, amount_cents, note, invoice_id)
          SELECT v.user_id, -v.total_cents, ?1, v.id FROM invoices v
-         WHERE v.id = ?2 AND v.status = 'unpaid' AND v.total_cents > 0
+         WHERE v.id = ?2 AND v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.topup
            AND (SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = v.user_id) >= v.total_cents",
     )
     .bind(settings::invoice_number(&s, invoice_id))
@@ -447,6 +487,12 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
     .fetch_optional(&mut *tx)
     .await?;
     let Some(user_id) = user_id else { return Ok(()) };
+    // A paid top-up is credit from here on. At most once: the entry carries the invoice's id.
+    sqlx::query("INSERT INTO credits (user_id, amount_cents, note, invoice_id) SELECT user_id, total_cents, ?1, id FROM invoices WHERE id = ?2 AND topup")
+        .bind(logf("Top-up {}", &[&settings::invoice_number(&s, invoice_id)]))
+        .bind(invoice_id)
+        .execute(&mut *tx)
+        .await?;
     freeze_parties(&mut tx, &s, invoice_id).await?;
     let items: Vec<(i64, String, String, String)> = sqlx::query_as(
         // 'held': suspended by the team, not for the money. The payment counts, the service stays off.
@@ -670,6 +716,17 @@ pub async fn refund_invoice(app: &App, invoice_id: i64, actor: Option<i64>) -> R
     if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM invoices WHERE cancels = ? AND partial = 1)").bind(invoice_id).fetch_one(&app.db).await? {
         bail!("{}", i18n::tr("Part of this invoice was refunded already. Refund the rest as a further part."));
     }
+    // A top-up gives back credit, so the credit has to be there still.
+    let spent: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM invoices v WHERE v.id = ? AND v.topup AND v.status = 'paid'
+                        AND (SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = v.user_id) < v.total_cents)",
+    )
+    .bind(invoice_id)
+    .fetch_one(&app.db)
+    .await?;
+    if spent {
+        anyhow::bail!(crate::i18n::tr("The credit from this top-up is already spent, so it cannot be refunded."));
+    }
     let paid: Option<(String, String)> =
         sqlx::query_as("SELECT coalesce(gateway, ''), payment_ref FROM invoices WHERE id = ? AND status = 'paid' AND cancels IS NULL AND payment_ref != ''")
             .bind(invoice_id)
@@ -785,6 +842,13 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
         .bind(from)
         .execute(&mut *tx)
         .await?;
+        // A refunded top-up takes its credit back with it.
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) SELECT user_id, -total_cents, ?1 FROM invoices WHERE id = ?2 AND topup AND ?3 = 'paid'")
+            .bind(logf("Top-up {} refunded", &[&settings::invoice_number(&s, invoice_id)]))
+            .bind(invoice_id)
+            .bind(from)
+            .execute(&mut *tx)
+            .await?;
         freeze_parties(&mut tx, &s, invoice_id).await?;
         let document = sqlx::query(
             "INSERT INTO invoices (user_id, status, total_cents, tax_cents, tax_rate_bp, small_business, due_date, cancels, parties, reverse_charge, created_at)
@@ -1072,7 +1136,15 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         EXPIRE_UNPAID_ORDER_AFTER,
     )
     .await?;
-    for invoice_id in stale {
+    // A top-up nobody paid goes the same way, so that it does not stay open for good.
+    let unpaid_topups = ids(
+        app,
+        "SELECT v.id FROM invoices v WHERE v.topup AND v.status = 'unpaid' AND coalesce(v.sepa_file_id, 0) = 0 AND v.due_date < date(?1, ?2)",
+        today,
+        EXPIRE_UNPAID_ORDER_AFTER,
+    )
+    .await?;
+    for invoice_id in stale.into_iter().chain(unpaid_topups) {
         cancel_invoice(app, invoice_id, None).await?;
     }
 
@@ -1140,7 +1212,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     for (sent, days) in REMINDER_DAYS.iter().enumerate() {
         let late: Vec<(i64, i64, i64)> = sqlx::query_as(
             "UPDATE invoices AS v SET reminders = reminders + 1
-             WHERE status = 'unpaid' AND reminders = ?1 AND due_date <= date(?2, ?3)
+             WHERE status = 'unpaid' AND NOT topup AND reminders = ?1 AND due_date <= date(?2, ?3)
                AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
                     (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))
              RETURNING id, user_id, total_cents",
@@ -1680,6 +1752,42 @@ mod tests {
         assert_eq!(count(&app, &collectable).await, 0, "a term that never starts is not collected");
         sqlx::query("UPDATE services SET cancel_at_period_end = 0").execute(&app.db).await.unwrap();
         assert_eq!(count(&app, &collectable).await, 1, "taking the cancellation back makes it due again");
+    }
+
+    #[tokio::test]
+    async fn a_paid_top_up_is_credit() {
+        let app = app_with_client().await;
+        let balance = || async { credit_balance(&app.db, 1).await.unwrap() };
+        // Also for a business client abroad: the whole amount, no reverse charge on a top-up.
+        sqlx::query("UPDATE users SET reverse_charge = 1").execute(&app.db).await.unwrap();
+        let topup = topup_invoice(&app, 1, 5000, "2026-01-01").await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM invoices WHERE topup AND total_cents = 5000 AND tax_cents = 0 AND tax_rate_bp = 0 AND NOT reverse_charge").await, 1);
+        sqlx::query("UPDATE users SET reverse_charge = 0").execute(&app.db).await.unwrap();
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 6000, 'gift')").execute(&app.db).await.unwrap();
+        assert!(!pay_from_credit(&app, topup, None).await.unwrap(), "credit does not buy credit");
+        sqlx::query("DELETE FROM credits").execute(&app.db).await.unwrap();
+
+        mark_paid(&app, topup, "bank", None).await.unwrap();
+        mark_paid(&app, topup, "bank", None).await.unwrap();
+        assert_eq!(balance().await, 5000, "booked once");
+        let order = order(&app, 1, 1, "", "2026-01-02", "", &[]).await.unwrap();
+        assert!(pay_from_credit(&app, order, None).await.unwrap());
+        assert_eq!(balance().await, 3810);
+
+        // What is spent cannot be sent back; with the credit there again it can, and is gone then.
+        assert!(refund_invoice(&app, topup, None).await.is_err());
+        assert_eq!(balance().await, 3810);
+        sqlx::query("INSERT INTO credits (user_id, amount_cents, note) VALUES (1, 1190, 'gift')").execute(&app.db).await.unwrap();
+        refund_invoice(&app, topup, None).await.unwrap();
+        assert_eq!(balance().await, 0);
+
+        // One nobody pays is not chased, and is dropped after a while.
+        let open = topup_invoice(&app, 1, 2000, "2026-03-01").await.unwrap(); // due 03-15
+        run(&app, "2026-03-29").await.unwrap();
+        assert_eq!(count(&app, &format!("SELECT count(*) FROM invoices WHERE id = {open} AND status = 'unpaid' AND reminders = 0")).await, 1);
+        run(&app, "2026-03-30").await.unwrap();
+        assert_eq!(count(&app, &format!("SELECT count(*) FROM invoices WHERE id = {open} AND status = 'cancelled'")).await, 1);
+        assert_eq!(balance().await, 0);
     }
 
     #[tokio::test]

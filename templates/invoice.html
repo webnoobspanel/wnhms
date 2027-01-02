@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import st %}
-{% set heading = _("Invoice correction {}", invoice.number) if invoice.partial else (_("Cancellation document {}", invoice.number) if invoice.cancels else _("Invoice {}", invoice.number)) %}
+{% set heading = _("Invoice correction {}", invoice.number) if invoice.partial else (_("Cancellation document {}", invoice.number) if invoice.cancels else (_("Credit top-up {}", invoice.number) if invoice.topup else _("Invoice {}", invoice.number))) %}
 {% block title %}{{ heading }}{% endblock %}
 {% block main %}
 <div class="paper">
@@ -25,7 +25,7 @@
   {% if invoice.partial %}{{ _("This document gives back part of invoice") }} <a href="/invoices/{{ invoice.cancels }}">{{ refs.cancels }}</a>; {{ _("the rest of that invoice stands.") }}
   {% else %}{{ _("This document cancels invoice") }} <a href="/invoices/{{ invoice.cancels }}">{{ refs.cancels }}</a>.{% endif %}
   {% else %}
-  {{ _("Invoice date: {}", invoice.created_at[:10]|date) }}<br>
+  {{ _("Date: {}", invoice.created_at[:10]|date) if invoice.topup else _("Invoice date: {}", invoice.created_at[:10]|date) }}<br>
   {{ _("Due on {}", invoice.due_date|date) }}<br>
   {{ st(invoice.status) }}{% if invoice.paid_at %} {{ _("on {}", invoice.paid_at[:10]|date) }}{% endif %}
   {% if refs.cancelled_by %}<br>{{ _("Cancelled by") }} <a href="/invoices/{{ refs.cancelled_by }}">{{ refs.cancelled_by_number }}</a>{% if invoice.paid_at %} ({{ _("the payment is refunded") }}){% endif %}{% endif %}
@@ -53,13 +53,14 @@
 </table>
 {% if invoice.small_business %}<p>{{ _("Under § 19 UStG no VAT is charged.") }}</p>{% endif %}
 {% if invoice.reverse_charge %}<p>{{ _("Reverse charge: the recipient of the service owes the VAT.") }}</p>{% endif %}
-{% if not invoice.cancels %}<p class="muted">{{ _("Unless stated otherwise, the service date is the invoice date.") }}</p>{% endif %}
+{% if invoice.topup %}<p>{{ _("This is a request for payment, not an invoice. The amount becomes credit; VAT is shown on the invoices that are paid from it.") }}</p>
+{% elif not invoice.cancels %}<p class="muted">{{ _("Unless stated otherwise, the service date is the invoice date.") }}</p>{% endif %}
 {% if seller.footer %}<p class="pre">{{ seller.footer }}</p>{% endif %}
 </div>
 
 <div class="noprint">
 <p><a href="/invoices/{{ invoice.id }}/pdf">{{ _("Download as PDF") }}</a>
-  {%- if not e_invoice_missing %} · <a href="/invoices/{{ invoice.id }}/xml">{{ _("Download as e-invoice (XRechnung)") }}</a>{% endif %}</p>
+  {%- if not e_invoice_missing and not invoice.topup %} · <a href="/invoices/{{ invoice.id }}/xml">{{ _("Download as e-invoice (XRechnung)") }}</a>{% endif %}</p>
 {% if e_invoice_missing and user.is_admin %}<p class="muted">{{ e_invoice_missing }}</p>{% endif %}
 {% if debit %}<p class="note">{{ _("We collect this invoice by SEPA direct debit from account {} (mandate {}). You do not need to do anything.", debit[1], debit[0]) }}</p>{% endif %}
 {% if charged %}<p class="note">{{ _("Your saved payment method is charged with this invoice on the due date. You do not need to do anything.") }}</p>{% endif %}

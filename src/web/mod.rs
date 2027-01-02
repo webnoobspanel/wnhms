@@ -360,6 +360,8 @@ pub struct Invoice {
     pub cancels: Option<i64>,
     /// A correction document: it gives back part of the invoice, which stays paid.
     pub partial: bool,
+    /// A request to pay in credit, not an invoice for a service.
+    pub topup: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -416,7 +418,7 @@ pub const SERVICES: &str = "SELECT s.id, s.user_id, p.name AS product, u.email, 
     ORDER BY s.id DESC LIMIT ?3 OFFSET ?4";
 
 pub const INVOICES: &str = "SELECT v.id, v.user_id, u.email, v.status, v.total_cents, v.tax_cents, v.tax_rate_bp,
-        v.small_business, v.reverse_charge, v.sepa_file_id, v.due_date, v.created_at, v.paid_at, v.gateway, v.cancels, v.partial
+        v.small_business, v.reverse_charge, v.sepa_file_id, v.due_date, v.created_at, v.paid_at, v.gateway, v.cancels, v.partial, v.topup
     FROM invoices v JOIN users u ON u.id = v.user_id
     WHERE (?1 IS NULL OR v.user_id = ?1)
       AND (?2 IS NULL OR v.status = ?2 OR (?2 = 'past due' AND v.status = 'unpaid' AND v.due_date < date('now', 'localtime')))

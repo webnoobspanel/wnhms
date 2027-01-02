@@ -457,6 +457,7 @@ chown wn7 /var/www/wn7/chain.sh
 for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do runuser -u wn7 -- setsid sh /var/www/wn7/chain.sh >/dev/null 2>&1; done
 sleep 1
 echo '* * * * * true' > /var/spool/cron/crontabs/wn7
+[ "$(id -u wn7)" = 2000007 ] || fail "the account has not the user id of its service number: $(id -u wn7)"
 expect "terminate" "$(call terminate 7 '')" "200"
 getent group wn7 >/dev/null && fail "the group of the terminated account is still there"
 [ -e /var/spool/cron/crontabs/wn7 ] && fail "the crontab of the terminated account is still there"

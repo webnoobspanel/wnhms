@@ -409,7 +409,7 @@ impl Account<'_> {
         // cron turns % into a line break, so that is refused too.
         if times.len() != 5
             || command.is_empty()
-            || times.iter().any(|t| !t.bytes().all(|b| b.is_ascii_digit() || b"*/,-".contains(&b)))
+            || times.iter().zip([(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)]).any(|(field, (low, high))| !cron_field(field, low, high))
             || task.chars().any(|c| c.is_control() || c == '%')
         {
             return Err(say("A scheduled task is five time fields and a command, like: */15 * * * * php public/cron.php (digits, * / , - in the time fields; no % in the command)", &[]));
@@ -654,17 +654,33 @@ pub fn say(text: &str, args: &[&str]) -> anyhow::Error {
     anyhow::Error::new(webnoobs_module::ForClient(message))
 }
 
+/// Whether cron takes this time field: numbers, ranges and steps within the field's bounds. A
+/// field it rejects ("61", "5-1", "*/0") makes it skip the whole file without a word to anyone.
+fn cron_field(field: &str, low: u32, high: u32) -> bool {
+    let number = |n: &str| n.parse::<u32>().ok().filter(|n| n.to_string().len() <= 2 && (low..=high).contains(n));
+    field.split(',').all(|item| {
+        let (range, step) = item.split_once('/').map_or((item, None), |(range, step)| (range, Some(step)));
+        let range_ok = range == "*"
+            || match range.split_once('-') {
+                Some((from, to)) => matches!((number(from), number(to)), (Some(from), Some(to)) if from <= to),
+                // cron takes a step only after a range or a star.
+                None => step.is_none() && number(range).is_some(),
+            };
+        range_ok && step.is_none_or(|step| step.parse::<u32>().is_ok_and(|step| (1..=high).contains(&step)))
+    })
+}
+
 /// Connections one account's database login may hold at a time. The server has 151 for
 /// everybody by default; without a limit one site (or one script in a loop) takes them all.
 // shortcut: one number for every plan; make it a product setting when a plan needs more.
 const DB_CONNECTIONS: u32 = 25;
-/// Accounts get the user id UID_BASE + service number: above what useradd hands out by itself.
 /// Root's part of ending an account's programs: until a pass finds none. The account can stop the
 /// helper that runs as itself, and a program that keeps starting its successor can slip through
 /// one pass; "done" must mean that nothing is left running. What has ended and only waits for its
 /// parent to notice (a zombie) does not count: it runs nothing, and pkill would find it for ever.
 const SWEEP: &str = "for pass in 1 2 3 4 5; do pkill -KILL -u \"$1\"; pgrep -u \"$1\" -r R,S,D,T,t,I >/dev/null || exit 0; sleep 1; done; echo \"programs of $1 are still running\" >&2; exit 1";
 
+/// Accounts get the user id UID_BASE + service number: above what useradd hands out by itself.
 const UID_BASE: u64 = 2_000_000;
 
 pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceCtx) -> Result<Option<Value>> {
@@ -1356,10 +1372,14 @@ pub mod tests {
         assert_eq!(set["Scheduled task"], "*/15 * * * * php public/cron.php --all");
         assert!(sys.files[CRON].ends_with("\n*/15 * * * * wn7 cd /var/www/wn7 && php public/cron.php --all\n"), "{}", sys.files[CRON]);
         // Nothing that is not a schedule plus a command on one line gets into root's cron file.
-        for bad in ["", "* * * * *", "* * * * php x.php", "@reboot x x x x sh", "* * * * * date +%s", "* * * * * a\n* * * * * root id", "*/5 * * $(id) * x", "a b c d e f"] {
+        for bad in ["", "* * * * *", "* * * * php x.php", "@reboot x x x x sh", "* * * * * date +%s", "* * * * * a\n* * * * * root id", "*/5 * * $(id) * x", "a b c d e f", "61 * * * * x", "* 24 * * * x", "* * 0 * * x", "* * * 13 * x", "* * * * 8 x", "5-1 * * * * x", "*/0 * * * * x", "- * * * * x", "1,,2 * * * * x", "/5 * * * * x", "5/5 * * * * x"] {
             assert!(custom(&mut sys, 7, "example.org", "set-cron", bad, &data).is_err(), "{bad}");
         }
         assert_eq!(sys.files[CRON].lines().count(), 4, "refused tasks change nothing");
+        for good in ["0,30 8-18/2 1,15 */3 1-5 x", "59 23 31 12 7 x", "* * * * * x"] {
+            assert!(cron_field(good.split(' ').next().unwrap(), 0, 59), "{good}");
+        }
+        assert!(cron_field("8-18/2", 0, 23) && cron_field("*/3", 1, 12) && cron_field("1-5", 0, 7));
 
         // A suspended account runs nothing; unsuspending brings the task back from the service's data.
         let mut service = svc(7, "example.org");

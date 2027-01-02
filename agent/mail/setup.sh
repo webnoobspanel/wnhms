@@ -4,6 +4,8 @@
 #   MAIL_DIR=/etc/webnoobs-mail
 #   MAIL_UPDATE="postmap /etc/webnoobs-mail/mailboxes /etc/webnoobs-mail/domains /etc/webnoobs-mail/forwards"
 set -eu
+# Whatever root's shell has set: Postfix and Dovecot must be able to read what is made here.
+umask 022
 D=/etc/webnoobs-mail
 
 # The password hashes: for root and Dovecot's login check, nobody else.

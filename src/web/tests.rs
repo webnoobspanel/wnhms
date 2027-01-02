@@ -311,6 +311,11 @@ async fn full_journey() {
     watcher.bearer = made.body.split("id=\"new-token\">").nth(1).unwrap().split('<').next().unwrap().to_owned();
     assert!(watcher.page("/api/v1/clients").await.contains("kim@x.de"));
     assert_eq!(watcher.status("HEAD", "/api/v1/clients").await, StatusCode::OK, "HEAD only looks too");
+    // Service logins are not for a token that only watches.
+    sqlx::query("UPDATE services SET data = '{\"Password\":\"hunter2secret\"}' WHERE id = 1").execute(&app.db).await.unwrap();
+    assert!(script.page("/api/v1/services").await.contains("hunter2secret"));
+    let seen = watcher.page("/api/v1/services").await;
+    assert!(seen.contains("\"data\":\"{}\"") && !seen.contains("hunter2secret"), "{seen}");
     let refused = watcher.send("POST", "/api/v1/invoices/5/cancel", "", None).await;
     assert!(refused.status == StatusCode::FORBIDDEN && refused.body.contains("may only read"), "{}", refused.body);
     assert_eq!(watcher.send("POST", "/api/v1/services/1/suspend", "", None).await.status, StatusCode::FORBIDDEN);

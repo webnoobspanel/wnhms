@@ -13,7 +13,7 @@ the token, or taking away the admin's rights, stops it at once. Without a valid 
 `401`.
 
 A token made with "May only read" answers the requests under Reading and refuses those under
-Changing with `403`.
+Changing with `403`. It gets services without their logins: `data` is `{}` for it.
 
 Errors are JSON, `{"error": "..."}`, with a fitting status: `400` for a request that cannot be
 done (the message says why), `404` for unknown ids, `500` for our bugs.

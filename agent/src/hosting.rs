@@ -363,15 +363,42 @@ pub fn retry_certificates(sys: &mut impl System, cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-/// Another account's vhost that already serves this domain, if any.
+/// The nginx site that already serves this domain, if any: another account's, or one of the
+/// server's own (the billing panel, webmail). A client who could order such a name would get a
+/// site under the operator's certificate, and their account's end would delete that certificate.
 fn domain_owner(sys: &mut impl System, acct: &Account, domain: &str) -> Option<String> {
     // Taken means: someone serves the name itself or its www twin.
     let (www, bare) = (format!("www.{domain}"), domain.strip_prefix("www.").unwrap_or(domain));
     let own = acct.vhost.rsplit('/').next().unwrap_or_default().to_owned();
-    sys.list(&acct.cfg.nginx_dir).into_iter().filter(|name| name.starts_with("webnoobs-") && *name != own).find(|name| {
+    sys.list(&acct.cfg.nginx_dir).into_iter().filter(|name| *name != own).find(|name| {
         let conf = sys.read(&format!("{}/{name}", acct.cfg.nginx_dir)).unwrap_or_default();
-        served_names(&conf).iter().any(|n| *n == domain || *n == www || *n == bare)
+        // Every server block of the file: the operator's files are not written by us.
+        // shortcut: reads the files in NGINX_DIR only, not conf.d or includes; list those too when an operator keeps sites there.
+        let conf = conf.replace(';', " ; ");
+        let mut words = conf.split_whitespace();
+        while words.by_ref().any(|word| word == "server_name") {
+            if words.by_ref().take_while(|word| *word != ";").any(|name| [domain, &www, bare].iter().any(|wanted| name_covers(name, wanted))) {
+                return true;
+            }
+        }
+        false
     })
+}
+
+/// Whether a name from an nginx `server_name` line serves `domain`: the name itself, or one of
+/// nginx's wildcard forms (`*.example.com`, `.example.com`, `www.example.*`).
+// shortcut: a regular expression name (`~^www\d+\.example\.com$`) is not evaluated; add a regex crate when an operator uses one for names clients could order.
+fn name_covers(name: &str, domain: &str) -> bool {
+    let name = name.trim_matches(|c| c == '"' || c == '\'').to_ascii_lowercase();
+    if let Some(parent) = name.strip_prefix("*.") {
+        domain.ends_with(&format!(".{parent}"))
+    } else if let Some(parent) = name.strip_prefix('.') {
+        domain == parent || domain.ends_with(&name)
+    } else if let Some(start) = name.strip_suffix(".*") {
+        domain.starts_with(&format!("{start}."))
+    } else {
+        name == domain
+    }
 }
 
 thread_local! {
@@ -815,6 +842,13 @@ pub mod tests {
         assert!(!sys.log.iter().any(|l| l.starts_with("useradd")));
 
         // The same domain can't be given to a second account.
+        // The server's own sites are taken too, whichever block of the file names them.
+        sys.files.insert("/etc/nginx/sites-enabled/panel".into(), "server { server_name _; }\nserver {\n  listen 443 ssl;\n  server_name Billing.Example.com\n    mail.example.com;\n}\n".into());
+        // Also written with a tab, in quotes, or as one of nginx's wildcards.
+        sys.files.insert("/etc/nginx/sites-enabled/more".into(), "server {\n  server_name\tpanel.example.net \"quoted.example.net\";\n}\nserver { server_name *.wild.example.net .both.example.net shop.*; }\n".into());
+        for taken in ["billing.example.com", "www.mail.example.com", "panel.example.net", "quoted.example.net", "login.wild.example.net", "both.example.net", "a.both.example.net", "shop.de"] {
+            assert!(apply(&mut sys, &cfg, Action::Create, &svc(8, taken)).unwrap_err().to_string().contains("already in use"), "{taken}");
+        }
         let err = apply(&mut sys, &cfg, Action::Create, &svc(8, "example.org")).unwrap_err();
         assert!(err.to_string().contains("already in use"), "{err}");
         assert!(!sys.users.contains("wn8"));

@@ -302,8 +302,11 @@ fn set_quota(sys: &mut impl System, cfg: &Config, user: &str, svc: &ServiceCtx) 
     }
     let mb = svc.config["disk_mb"].as_u64().unwrap_or(0);
     let kb = (mb * 1024).to_string();
-    // Block soft and hard limit alike, no limit on the number of files.
-    sys.run("setquota", &["-u", user, &kb, &kb, "0", "0", &cfg.quota_filesystem], "").context("setting the disk quota")?;
+    // Block soft and hard limit alike. Files too: empty ones take no blocks, and enough of them
+    // leave the filesystem without room for anybody's next file.
+    // shortcut: 200 files per MB for every plan, make it a product setting when a host asks for another ratio.
+    let files = (mb * 200).to_string();
+    sys.run("setquota", &["-u", user, &kb, &kb, &files, &files, &cfg.quota_filesystem], "").context("setting the disk quota")?;
     Ok((mb > 0).then(|| format!("{mb} MB")))
 }
 
@@ -340,7 +343,12 @@ fn backup_name(name: &str) -> bool {
 
 /// The account's backups, newest first.
 fn backups(sys: &mut impl System, acct: &Account) -> Vec<String> {
-    let mut names: Vec<String> = sys.list(&format!("{}/backups", acct.home)).into_iter().filter(|name| backup_name(name)).collect();
+    let dir = format!("{}/backups", acct.home);
+    // The agent lists as root: a link put there would tell the account which backups another one has.
+    if !sys.check("test", &["!", "-L", &dir]).unwrap_or(false) {
+        return Vec::new();
+    }
+    let mut names: Vec<String> = sys.list(&dir).into_iter().filter(|name| backup_name(name)).collect();
     names.sort_by(|a, b| b.cmp(a));
     names
 }
@@ -1393,14 +1401,14 @@ pub mod tests {
         cfg.quota_filesystem = "/var/www".into();
         let data = apply(&mut sys, &cfg, Action::Create, &order).unwrap().unwrap();
         assert_eq!(data["Disk space"], "500 MB");
-        assert!(sys.log.contains(&"setquota -u wn7 512000 512000 0 0 /var/www".to_string()), "{:?}", sys.log);
+        assert!(sys.log.contains(&"setquota -u wn7 512000 512000 100000 100000 /var/www".to_string()), "{:?}", sys.log);
 
         // A plan change sets the new plan's limit; a plan without one lifts it. The rest of the data stays.
         order.data = data;
         order.config = json!({ "disk_mb": 2000 });
         let bigger = apply(&mut sys, &cfg, Action::Change, &order).unwrap().unwrap();
         assert_eq!((bigger["Disk space"].as_str(), bigger["User"].as_str()), (Some("2000 MB"), Some("wn7")));
-        assert_eq!(sys.log.last().unwrap(), "setquota -u wn7 2048000 2048000 0 0 /var/www");
+        assert_eq!(sys.log.last().unwrap(), "setquota -u wn7 2048000 2048000 400000 400000 /var/www");
         order.config = json!({});
         assert!(apply(&mut sys, &cfg, Action::Change, &order).unwrap().unwrap().get("Disk space").is_none());
         assert_eq!(sys.log.last().unwrap(), "setquota -u wn7 0 0 0 0 /var/www");

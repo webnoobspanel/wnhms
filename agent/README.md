@@ -53,7 +53,7 @@ create a product with module `http:panel` and the order question `Domain`.
 | `PHP_SOCKET_DIR` | `/run/php` | Where pool sockets are created |
 | `PHP_RELOAD` | empty | Shell command that reloads PHP-FPM |
 | `PUBLIC_HOST` | `localhost` | Host name shown to clients for SFTP |
-| `QUOTA_FILESYSTEM` | empty | Mount point of the filesystem that holds `WEB_ROOT`, with user quotas switched on (`usrquota`, package `quota`). Then a product's module configuration `{"disk_mb": 25000}` limits its accounts' files to 25 GB, and a plan change sets the new plan's limit. Empty: no limits |
+| `QUOTA_FILESYSTEM` | empty | Mount point of the filesystem that holds `WEB_ROOT`, with user quotas switched on (`usrquota`, package `quota`). Then a product's module configuration `{"disk_mb": 25000}` limits its accounts' files to 25 GB and to 200 files per MB (5 million here), and a plan change sets the new plan's limits. Empty: no limits |
 | `CRON_DIR` | `/etc/cron.d` | Where cron reads job files. Empty: clients get no scheduled tasks |
 | `MYSQLDUMP` | `mysqldump --single-transaction --routines --events` | Shell command that dumps a database (name appended) as database admin; used for backups |
 | `MYSQL` | empty | Shell command that runs SQL from stdin as database admin, e.g. `mariadb` or `mysql`. Empty disables databases |
@@ -139,7 +139,7 @@ that already handles mail.
 
 ### On a server with hosting accounts
 
-Two settings of the server that the agent cannot make for you:
+Three settings of the server that the agent cannot make for you:
 
 - **Keep the accounts away from the agent's port.** The agent listens on the loopback address,
   and every hosting account can connect to that (from PHP or a scheduled task). Requests without
@@ -158,6 +158,14 @@ Two settings of the server that the agent cannot make for you:
 - **Long domain names.** nginx's default takes server names up to about 46 characters including
   `www.`; creating a site for a longer domain fails with "could not build server_names_hash".
   Set `server_names_hash_bucket_size 128;` in the `http` block of `nginx.conf`.
+- **Mail for the system users.** If Postfix runs on the server (for PHP's `mail()`, say) and the
+  mailbox setup of this agent is not installed, mail to `wn7@<host>` is delivered to the account,
+  and a `~/.forward` or `~/.procmailrc` there can start programs, also for a suspended account.
+  Switch that off:
+
+  ```
+  postconf -e "allow_mail_to_commands = alias" "allow_mail_to_files = alias" "mailbox_command ="
+  ```
 
 ## Limits
 

@@ -186,8 +186,10 @@ pub fn remove(sys: &mut impl System, cfg: &Config, user: &str, address: &str) ->
 
 /// A suspended account's mailboxes still take mail, but nobody can log in to read or send.
 pub fn suspend(sys: &mut impl System, cfg: &Config, user: &str, suspended: bool) -> Result<()> {
-    let (boxes, was) = load(sys, cfg, user);
-    if cfg.mail_dir.is_empty() || boxes.is_empty() || was == suspended {
+    let (boxes, _) = load(sys, cfg, user);
+    // Also when the account's file says so already: a first try may have written it and then
+    // failed to tell the mail servers, and they would go on with the old tables.
+    if cfg.mail_dir.is_empty() || boxes.is_empty() {
         return Ok(());
     }
     store(sys, cfg, user, &boxes, suspended)?;

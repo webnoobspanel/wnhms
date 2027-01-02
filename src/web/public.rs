@@ -288,20 +288,35 @@ async fn webhook(State(app): State<App>, Path(key): Path<String>, headers: Heade
             return Ok(StatusCode::BAD_REQUEST);
         }
     };
-    let found: Option<(i64, String, bool)> = sqlx::query_as("SELECT total_cents, status, paid_at IS NOT NULL FROM invoices WHERE id = ?")
+    let found: Option<(i64, String, bool, String, String)> =
+        sqlx::query_as("SELECT total_cents, status, paid_at IS NOT NULL, coalesce(gateway, ''), payment_ref FROM invoices WHERE id = ?")
         .bind(payment.invoice_id)
         .fetch_optional(&app.db)
         .await?;
     let total = found.as_ref().map(|f| f.0);
-    if matches!(&found, Some((_, status, was_paid)) if status == "cancelled" && !was_paid) && total == Some(payment.amount_cents) {
+    // Paid already, another way (credit, a bank transfer, the other gateway in a second tab): the
+    // client has paid twice. The same gateway reporting again is its own event repeated, unless
+    // it names another payment than the one on record (two checkout pages, both paid).
+    let another = |known: &str| payment.reference.as_deref().is_some_and(|new| !new.is_empty() && !known.is_empty() && new != known);
+    let twice = matches!(&found, Some((_, status, _, paid_by, known)) if status == "paid" && (*paid_by != key || another(known)));
+    if (twice || matches!(&found, Some((_, status, was_paid, ..)) if status == "cancelled" && !was_paid)) && total == Some(payment.amount_cents) {
         // Paid after the order expired or was cancelled: nothing here can take the money, so a
         // human has to. (A refunded invoice is cancelled too, but was paid: its events are old news.)
         #[rustfmt::skip] // the i18n test needs the key right behind the opening parenthesis
-        let note = crate::logf("{} reported a payment for invoice #{}, which is cancelled. The money has arrived but nothing was booked: send it back or write a new invoice.", &[&key, &payment.invoice_id.to_string()]);
-        eprintln!("{note}");
-        crate::log(&app.db, None, &note).await?;
-        if !s["admin_email"].is_empty() {
-            mail::queue(&app.db, &s["admin_email"], &crate::logf("Payment does not match invoice", &[]), &note).await?;
+        let note = if twice {
+            crate::logf("{} reported a payment for invoice #{}, which is already marked as paid another way. If that was not this same payment, the money has arrived twice: send this one back.", &[&key, &payment.invoice_id.to_string()])
+        } else {
+            crate::logf("{} reported a payment for invoice #{}, which is cancelled. The money has arrived but nothing was booked: send it back or write a new invoice.", &[&key, &payment.invoice_id.to_string()])
+        };
+        // Gateways send an event again until they get an answer, so the team is told once.
+        // shortcut: a real second payment for the same cancelled invoice stays silent, key the note by the gateway's event id once payments carry one
+        let told: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM activity WHERE text = ?)").bind(&note).fetch_one(&app.db).await?;
+        if !told {
+            eprintln!("{note}");
+            crate::log(&app.db, None, &note).await?;
+            if !s["admin_email"].is_empty() {
+                mail::queue(&app.db, &s["admin_email"], &crate::logf("Payment does not match invoice", &[]), &note).await?;
+            }
         }
     } else if total == Some(payment.amount_cents) {
         billing::mark_paid(&app, payment.invoice_id, &key, None).await?;

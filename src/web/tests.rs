@@ -750,9 +750,31 @@ async fn stripe_webhook_pays_the_invoice() {
     let late = crate::billing::manual_invoice(&app, 1, "Late", 700, "2026-01-01").await.unwrap();
     crate::billing::cancel_invoice(&app, late, None).await.unwrap();
     let body = event(700).replace(&format!("\"{invoice}\""), &format!("\"{late}\""));
-    assert_eq!(hook(body.clone(), signed(&body, "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    for _ in 0..2 {
+        // The gateway repeats the event: the team still hears of it once.
+        assert_eq!(hook(body.clone(), signed(&body, "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    }
     let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%which is cancelled%'").fetch_one(&app.db).await.unwrap();
     assert_eq!(noted, 1);
+
+    // Nor is a second payment: the invoice went through the bank, then the card payment arrives too.
+    let double = crate::billing::manual_invoice(&app, 1, "Twice", 900, "2026-01-01").await.unwrap();
+    crate::billing::mark_paid(&app, double, "bank", None).await.unwrap();
+    let body = event(900).replace(&format!("\"{invoice}\""), &format!("\"{double}\""));
+    for _ in 0..2 {
+        assert_eq!(hook(body.clone(), signed(&body, "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    }
+    // Stripe repeating the event for the invoice it paid itself is no second payment.
+    assert_eq!(hook(event(1500), signed(&event(1500), "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%arrived twice%'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(noted, 1);
+    // But Stripe reporting another payment for that invoice is one: two checkout pages, both paid.
+    sqlx::query("UPDATE invoices SET payment_ref = 'pi_first' WHERE id = ?").bind(invoice).execute(&app.db).await.unwrap();
+    let body = event(1500).replace("\"client_reference_id\"", "\"payment_intent\": \"pi_second\", \"client_reference_id\"");
+    assert!(body.contains("pi_second"), "{body}");
+    assert_eq!(hook(body.clone(), signed(&body, "whsec_test", now)).await.unwrap().status(), StatusCode::OK);
+    let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%arrived twice%'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(noted, 2);
 }
 
 /// Stripe keeps the payment method of the first checkout; later invoices are charged to it on

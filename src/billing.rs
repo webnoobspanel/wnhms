@@ -387,25 +387,34 @@ pub(crate) async fn finish<T: Send + 'static>(work: impl Future<Output = Result<
 
 async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, custom_action: &str, custom_input: &str) -> Result<()> {
     let (app, custom_action, custom_input) = (app.clone(), custom_action.to_owned(), custom_input.to_owned());
-    finish(async move { act_now(&app, service_id, action, actor, &custom_action, &custom_input).await }).await
+    finish(async move {
+        // A payment asked for the renewal while the service was running, and the billing run
+        // suspended it before this got its turn: the paid service is switched on again first,
+        // then the module hears of the paid period as always. Not what the team holds.
+        if action == Action::Renew
+            && actor.is_none()
+            && sqlx::query_scalar("SELECT status = 'suspended' AND NOT held FROM services WHERE id = ?").bind(service_id).fetch_optional(&app.db).await? == Some(true)
+        {
+            act_now(&app, service_id, Action::Unsuspend, None, "", "").await?;
+        }
+        act_now(&app, service_id, action, actor, &custom_action, &custom_input).await
+    })
+    .await
 }
 
 async fn act_now(app: &App, service_id: i64, action: Action, actor: Option<i64>, custom_action: &str, custom_input: &str) -> Result<()> {
     let _one_at_a_time = service_lock(service_id).await;
-    let row: Option<(String, String, i64, String, String, String, String, String, String, String, bool)> = sqlx::query_as(
+    let row: Option<(String, String, i64, String, String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT s.status, s.module, u.id, u.email, u.name, p.name, p.config, s.data, s.label,
-                (SELECT json_group_array(json_extract(value, '$.name')) FROM json_each(s.options)), s.held
+                (SELECT json_group_array(json_extract(value, '$.name')) FROM json_each(s.options))
          FROM services s JOIN products p ON p.id = s.product_id JOIN users u ON u.id = s.user_id
          WHERE s.id = ?",
     )
     .bind(service_id)
     .fetch_optional(&app.db)
     .await?;
-    let (status, module, client_id, client_email, client_name, product, config, data, label, options, held) =
+    let (status, module, client_id, client_email, client_name, product, config, data, label, options) =
         row.ok_or_else(|| anyhow!("service {service_id} not found"))?;
-    // A payment asked for the renewal while the service was running, and the billing run suspended
-    // it before this got its turn: what the paid service needs now is to be switched on again.
-    let action = if matches!(action, Action::Renew) && actor.is_none() && status == "suspended" && !held { Action::Unsuspend } else { action };
     // The module finds the booked options next to the product's own configuration.
     let mut config: serde_json::Value = serde_json::from_str(&config).unwrap_or_default();
     if options != "[]" {
@@ -633,17 +642,22 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
     finish(async move {
     let app = &task_app;
     for (service_id, _, _, status) in items {
-        let action = match status.as_str() {
-            "pending" => Action::Create,
-            "suspended" => Action::Unsuspend,
-            "active" => Action::Renew,
+        let actions: &[Action] = match status.as_str() {
+            "pending" => &[Action::Create],
+            // Suspended for this invoice: on again, and then the paid period like any other
+            // (a registrar renews the domain on "renew", not on "unsuspend").
+            "suspended" => &[Action::Unsuspend, Action::Renew],
+            "active" => &[Action::Renew],
             _ => continue,
         };
-        // The payment stands even if provisioning fails; the admin retries from the admin page.
-        if let Err(e) = service_action(app, service_id, action, None).await {
-            eprintln!("provisioning failed: {e:#}");
-            crate::log(&app.db, None, &logf("Provisioning failed: {}", &[&format!("{e:#}")])).await?;
-            paid_but_failed(app, &s, service_id, &e).await?;
+        for &action in actions {
+            // The payment stands even if provisioning fails; the admin retries from the admin page.
+            if let Err(e) = service_action(app, service_id, action, None).await {
+                eprintln!("provisioning failed: {e:#}");
+                crate::log(&app.db, None, &logf("Provisioning failed: {}", &[&format!("{e:#}")])).await?;
+                paid_but_failed(app, &s, service_id, &e).await?;
+                break;
+            }
         }
     }
     for (service_id, product_id) in upgrades {
@@ -1489,6 +1503,8 @@ mod tests {
         sqlx::query("UPDATE services SET status = 'suspended'").execute(&app.db).await.unwrap();
         act(&app, 1, Action::Renew, None, "", "").await.unwrap();
         assert_eq!(service(&app).await.0, "active");
+        let told: Vec<String> = sqlx::query_scalar("SELECT substr(text, instr(text, '): ') + 3) FROM activity WHERE text LIKE 'Service #1 %' ORDER BY id DESC LIMIT 2").fetch_all(&app.db).await.unwrap();
+        assert_eq!(told, ["renew", "unsuspend"], "on again, and the paid period reaches the module");
         // Not what the team holds: that stays off whoever pays.
         sqlx::query("UPDATE services SET status = 'suspended', held = 1").execute(&app.db).await.unwrap();
         assert!(act(&app, 1, Action::Renew, None, "", "").await.is_err());
@@ -1923,6 +1939,10 @@ mod tests {
 
         mark_paid(&app, 2, "bank", None).await.unwrap();
         assert_eq!(service(&app).await, ("active".into(), Some("2026-03-28".into())));
+        // Switched on again, and the module is told of the paid period as for a running service:
+        // a registrar that heard only "unsuspend" would let the paid domain run out.
+        let told: Vec<String> = sqlx::query_scalar("SELECT substr(text, instr(text, '): ') + 3) FROM activity WHERE text LIKE 'Service #1 %' ORDER BY id DESC LIMIT 2").fetch_all(&app.db).await.unwrap();
+        assert_eq!(told, ["renew", "unsuspend"]);
     }
 
     #[tokio::test]

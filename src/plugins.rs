@@ -289,7 +289,7 @@ impl Gateway for Stripe {
     }
 
     async fn refund_part(&self, s: &Settings, reference: &str, key: &str, cents: i64) -> Result<bool> {
-        let res: Value = reqwest::Client::new()
+        let res: Value = stripe_http()
             .post(format!("{}/v1/refunds", stripe_base(s)))
             .bearer_auth(&s["stripe_secret_key"])
             .header("Idempotency-Key", format!("webnoobs-refund-{key}"))

@@ -205,11 +205,12 @@ async fn ticket(State(app): State<App>, _: Token, Path(id): Path<i64>) -> Api {
         sqlx::query_as("SELECT t.user_id, u.email, t.subject, t.status FROM tickets t JOIN users u ON u.id = t.user_id WHERE t.id = ?").bind(id).fetch_optional(&app.db).await?;
     let (user_id, email, subject, status) = head.ok_or(Error::NotFound)?;
     // A file is named, not sent: it can be megabytes, and the ticket page hands it out.
-    let messages: Vec<(i64, i64, String, String, String)> =
-        sqlx::query_as("SELECT id, user_id, body, file_name, created_at FROM ticket_messages WHERE ticket_id = ? ORDER BY id").bind(id).fetch_all(&app.db).await?;
+    let messages: Vec<(i64, i64, String, String, String, bool)> =
+        sqlx::query_as("SELECT id, user_id, body, file_name, created_at, internal FROM ticket_messages WHERE ticket_id = ? ORDER BY id").bind(id).fetch_all(&app.db).await?;
     let messages: Vec<Value> = messages
         .into_iter()
-        .map(|(id, author, body, file_name, created_at)| json!({ "id": id, "user_id": author, "from_client": author == user_id, "body": body, "file_name": file_name, "created_at": created_at }))
+        // `internal`: a note among staff that the client never saw; a program must not take it for an answer.
+        .map(|(id, author, body, file_name, created_at, internal)| json!({ "id": id, "user_id": author, "from_client": author == user_id, "internal": internal, "body": body, "file_name": file_name, "created_at": created_at }))
         .collect();
     ok(json!({ "id": id, "user_id": user_id, "email": email, "subject": subject, "status": status, "messages": messages }))
 }
@@ -384,15 +385,25 @@ async fn invoice_new(State(app): State<App>, Token(user): Token, Json(form): Jso
     ok(json!({ "invoice_id": invoice_id }))
 }
 
+/// The invoice's status after a cancel or refund; 400 if it is not cancelled now (billing leaves
+/// an invoice in the wrong state alone, and a script must not take that for done).
+async fn changed(app: &App, id: i64, refusal: &str) -> Api {
+    let status: Option<String> = sqlx::query_scalar("SELECT status FROM invoices WHERE id = ?").bind(id).fetch_optional(&app.db).await.map_err(anyhow::Error::from)?;
+    if status.is_some_and(|status| status != "cancelled") {
+        return Err(ApiError(StatusCode::BAD_REQUEST, refusal.into()));
+    }
+    invoice_status(app, id).await
+}
+
 async fn invoice_cancel(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {
     billing::cancel_invoice(&app, id, Some(user.id)).await?;
-    invoice_status(&app, id).await
+    changed(&app, id, "only an unpaid invoice can be cancelled").await
 }
 
 async fn invoice_refund(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {
     // A refusal (not paid, the gateway says no) is the caller's to read, not a fault of ours.
     billing::refund_invoice(&app, id, Some(user.id)).await.map_err(|e| super::bad(format!("{e:#}")))?;
-    invoice_status(&app, id).await
+    changed(&app, id, "only a paid invoice can be refunded").await
 }
 
 #[derive(Deserialize)]

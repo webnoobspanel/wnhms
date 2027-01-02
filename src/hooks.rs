@@ -25,7 +25,11 @@ pub async fn deliver(app: &App) -> Result<()> {
     .bind(MAX_TRIES)
     .fetch_all(&app.db)
     .await?;
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
+    let http = reqwest::Client::builder()
+        // A redirect turns the POST into a GET without the event; a 200 to that would count as delivered.
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()?;
     for (id, event, data, created_at, due) in waiting {
         // An event that failed and is not due yet holds back the ones behind it.
         if !due {

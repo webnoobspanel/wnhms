@@ -30,7 +30,7 @@ done (the message says why), `404` for unknown ids, `500` for our bugs.
 | `GET /api/v1/invoices?status=unpaid&client=12&page=1` | same shape |
 | `GET /api/v1/invoices/45` | One invoice as in the list, plus `items`: each line's `description`, `details` (what exactly is delivered), `amount_cents`, and for a service its `service_id` and the billed `period_start` and `period_end` |
 | `GET /api/v1/tickets?status=open&client=12&page=1` | same shape |
-| `GET /api/v1/tickets/9` | One ticket as in the list, plus `messages` from oldest to newest: `id`, `user_id`, `from_client`, `body`, `created_at`, and `file_name` when the message is an attached file (the file itself is on the ticket page) |
+| `GET /api/v1/tickets/9` | One ticket as in the list, plus `messages` from oldest to newest: `id`, `user_id`, `from_client`, `internal` (true for a note among staff that the client does not see), `body`, `created_at`, and `file_name` when the message is an attached file (the file itself is on the ticket page) |
 
 Lists come newest first, 50 per page. `status` and `client` are optional filters, and so is
 `q`: part of the client's name or email or of the row's own text (product, domain, ticket
@@ -53,7 +53,7 @@ they read `unpaid` like the others.
 | `POST /api/v1/invoices/45/paid` | Marks an unpaid invoice paid and activates what it pays for. Doing it twice is harmless |
 | `POST /api/v1/invoices` with `{"client_id": 12, "description": "Two hours of migration", "amount_cents": 15000}` | Writes a one-off invoice for a client and mails it; returns `{"invoice_id": 46}`. The amount is gross, like in the admin's form, and at most a billion |
 | `POST /api/v1/invoices/45/cancel` | Cancels an unpaid invoice and writes the cancellation document |
-| `POST /api/v1/invoices/45/refund` | The same for a paid invoice. A Stripe payment is sent back by Stripe; other money you send back yourself |
+| `POST /api/v1/invoices/45/refund` | The same for a paid invoice. A Stripe payment is sent back by Stripe; other money you send back yourself. Both answer 400 if the invoice is not in that state |
 | `POST /api/v1/invoices/45/refund-part` with `{"cents": 300, "reason": "Outage on 3 January"}` | Gives back part of a paid invoice (gross amount) with a correction document; the invoice stays paid. Returns `{"id": 45, "document_id": 46, "money_sent": true}`; `money_sent` false means you send the money back yourself |
 | `POST /api/v1/services/7/suspend` | Runs a service action through its module: `create`, `suspend`, `unsuspend`, `terminate`, `password` |
 

@@ -597,6 +597,11 @@ async fn full_journey() {
     assert!(read["status"] == "closed" && read["messages"][0]["body"] == "Noch 3 % frei." && read["messages"][1]["from_client"] == false && read["messages"].as_array().unwrap().len() == 2, "{read}");
     let first: serde_json::Value = serde_json::from_str(&script.page("/api/v1/tickets/1").await).unwrap();
     assert!(first["messages"][0]["from_client"] == true && first["messages"][0]["body"] == "Geht nicht", "{first}");
+    // A note among staff is marked, so a program does not take it for an answer the client got.
+    sqlx::query("INSERT INTO ticket_messages (ticket_id, user_id, body, internal) VALUES (1, 1, 'note', 1)").execute(&app.db).await.unwrap();
+    let noted: serde_json::Value = serde_json::from_str(&script.page("/api/v1/tickets/1").await).unwrap();
+    let messages = noted["messages"].as_array().unwrap();
+    assert!(messages.last().unwrap()["internal"] == true && messages[0]["internal"] == false, "{noted}");
     assert_eq!(script.status("GET", "/api/v1/tickets/999").await, StatusCode::NOT_FOUND);
     assert_eq!(script.send("POST", &reply, r#"{"message": " "}"#, None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(script.send("POST", "/api/v1/tickets/999/reply", r#"{"message": "x"}"#, None).await.status, StatusCode::NOT_FOUND);
@@ -604,6 +609,7 @@ async fn full_journey() {
     let one: serde_json::Value = serde_json::from_str(&script.page("/api/v1/invoices/5").await).unwrap();
     assert!(one["status"] == "paid" && one["items"][0]["amount_cents"].as_i64() > Some(0) && one["items"][0]["description"].is_string(), "{one}");
     assert_eq!(script.status("GET", "/api/v1/invoices/999").await, StatusCode::NOT_FOUND);
+    assert_eq!(script.status("POST", "/api/v1/invoices/5/cancel").await, StatusCode::BAD_REQUEST, "a paid invoice is not cancelled, and the answer says so");
     assert!(script.page("/api/v1/clients").await.contains("kim@x.de") && script.page("/api/v1/products").await.contains("Web S"));
     let kim: serde_json::Value = serde_json::from_str(&script.page("/api/v1/clients/2").await).unwrap();
     assert!(kim["email"] == "kim@x.de" && kim["credit_cents"].is_i64() && kim.get("password_hash").is_none(), "{kim}");
@@ -1775,4 +1781,15 @@ async fn the_confirmation_mail_is_not_sent_over_and_over() {
     kim.post("/verify", "").await;
     let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE to_addr = 'victim@x.de'").fetch_one(&app.db).await.unwrap();
     assert_eq!(mails, 2);
+}
+
+#[tokio::test]
+async fn a_reset_link_does_not_outlive_the_address_it_went_to() {
+    let app = crate::test_app().await;
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=old%40x.de&password=supersecret1").await;
+    sqlx::query("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ('h', 1, datetime('now', '+1 hour'))").execute(&app.db).await.unwrap();
+    kim.send("POST", "/profile/email", "email=new%40x.de&current=supersecret1", None).await;
+    let (email, links): (String, i64) = sqlx::query_as("SELECT email, (SELECT count(*) FROM password_resets) FROM users").fetch_one(&app.db).await.unwrap();
+    assert_eq!((email.as_str(), links), ("new@x.de", 0));
 }

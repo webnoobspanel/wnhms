@@ -35,7 +35,10 @@ impl Provisioner for Http {
         let (url, secret) = lookup(settings, name)
             .ok_or_else(|| anyhow!("HTTP module '{name}' is not configured (needs: name url secret)"))?;
         let body = serde_json::to_vec(&serde_json::json!({ "action": action, "service": ctx }))?;
-        let res = reqwest::Client::new()
+        // No redirects: they turn the POST into a GET without the action, and a 200 to that would count as done.
+        let res = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?
             .post(url)
             .timeout(Duration::from_secs(120))
             .header("content-type", "application/json")

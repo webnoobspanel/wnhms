@@ -231,11 +231,12 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> Page {
 }
 
 /// The link from the welcome mail.
-async fn verify(State(app): State<App>, Path(token): Path<String>) -> Page {
-    if auth::verify_email(&app, &token).await? {
+async fn verify(State(app): State<App>, headers: HeaderMap, Path(token): Path<String>) -> Page {
+    let session = auth::current_user(&app, &headers).await?.map(|user| user.id);
+    if auth::verify_email(&app, &token, session).await? {
         redirect("/dashboard")
     } else {
-        Err(super::bad(tr("This link is invalid or has expired.")))
+        Err(super::bad(tr("This link is invalid or has expired. A link that changes your address works while you are logged in: log in, then open it again.")))
     }
 }
 

@@ -422,6 +422,7 @@
  "This email address is already registered.": "Diese E-Mail ist schon registriert.",
  "This input is too long or has characters that are not allowed.": "Die Eingabe ist zu lang oder enthält unzulässige Zeichen.",
  "This link is invalid or has expired.": "Dieser Link ist ungültig oder abgelaufen.",
+ "This link is invalid or has expired. A link that changes your address works while you are logged in: log in, then open it again.": "Dieser Link ist ungültig oder abgelaufen. Ein Link, der Ihre Adresse ändert, funktioniert, während Sie angemeldet sind: melden Sie sich an und öffnen Sie ihn dann noch einmal.",
  "This plan is not available for this service.": "Dieser Tarif ist für diesen Dienst nicht verfügbar.",
  "This promo code is not valid.": "Dieser Gutscheincode ist nicht gültig.",
  "This service cannot be cancelled to the end of its term.": "Dieser Dienst kann nicht zum Laufzeitende gekündigt werden.",

@@ -1700,6 +1700,14 @@ async fn top_ups_are_not_revenue_and_hold_no_account() {
     assert_eq!(lea.post(&format!("/credit/topup{}/withdraw", &wrong["/invoices".len()..]), "").await, "/dashboard");
     assert_ne!(lea.post("/credit/topup", "amount=50").await, wrong);
     assert_eq!(lea.send("POST", "/credit/topup/1/withdraw", "", None).await.status, StatusCode::NOT_FOUND, "a paid one stays");
+    // Asking and withdrawing over and over ends after a few: each round sends mails.
+    let mut loops = Browser::new(&app);
+    loops.post("/register", "name=Lo&email=lo%40x.de&password=supersecret1").await;
+    for _ in 0..5 {
+        let asked = loops.post("/credit/topup", "amount=20").await;
+        loops.post(&format!("/credit/topup{}/withdraw", &asked["/invoices".len()..]), "").await;
+    }
+    assert_eq!(loops.send("POST", "/credit/topup", "amount=20", None).await.status, StatusCode::BAD_REQUEST);
     // An unpaid top-up is cancelled when the account closes, instead of holding it open.
     let mut max = Browser::new(&app);
     max.post("/register", "name=Max&email=max%40x.de&password=supersecret1").await;

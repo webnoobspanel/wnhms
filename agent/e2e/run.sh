@@ -228,6 +228,18 @@ expect "the right to it is gone as well" "$(mariadb -N -e "SHOW GRANTS FOR 'wn7'
 DATA=
 expect "it is gone" "$(mariadb -N -e "SHOW DATABASES LIKE 'wn7\\_shop'" | wc -l)" "0"
 expect "restored files belong to the account" "$(stat -c '%U' /var/www/wn7/public/marker.txt)" "wn7"
+# A program running as the account must not know the agent's secret: with it the client could
+# command the agent for every account. The pipe makes the backup's writer wait, so it can be looked at.
+runuser -u wn7 -- mkfifo /var/www/wn7/database.sql
+CA=backup; CI=
+call custom 7 example.org > /dev/null &
+waiting=$!
+sleep 3
+# Looked at as the account itself (root in a container may not read it), without the secret in the looker's own environment.
+holders=$(env -u AGENT_SECRET runuser -u wn7 -- sh -c 'for pid in $(pgrep -u wn7); do grep -aqF "$0" "/proc/$pid/environ" && ps -o args= -p "$pid"; done; true' "$AGENT_SECRET")
+cat /var/www/wn7/database.sql > /dev/null; wait "$waiting"
+rm -f "/var/www/wn7/backups/$(ls -1 /var/www/wn7/backups | sort | tail -n 1)"
+[ -z "$holders" ] && echo "ok: the account's programs do not get the agent's secret" || fail "a program of the account holds the agent's secret: $holders"
 
 # Mailboxes: Postfix takes the mail in, Dovecot stores it in the account's home and serves it.
 printf 'Subject: hello\n\nfirst mail\n' > /tmp/mail.txt

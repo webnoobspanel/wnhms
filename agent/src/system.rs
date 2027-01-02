@@ -19,10 +19,15 @@ pub trait System {
 
 pub struct Real;
 
+/// Kept from every program the agent starts: many run as an account's user, who can read the
+/// environment of their own processes and could then sign requests for every account.
+const SECRET: &str = "AGENT_SECRET";
+
 impl System for Real {
     fn check(&mut self, program: &str, args: &[&str]) -> Result<bool> {
         let status = Command::new(program)
             .args(args)
+            .env_remove(SECRET)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -34,6 +39,7 @@ impl System for Real {
     fn run(&mut self, program: &str, args: &[&str], stdin: &str) -> Result<()> {
         let mut child = Command::new(program)
             .args(args)
+            .env_remove(SECRET)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

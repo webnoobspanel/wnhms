@@ -69,6 +69,7 @@
  "Cancellation document {}": "Stornorechnung {}",
  "Cancellations": "Kündigungen",
  "Cancelled by": "Storniert durch",
+ "Cancelled to {}.": "Gekündigt zum {}.",
  "Cancelled to {}. The service keeps running until then.": "Gekündigt zum {}. Bis dahin läuft der Dienst weiter.",
  "Cancelling writes a cancellation document. A service on this invoice that keeps running is invoiced again by the next billing run; to waive the period, move the service's due date.": "Das Stornieren erzeugt einen Stornobeleg. Ein Dienst auf dieser Rechnung, der weiterläuft, wird beim nächsten Abrechnungslauf erneut berechnet; um den Zeitraum zu erlassen, die Fälligkeit des Dienstes verschieben.",
  "Cancels": "Storniert",

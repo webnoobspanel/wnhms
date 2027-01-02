@@ -674,7 +674,8 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // A certificate for the name that no site of ours explains is the operator's (the mail
             // server's, say). A new account would serve its site under it, and delete it at its end.
             if sys.read(&acct.vhost).is_none() && sys.read(&acct.fullchain(&domain)).is_some() {
-                return Err(say("The domain {} is already in use on this server ({})", &[&domain, "certificate"]));
+                eprintln!("{domain} has a certificate on this server that no site of ours explains");
+                return Err(say("The domain {} is already in use on this server", &[&domain]));
             }
             sys.run("groupadd", &["--force", "webnoobs"], "")?;
             if !sys.check("id", &["-u", user])? {

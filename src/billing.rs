@@ -1199,7 +1199,9 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         // read again by the next run.
         let mut still = vec![];
         for row in together {
-            let same: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM services WHERE id = ? AND status = 'active' AND NOT cancel_at_period_end AND next_due = ? AND price_cents = ?)")
+            let same: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM services s WHERE id = ? AND status = 'active' AND NOT cancel_at_period_end AND next_due = ? AND price_cents = ?
+                                AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id
+                                                WHERE i.service_id = s.id AND i.upgrade_to IS NOT NULL AND v.status = 'unpaid'))")
                 .bind(row.0)
                 .bind(next_due)
                 .bind(row.2)
@@ -1446,7 +1448,10 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         match outcome {
             Ok(Some(reference)) => {
                 mark_paid(app, invoice_id, &ctx.pay_gateway, None).await?;
-                sqlx::query("UPDATE invoices SET payment_ref = ? WHERE id = ? AND gateway = ?")
+                // Only where no other payment got there first (the client's own checkout, finished
+                // while we charged): its reference stays, and this charge's notice is then told
+                // apart as the second payment it is.
+                sqlx::query("UPDATE invoices SET payment_ref = ? WHERE id = ? AND gateway = ? AND payment_ref = ''")
                     .bind(reference)
                     .bind(invoice_id)
                     .bind(&ctx.pay_gateway)

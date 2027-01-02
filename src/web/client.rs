@@ -546,7 +546,7 @@ async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> P
         bad(trf("Please enter an amount between {} and {}.", &[&i18n::money(&lang, min), &i18n::money(&lang, billing::TOPUP_MAX_CENTS)]))
     })?;
     // One open request at a time: nobody needs a stack of them, and each one sends a mail.
-    let open: Option<(i64, i64)> = sqlx::query_as("SELECT v.id, (SELECT sum(amount_cents) FROM invoice_items WHERE invoice_id = v.id) FROM invoices v WHERE v.user_id = ? AND v.topup AND v.status = 'unpaid'")
+    let open: Option<(i64, i64)> = sqlx::query_as("SELECT v.id, (SELECT sum(amount_cents) FROM invoice_items WHERE invoice_id = v.id) FROM invoices v WHERE v.user_id = ? AND v.topup AND v.status = 'unpaid' AND coalesce(v.sepa_file_id, 0) = 0")
         .bind(user.id)
         .fetch_optional(&app.db)
         .await?;
@@ -641,8 +641,16 @@ async fn service(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
     let modules = if user.is_admin { super::admin::modules(&app, &settings::load(&app.db).await?) } else { vec![] };
     // The button's date has passed: cancelling "to" it is refused, so the page says why instead.
     let today = billing::today(&app.db).await?;
+    // Also while the bank collects the next term: cancelling is refused then (see `service_cancel`).
+    let collecting: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id JOIN services sv ON sv.id = i.service_id
+                        WHERE sv.id = ? AND i.period = sv.next_due AND v.status = 'unpaid' AND coalesce(v.sepa_file_id, 0) > 0)",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await?;
     let term_begun = service.next_due.as_deref().is_some_and(|due| due <= today.as_str());
-    let ctx = context! { actions => Serde(actions), data => Serde(data), has_password, options, plans => Serde(plans), service => Serde(&service), price_plain, module, modules, grace_until, term_begun };
+    let ctx = context! { actions => Serde(actions), data => Serde(data), has_password, options, plans => Serde(plans), service => Serde(&service), price_plain, module, modules, grace_until, term_begun, collecting };
     // What this service was billed with, so nobody has to search the whole invoice list for it.
     // shortcut: the latest 24 only, add paging when someone keeps a monthly service for longer and asks.
     let billed: Vec<(i64, String, String, i64)> = sqlx::query_as(

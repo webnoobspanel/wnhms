@@ -51,7 +51,7 @@ create a product with module `http:panel` and the order question `Domain`.
 | `NGINX_RELOAD` | `systemctl reload nginx` | Shell command |
 | `PHP_POOL_DIR` | empty | PHP-FPM pool directory; empty disables PHP |
 | `PHP_SOCKET_DIR` | `/run/php` | Where pool sockets are created |
-| `PHP_RELOAD` | empty | Shell command that reloads PHP-FPM |
+| `PHP_RELOAD` | empty | Shell command that reloads PHP-FPM. Run when an account's pool changes (create, suspend, unsuspend, terminate). Set `process_control_timeout = 10s` under `[global]` in `php-fpm.conf`: with its default of 0 a reload ends the requests PHP is working on at once, every account's |
 | `PUBLIC_HOST` | `localhost` | Host name shown to clients for SFTP |
 | `QUOTA_FILESYSTEM` | empty | Mount point of the filesystem that holds `WEB_ROOT`, with user quotas switched on (`usrquota`, package `quota`). Then a product's module configuration `{"disk_mb": 25000}` limits its accounts' files to 25 GB and to 200 files per MB (5 million here), and a plan change sets the new plan's limits. Empty: no limits |
 | `CRON_DIR` | `/etc/cron.d` | Where cron reads job files. Empty: clients get no scheduled tasks |

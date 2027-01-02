@@ -57,13 +57,14 @@ async fn handle<S: System + Send + 'static>(
         if arrived.elapsed() > GIVE_UP {
             anyhow::bail!("the server was busy for too long; billing has stopped waiting, so nothing was done");
         }
-        hosting::apply(&mut *system, &agent.config, req.action, &req.service)
+        // Logged here: when billing has hung up by the time a long action fails, nothing after
+        // the await below runs any more.
+        hosting::apply(&mut *system, &agent.config, req.action, &req.service).inspect_err(|e| eprintln!("failed: {e:#}"))
     })
     .await;
     match result {
         Ok(Ok(data)) => (StatusCode::OK, serde_json::to_string(&Response { data }).unwrap_or_default()),
         Ok(Err(e)) => {
-            eprintln!("failed: {e:#}");
             // 400: worded for the client. Everything else (a program's command line and what it
             // printed) is for the team only.
             match e.downcast_ref::<webnoobs_module::ForClient>() {

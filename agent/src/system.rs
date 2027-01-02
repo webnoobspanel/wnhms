@@ -144,6 +144,29 @@ impl System for Real {
     }
 
     fn write(&mut self, path: &str, content: &str) -> Result<()> {
+        // A file that is there is replaced in one step, with its rights and owner: written in
+        // place it is empty first, and stays so when the disk is full; that would be the end of
+        // an account's mailboxes, or of the mail tables for everybody.
+        #[cfg(unix)]
+        if let (Ok(old), Some((dir, name))) = (std::fs::metadata(path), path.rsplit_once('/')) {
+            use std::io::Write;
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            // Hidden: nginx and cron read every other file of their folders.
+            let new = format!("{dir}/.{name}.new");
+            let written = (|| -> std::io::Result<()> {
+                let _ = std::fs::remove_file(&new);
+                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
+                file.write_all(content.as_bytes())?;
+                file.sync_all()?;
+                std::os::unix::fs::chown(&new, Some(old.uid()), Some(old.gid()))?;
+                std::fs::set_permissions(&new, old.permissions())?;
+                std::fs::rename(&new, path)
+            })();
+            if written.is_err() {
+                let _ = std::fs::remove_file(&new);
+            }
+            return written.with_context(|| format!("cannot write {path}"));
+        }
         std::fs::write(path, content).with_context(|| format!("cannot write {path}"))
     }
 

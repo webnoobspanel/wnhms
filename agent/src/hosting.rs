@@ -218,6 +218,7 @@ impl<'a> Account<'a> {
     /// way for the one that was there before (for none, at a new site), so one bad account can't
     /// stop nginx from reloading for everyone and a failed change does not take a running site down.
     fn publish(&self, sys: &mut impl System, vhost: Option<String>, pool: bool) -> Result<()> {
+        let pool_before = sys.read(&self.pool);
         if self.php() {
             if pool {
                 // The folder the pool names for temporary files; made by the account itself, so
@@ -246,7 +247,11 @@ impl<'a> Account<'a> {
                 }
             });
         }
-        for reload in [&self.cfg.php_reload, &self.cfg.nginx_reload] {
+        // PHP only when its pool changed, or is not what PHP runs (an earlier try wrote the
+        // file and failed to reload): a reload ends the requests PHP is working on, every
+        // account's, and a domain added or a certificate renewed changes nothing for PHP.
+        let php = self.php() && (sys.read(&self.pool) != pool_before || sys.check("test", &["-S", &self.socket])? != pool);
+        for reload in [Some(&self.cfg.php_reload).filter(|_| php), Some(&self.cfg.nginx_reload)].into_iter().flatten() {
             if !reload.is_empty() {
                 sys.run("sh", &["-c", reload], "")?;
             }
@@ -425,6 +430,10 @@ impl Account<'_> {
         {
             return Err(say("A scheduled task is five time fields and a command, like: */15 * * * * php public/cron.php (digits, * / , - in the time fields; no % in the command)", &[]));
         }
+        // cron drops a line whose command (with what goes before it here) passes 1000 characters, without a word.
+        if command.len() > 900 {
+            return Err(say("The command of a scheduled task can be 900 characters long at most", &[]));
+        }
         let task = format!("{} {command}", times.join(" "));
         // For root only, before the command is in it: commands carry tokens and passwords, and
         // /etc/cron.d is readable by every account.
@@ -565,6 +574,7 @@ thread_local! {
 /// The messages a client may get to read, in German; worded without "Sie" or "du" so they fit
 /// formal and informal German alike. Everything else stays English, for the admin.
 const GERMAN: &[(&str, &str)] = &[
+    ("The command of a scheduled task can be 900 characters long at most", "Der Befehl einer geplanten Aufgabe darf höchstens 900 Zeichen lang sein"),
     ("That is not a public SSH key. It is one line like: ssh-ed25519 AAAA... name", "Das ist kein öffentlicher SSH-Schlüssel. Er ist eine Zeile wie: ssh-ed25519 AAAA... name"),
     ("A database name is 1 to 16 lowercase letters and digits, e.g. shop", "Ein Datenbankname besteht aus 1 bis 16 Kleinbuchstaben und Ziffern, z. B. shop"),
     ("This account has the database {} already", "Dieses Konto hat die Datenbank {} bereits"),
@@ -772,7 +782,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             let public = format!("{}/public", acct.home);
             // As the account itself: on a repeated create the home directory is the client's
             // already, and root must not create or write where a link of theirs may point.
-            let first_page = "mkdir -p \"$1\" && cd \"$1\" && { [ -e index.html ] || [ -e index.php ] || cat > index.html; }";
+            let first_page = "umask 022; mkdir -p \"$1\" && cd \"$1\" && { [ -e index.html ] || [ -e index.php ] || cat > index.html; }";
             let page = format!("<!doctype html><meta charset=\"utf-8\"><title>{domain}</title><h1>{domain}</h1><p>A new website is coming soon.</p>\n");
             sys.run("runuser", &["-u", user, "--", "sh", "-c", first_page, "sh", &public], &page)?;
             sys.run("chown", &["-R", &format!("{user}:{user}"), &acct.home], "")?;
@@ -849,6 +859,8 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // One that is refused (saved before the time fields were checked) must not keep a paid
             // site locked: it stays off, and the client sets it anew.
             // Only the refusal: a file that could not be written is a failure like any other.
+            // Billing then hears that the task is gone, so the service page does not go on showing it.
+            let mut without_task = None;
             if let Some(task) = svc.data["Scheduled task"].as_str()
                 && let Err(e) = acct.schedule(sys, Some(task))
             {
@@ -856,12 +868,15 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                     return Err(e);
                 }
                 eprintln!("{user}: the scheduled task was not set again: {e:#}");
+                let mut data = svc.data.clone();
+                data.as_object_mut().map(|d| d.remove("Scheduled task"));
+                without_task = Some(data);
             }
             acct.publish_site(sys, &domain, false)?;
             // The limit again: accounts from before it existed get it here.
             acct.sql(sys, &format!("ALTER USER IF EXISTS '{user}'@'localhost' WITH MAX_USER_CONNECTIONS {DB_CONNECTIONS} ACCOUNT UNLOCK;\n"))?;
             mail::suspend(sys, cfg, user, false)?;
-            Ok(None)
+            Ok(without_task)
         }
         Action::Password => {
             let password = password()?;
@@ -934,7 +949,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             dump_name_free(sys, user, &acct.home)?;
             // Unpacked by the account's own user, over what is there: files made since stay.
             // Not the SSH keys: who may log in is decided now, not by an archive from before a key was taken away.
-            let unpack = "set -e; cd \"$1\"; rm -f database.sql database-*.sql; tar -xzf \"backups/$2\" --exclude=./.ssh";
+            let unpack = "set -e; umask 022; cd \"$1\"; rm -f database.sql database-*.sql; tar -xzf \"backups/$2\" --exclude=./.ssh";
             let restored = (|| -> Result<()> {
             sys.run("runuser", &["-u", user, "--", "sh", "-c", unpack, "sh", &acct.home, name], "").context("unpacking the backup")?;
             // The dump comes from the client's own files, so it must not run with more rights than
@@ -1217,7 +1232,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                     "SELECT 'SET SESSION lock_wait_timeout = 60;' UNION ALL SELECT 'SET SESSION foreign_key_checks = 0;' UNION ALL \
                      SELECT CONCAT('DROP DATABASE IF EXISTS `', schema_name, '`;') FROM information_schema.schemata WHERE schema_name REGEXP '^{user}_[a-z0-9]{{1,16}}$';\n"
                 );
-                sys.run("sh", &["-c", &format!("{0} -N | {0}", cfg.mysql)], &unlisted).context("database")?;
+                sys.run("sh", &["-c", &format!("sql=$({0} -N) && printf '%s\\n' \"$sql\" | {0}", cfg.mysql)], &unlisted).context("database")?;
             }
             // Without the checks: a table of one database that points at a table of another (the
             // account's own two, linked by a foreign key) would refuse the first DROP for ever.
@@ -1316,7 +1331,7 @@ pub mod tests {
                 "groupadd --force --gid 2000007 wn7",
                 "useradd --uid 2000007 --gid wn7 --no-log-init --create-home --home-dir /var/www/wn7 --shell /usr/sbin/nologin --groups webnoobs wn7",
                 "chpasswd ",
-                "runuser -u wn7 -- sh -c mkdir -p \"$1\" && cd \"$1\" && { [ -e index.html ] || [ -e index.php ] || cat > index.html; } sh /var/www/wn7/public",
+                "runuser -u wn7 -- sh -c umask 022; mkdir -p \"$1\" && cd \"$1\" && { [ -e index.html ] || [ -e index.php ] || cat > index.html; } sh /var/www/wn7/public",
                 "chown -R wn7:wn7 /var/www/wn7",
                 "chmod 750 /var/www/wn7",
                 "usermod --append --groups wn7 www-data",
@@ -1336,7 +1351,7 @@ pub mod tests {
         let pool = &sys.files[POOL];
         assert!(pool.contains("user = wn7") && pool.contains("open_basedir] = /var/www/wn7\n") && pool.contains("sys_temp_dir] = /var/www/wn7/tmp"));
         assert!(pool.contains("php_admin_value[error_log] = /var/www/wn7/php-error.log\n"));
-        assert!(sys.log.iter().any(|l| l.starts_with("runuser -u wn7 -- sh -c mkdir -p") && l.ends_with("/var/www/wn7/public")), "the first page is written as the account");
+        assert!(sys.log.iter().any(|l| l.starts_with("runuser -u wn7 -- sh -c umask 022; mkdir -p") && l.ends_with("/var/www/wn7/public")), "the first page is written as the account");
 
         // Repeating create is harmless: no second useradd.
         sys.log.clear();
@@ -1724,7 +1739,10 @@ pub mod tests {
         assert!(custom(&mut sys, &cfg, 8, "other.org", "new-mailbox-password", "info@example.org", &data).is_err());
 
         // An additional domain can have mailboxes, and cannot go while it has some.
+        sys.log.clear();
         let data = custom(&mut sys, &cfg, 7, "example.org", "add-domain", "shop.example.com", &data).unwrap().unwrap();
+        // A domain changes nothing for PHP, and reloading PHP ends every account's running requests.
+        assert!(sys.log.iter().any(|l| l.contains("reload nginx")) && !sys.log.iter().any(|l| l.contains("reload php")), "{:?}", sys.log);
         let data = custom(&mut sys, &cfg, 7, "example.org", "add-mailbox", "hi@shop.example.com", &data).unwrap().unwrap();
         custom(&mut sys, &cfg, 8, "other.org", "add-mailbox", "post@other.org", &json!({})).unwrap();
         assert_eq!(file(&sys, "domains"), "example.org OK\nother.org OK\nshop.example.com OK\n");

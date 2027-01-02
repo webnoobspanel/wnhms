@@ -350,6 +350,7 @@
  "Sent": "Gesendet",
  "Sent through the public cancellation form, without login. Check that the sender is the client, then end the contract on the service's page and mark the cancellation as handled.": "Über das öffentliche Kündigungsformular eingegangen, ohne Anmeldung. Prüfen Sie, ob der Absender der Kunde ist, beenden Sie dann den Vertrag auf der Seite des Dienstes und markieren Sie die Kündigung als erledigt.",
  "Service #{} ({}): {}": "Dienst #{} ({}): {}",
+ "Service #{} changed while this was running. Please look at it again.": "Dienst #{} hat sich geändert, während das lief. Bitte noch einmal ansehen.",
  "Service #{} handed to module {}": "Dienst #{} an Modul {} übergeben",
  "Service #{} is {}, so this action is not possible.": "Dienst #{} ist {}, daher ist diese Aktion nicht möglich.",
  "Service #{}: price {} and next due date {} set by hand": "Dienst #{}: Preis {} und nächste Fälligkeit {} von Hand gesetzt",

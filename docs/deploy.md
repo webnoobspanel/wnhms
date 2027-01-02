@@ -58,7 +58,10 @@ server {
 webnoobs backup /var/backups/webnoobs-$(date +%F).db
 ```
 
-writes a consistent copy while the server runs (the file must not exist yet). Run it from cron
+writes a consistent copy while the server runs (the file must not exist yet). The copy, like the
+database itself, is readable for its owner only: it holds every client's data and the secrets of
+your hosting servers. Keep it that way when you move it, above all on a server that also hosts
+sites, where every hosting account can read what is open to all. Run it from cron
 with the same `DATABASE_URL` and keep the copies somewhere else. To restore, stop the server and
 put a copy in place of the database file.
 

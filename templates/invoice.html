@@ -95,12 +95,14 @@
 <p class="muted">{{ _("Cancelling writes a cancellation document. A service on this invoice that keeps running is invoiced again by the next billing run; to waive the period, move the service's due date.") }}</p>
 {% elif user.is_admin and invoice.status == "paid" %}
 <h2>{{ _("Administration") }}</h2>
+{% if not invoice.topup %}
 <form class="stack" method="post" action="/admin/invoices/{{ invoice.id }}/refund-part">
   <label>{{ _("Amount to give back in € (gross)") }} <input name="amount" required inputmode="decimal"></label>
   <label>{{ _("What for (printed on the document)") }} <input name="reason" required maxlength="200"></label>
   <button>{{ _("Refund a part") }}</button>
 </form>
 <p class="muted">{{ _("Writes a correction document over the amount and tells the client; the invoice stays paid. The money goes back to the client's credit if it came from there and through the payment provider if that can refund a part; otherwise send it yourself.") }}</p>
+{% endif %}
 <form method="post" action="/admin/invoices/{{ invoice.id }}/refund"><p class="actions"><button class="danger">{{ _("Cancel invoice for a refund") }}</button></p></form>
 <p class="muted">{% if payment_ref %}{{ _("Sends the money back through the payment provider, writes the cancellation document and tells the client. End the services yourself if they should stop.") }}{% else %}{{ _("Writes the cancellation document and tells the client. Send the money back yourself and end the services if they should stop.") }}{% endif %}</p>
 {% endif %}

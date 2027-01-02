@@ -5,7 +5,7 @@
 <form class="actions" method="get" action="/admin/clients">
   <input type="search" name="q" value="{{ search }}" aria-label="{{ _("Search name, company or email") }}" placeholder="{{ _("Search name, company or email") }}">
   <button class="quiet">{{ _("Search") }}</button>
-  <a href="/admin/clients.csv">{{ _("Download all clients (CSV)") }}</a>
+  {% if user.is_admin %}<a href="/admin/clients.csv">{{ _("Download all clients (CSV)") }}</a>{% endif %}
 </form>
 <table>
   <tr><th>{{ _("No.") }}</th><th>{{ _("Name") }}</th><th>{{ _("Company") }}</th><th>{{ _("Email") }}</th><th>{{ _("Since") }}</th></tr>

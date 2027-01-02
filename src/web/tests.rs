@@ -664,6 +664,7 @@ async fn full_journey() {
     assert_eq!(script.status("GET", "/api/v1/invoices").await, StatusCode::UNAUTHORIZED, "deleted tokens stop working");
 
     // The client list as a file: what the import reads, without the team; only for admins.
+    assert!(admin.page("/admin/clients").await.contains("/admin/clients.csv") && admin.page("/admin/services").await.contains("/admin/services.csv"));
     let csv = admin.page("/admin/clients.csv").await;
     assert!(csv.starts_with("\u{feff}email,name,company,address,vat_id,country,lang\r\n") && csv.contains("\"kim@x.de\""), "{csv}");
     assert!(!csv.contains("boss@x.de"), "the team is left out");

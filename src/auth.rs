@@ -322,6 +322,8 @@ pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
     }
     let (key, customer): (String, String) = sqlx::query_as("SELECT pay_gateway, pay_customer FROM users WHERE id = ?").bind(user_id).fetch_one(&app.db).await?;
     forget_payment_method(app, &s, &key, &customer).await?;
+    // It is gone there whether or not the closure goes through below: no charge is tried on it.
+    sqlx::query("UPDATE users SET pay_gateway = '', pay_customer = '' WHERE id = ?").bind(user_id).execute(&app.db).await?;
     let mut tx = app.tx().await?;
     // Once more, now that nothing else can write: an order placed in another window while the
     // lines above ran must not end in a closed account with a service on it.

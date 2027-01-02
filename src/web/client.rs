@@ -494,7 +494,9 @@ fn e_invoice_missing(missing: &[String]) -> String {
 }
 
 async fn pay_credit(State(app): State<App>, user: User, Path(id): Path<i64>) -> Page {
-    if being_collected(&load_invoice(&app, &user, id).await?) {
+    // Collected by the bank, or paid already (a second click): the page shows which.
+    let invoice = load_invoice(&app, &user, id).await?;
+    if being_collected(&invoice) || invoice.status != "unpaid" {
         return redirect(&format!("/invoices/{id}"));
     }
     let (task_app, user_id) = (app.clone(), user.id);

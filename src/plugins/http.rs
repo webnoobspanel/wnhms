@@ -95,6 +95,11 @@ mod tests {
                 return (StatusCode::BAD_REQUEST, "This name is taken.".into());
             }
             data = req.service.data.clone();
+            if let Some(name) = req.service.custom_input.strip_prefix("slow-") {
+                // Like "add a database": takes a moment and adds one thing to what is stored.
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                data[name] = true.into();
+            }
             data["Last"] = format!("{}:{}", req.service.custom_action, req.service.custom_input).into();
         }
         (StatusCode::OK, serde_json::json!({ "data": data }).to_string())
@@ -233,6 +238,16 @@ mod tests {
         let err = billing::service_custom(&app, 1, "restart", "taken", None).await.unwrap_err();
         assert_eq!(err.downcast_ref::<webnoobs_module::ForClient>().map(|m| m.0.as_str()), Some("This name is taken."));
         assert_eq!(mails().await, before);
+
+        // Two actions on one service at the same moment (two clicks, two tabs): the second waits
+        // for the first, so what the first one added is not wiped out by the second's answer.
+        let (a, b) = tokio::join!(
+            billing::service_custom(&app, 1, "restart", "slow-a", None),
+            billing::service_custom(&app, 1, "restart", "slow-b", None)
+        );
+        (a.unwrap(), b.unwrap());
+        let data = service(1).await.1;
+        assert!(data.contains(r#""a":true"#) && data.contains(r#""b":true"#), "{data}");
 
         // A paid plan change the module refuses: the service stays on its plan and the team is mailed.
         sqlx::query("INSERT INTO products (name, price_cents, cycle, module, config) VALUES ('Web L', 900, 'monthly', 'http:panel', '{}')").execute(&app.db).await.unwrap();

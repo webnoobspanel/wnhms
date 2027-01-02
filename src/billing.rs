@@ -335,7 +335,20 @@ pub async fn service_custom(app: &App, service_id: i64, name: &str, input: &str,
     act(app, service_id, Action::Custom, actor, name, input).await
 }
 
+/// One action per service at a time. A module gets the service's stored data and answers with the
+/// new data; two actions running side by side would each start from the same old data and the
+/// later answer would wipe out what the earlier one had added (a database, a new password).
+// shortcut: one entry per service ever acted on stays in memory (a few bytes each), and the lock
+// holds within one process only; move it to the database when the core runs as several processes.
+async fn service_lock(service_id: i64) -> tokio::sync::OwnedMutexGuard<()> {
+    static LOCKS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, std::sync::Arc<tokio::sync::Mutex<()>>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let lock = LOCKS.lock().unwrap_or_else(|e| e.into_inner()).entry(service_id).or_default().clone();
+    lock.lock_owned().await
+}
+
 async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, custom_action: &str, custom_input: &str) -> Result<()> {
+    let _one_at_a_time = service_lock(service_id).await;
     let row: Option<(String, String, i64, String, String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT s.status, s.module, u.id, u.email, u.name, p.name, p.config, s.data, s.label,
                 (SELECT json_group_array(json_extract(value, '$.name')) FROM json_each(s.options))

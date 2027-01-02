@@ -697,6 +697,10 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 sys.check("certbot", &["delete", "--non-interactive", "--cert-name", &domain])?;
             }
             if sys.check("id", &["-u", user])? {
+                // As the account itself, signal "everything I may signal": one pass of the kernel.
+                // A process that keeps starting its successor slips through pkill's list, and
+                // userdel refuses while anything of the account is left running.
+                sys.check("runuser", &["-u", user, "--", "kill", "-KILL", "-1"])?;
                 sys.check("pkill", &["-KILL", "-u", user])?;
                 sys.run("userdel", &["--remove", user], "")?;
             }

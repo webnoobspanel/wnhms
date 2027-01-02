@@ -217,6 +217,15 @@ pub async fn change_email(app: &App, user: &User, new: &str) -> Result<EmailChan
 /// possible yet, something is still running, unpaid or owed (or it is a team account).
 pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
     let s = crate::settings::load(&app.db).await?;
+    // A top-up nobody paid is only an offer to pay in: it goes, instead of holding the account.
+    // Not one a direct debit is collecting.
+    let topups: Vec<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE user_id = ? AND status = 'unpaid' AND topup AND coalesce(sepa_file_id, 0) = 0")
+        .bind(user_id)
+        .fetch_all(&app.db)
+        .await?;
+    for id in topups {
+        crate::billing::cancel_invoice(app, id, None).await?;
+    }
     let blocked: bool = sqlx::query_scalar(
         "SELECT is_admin OR is_support
            OR EXISTS (SELECT 1 FROM services WHERE user_id = u.id AND status IN ('pending', 'active', 'suspended'))

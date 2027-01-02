@@ -546,9 +546,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             if !cfg.mysql.is_empty() {
                 // Root makes the dump, the account's own user writes it into the home directory:
                 // whatever the client has put at that path, only their own rights apply.
+                // That writer starts inside root's shell, so it is given an empty environment here:
+                // the agent's own (the database admin command among it) is not for the account.
                 let script = format!(
                     "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; {} \"$1\" > \"$tmp\"; \
-                     runuser -u \"$1\" -- sh -c 'umask 077; cat > \"$1/database.sql\"' sh \"$2\" < \"$tmp\"",
+                     env -i PATH=\"$PATH\" runuser -u \"$1\" -- sh -c 'umask 077; cat > \"$1/database.sql\"' sh \"$2\" < \"$tmp\"",
                     cfg.mysqldump
                 );
                 sys.run("sh", &["-c", &script, "sh", user, &acct.home], "").context("dumping the database")?;

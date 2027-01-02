@@ -404,8 +404,11 @@ async fn charged(app: &App, invoice: &Invoice) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT v.status = 'unpaid' AND v.total_cents > 0 AND NOT v.charge_tried AND u.pay_customer != ''
            AND NOT v.topup AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')
-           AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
-                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))))
+           -- as step 5b of the run: not after a debit came back, not for a term the client cancelled
+           AND v.sepa_file_id IS NULL AND NOT EXISTS
+                (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))
+           AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services sv ON sv.id = i.service_id
+                           WHERE i.invoice_id = v.id AND sv.cancel_at_period_end AND sv.status IN ('active', 'suspended'))
          FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?",
     )
     .bind(invoice.id)

@@ -1571,6 +1571,10 @@ async fn saved_payment_method_pays_due_invoices() {
     assert!(!kim.page(&format!("/invoices/{second}")).await.contains("buchen wir am F\u{e4}lligkeitstag"));
     sqlx::query("DELETE FROM mandates").execute(&app.db).await.unwrap();
     sqlx::query("DELETE FROM settings WHERE key LIKE 'sepa_%'").execute(&app.db).await.unwrap();
+    // Nor after a direct debit came back: the run does not try the card then, so the page must not promise it.
+    sqlx::query("UPDATE invoices SET sepa_file_id = 0 WHERE id = ?").bind(second).execute(&app.db).await.unwrap();
+    assert!(!kim.page(&format!("/invoices/{second}")).await.contains("buchen wir am F\u{e4}lligkeitstag"));
+    sqlx::query("UPDATE invoices SET sepa_file_id = NULL WHERE id = ?").bind(second).execute(&app.db).await.unwrap();
     crate::billing::run(&app, "2026-01-15").await.unwrap();
     assert_eq!(status(second).await, ("paid".into(), Some("stripe".into())));
     assert_eq!(last(), format!("intent webnoobs-invoice-{second} cus_1 pm_1 true {second}"));

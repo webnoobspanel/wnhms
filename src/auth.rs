@@ -361,7 +361,11 @@ pub async fn reset_password(app: &App, token: &str, password: &str) -> Result<bo
 
 /// Stores a new password and logs the user out everywhere.
 pub async fn set_password(conn: &mut sqlx::SqliteConnection, user_id: i64, password: &str) -> Result<()> {
-    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+    // A requested address change goes too: whoever asked for it may be the intruder the new
+    // password is meant to lock out, and their link would hand them the account (new address, then reset).
+    sqlx::query(
+        "UPDATE users SET password_hash = ?, verify_hash = CASE WHEN pending_email != '' THEN '' ELSE verify_hash END, pending_email = '' WHERE id = ?",
+    )
         .bind(hash_password(password)?)
         .bind(user_id)
         .execute(&mut *conn)
@@ -421,6 +425,20 @@ mod tests {
         sqlx::query("UPDATE password_resets SET expires_at = datetime('now', '+54 minutes')").execute(&app.db).await.unwrap();
         request_reset(&app, "a@b.c").await.unwrap();
         assert_eq!(mails().await, 2, "six minutes later a new link goes out");
+    }
+
+    #[tokio::test]
+    async fn a_new_password_drops_a_requested_address_change() {
+        let app = crate::test_app().await;
+        sqlx::query("INSERT INTO users (email, name, password_hash, pending_email, verify_hash) VALUES ('a@b.c', 'A', '', 'intruder@x.y', ?)")
+            .bind(sha256_hex("link"))
+            .execute(&app.db).await.unwrap();
+        let mut conn = app.db.acquire().await.unwrap();
+        set_password(&mut conn, 1, "new password 1").await.unwrap();
+        drop(conn);
+        assert!(!verify_email(&app, "link").await.unwrap());
+        let email: String = sqlx::query_scalar("SELECT email FROM users").fetch_one(&app.db).await.unwrap();
+        assert_eq!(email, "a@b.c");
     }
 
     #[tokio::test]

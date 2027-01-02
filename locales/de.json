@@ -519,6 +519,7 @@
  "That is a lot of messages in a short time. Please wait a little before writing again.": "Das sind viele Nachrichten in kurzer Zeit. Bitte warten Sie einen Moment, bevor Sie wieder schreiben.",
  "That is enough files for today. Please send further ones tomorrow.": "Das sind genug Dateien für heute. Weitere bitte morgen senden.",
  "The CSV file lists every document of the month, for your bookkeeping or tax advisor.": "Die CSV-Datei listet alle Belege des Monats auf – für die Buchhaltung oder den Steuerberater.",
+ "The IBAN of the account that collects is not valid. Please check it.": "Die IBAN des Kontos, das einzieht, ist ungültig. Bitte prüfen.",
  "The SMTP URL is not valid. Write it like smtps://user:password@mail.example.com:465.": "Die SMTP-URL ist nicht gültig. Schreibweise: smtps://user:password@mail.example.com:465.",
  "The amount must be more than zero and at most what is left of the invoice ({}).": "Der Betrag muss größer als null sein und darf höchstens dem Rest der Rechnung entsprechen ({}).",
  "The cancellation form is overloaded at the moment. Please send us your cancellation by email or letter.": "Das Kündigungsformular ist gerade überlastet. Bitte senden Sie uns Ihre Kündigung per E-Mail oder Brief.",

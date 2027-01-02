@@ -1884,6 +1884,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_mandate_holds_nothing_back_while_direct_debit_is_off() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        // The host switched direct debit off (no creditor identifier); the old mandate is still there.
+        sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'A')").execute(&app.db).await.unwrap();
+        run(&app, "2026-02-10").await.unwrap(); // the renewal is written on time, as the daily run does
+        run(&app, "2026-03-20").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended", "nobody collects, so the invoice is overdue like any other");
+    }
+
+    #[tokio::test]
     async fn direct_debit_invoices_are_not_chased() {
         let app = app_with_client().await;
         let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();

@@ -59,6 +59,7 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
         must_verify => auth::must_verify(&app, &user).await?,
         credit_cents => billing::credit_balance(&app.db, user.id).await?,
         topup_min => billing::topup_min_cents(&s),
+        prepaid_only => settings::prepaid_only(&s),
         // What is new in the last two weeks is pointed out here.
         news => sqlx::query_scalar::<_, String>("SELECT title FROM news WHERE created_at > datetime('now', '-14 days') ORDER BY id DESC LIMIT 1")
             .fetch_optional(&app.db)
@@ -285,10 +286,15 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
     // Prepaid only: an invoice for services is paid from credit; money comes in through top-ups.
     let prepaid_only = settings::prepaid_only(&s) && !invoice.topup;
     let debit = match (invoice.status.as_str(), invoice.sepa_file_id) {
-        ("unpaid", None | Some(1..)) if invoice.total_cents > 0 && !prepaid_only => crate::sepa::mandate(&app, &s, invoice.user_id).await?,
+        // In a file already, the bank collects it whatever the mode is now.
+        ("unpaid", Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(&app, &s, invoice.user_id).await?,
+        ("unpaid", None) if invoice.total_cents > 0 && !prepaid_only => crate::sepa::mandate(&app, &s, invoice.user_id).await?,
         _ => None,
     };
-    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && debit.is_none() && !prepaid_only {
+    // A top-up the debit has not picked up yet can be paid another way: the debit comes two weeks
+    // later at the earliest, too late for a client whose service waits for the credit.
+    let debit_waits = invoice.topup && invoice.sepa_file_id.is_none();
+    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && (debit.is_none() || debit_waits) && !prepaid_only {
         app.plugins
             .gateways
             .iter()

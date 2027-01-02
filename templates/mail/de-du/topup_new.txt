@@ -2,7 +2,7 @@ Deine Guthabenaufladung {{ number }}
 
 Hallo,
 
-so zahlst du die {{ total_cents|money }} ein, um die du dein Guthaben aufladen möchtest. Sobald die Zahlung eingeht, ist der Betrag Guthaben und bezahlt deine Rechnungen und Verlängerungen.
+so zahlst du die {{ total_cents|money }} ein, um die du dein Guthaben aufladen möchtest. Sobald die Zahlung eingeht, ist der Betrag Guthaben{% if prepaid_only %} und bezahlt deine Rechnungen und Verlängerungen{% else %}: neue Verlängerungen werden daraus bezahlt, und eine bereits offene Rechnung bezahlst du damit auf der Seite der Rechnung{% endif %}.
 
 {% if sepa %}Wir ziehen den Betrag per SEPA-Lastschrift von deinem Konto ein, frühestens am {{ due_date|date }} (Mandatsreferenz {{ sepa }}, Gläubiger-Identifikationsnummer {{ creditor_id }}). Du musst nichts weiter tun.
 

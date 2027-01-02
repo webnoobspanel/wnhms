@@ -934,6 +934,13 @@ async fn top_ups_are_not_revenue_and_hold_no_account() {
     let mut max = Browser::new(&app);
     max.post("/register", "name=Max&email=max%40x.de&password=supersecret1").await;
     let open = max.post("/credit/topup", "amount=20").await;
+    // A closure that is refused (credit is left) leaves the top-up payable, and without the button that cannot work.
+    sqlx::query("INSERT INTO credits (user_id, amount_cents, note) SELECT id, 5000, 'gift' FROM users WHERE email = 'max@x.de'").execute(&app.db).await.unwrap();
+    max.send("POST", "/profile/close", "current=supersecret1", None).await;
+    let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE '/invoices/' || id = ?").bind(&open).fetch_one(&app.db).await.unwrap();
+    assert_eq!(status, "unpaid");
+    assert!(!max.page(&open).await.contains("/credit\""), "no 'pay with credit' on a top-up");
+    sqlx::query("DELETE FROM credits WHERE note = 'gift' AND amount_cents = 5000").execute(&app.db).await.unwrap();
     assert_eq!(max.post("/profile/close", "current=supersecret1").await, "/");
     let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE '/invoices/' || id = ?").bind(open).fetch_one(&app.db).await.unwrap();
     assert_eq!(status, "cancelled");

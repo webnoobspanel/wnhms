@@ -382,12 +382,18 @@ async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, cus
         .with_context(|| format!("{}: {action:?} service {service_id}", ctx.module))?;
 
     let mut tx = app.tx().await?;
-    sqlx::query("UPDATE services SET status = ?, data = coalesce(?, data) WHERE id = ?")
+    // Only if the service is still what it was when the module was asked. A slow action (a large
+    // backup) must not put a service that was terminated or suspended meanwhile back to "active".
+    let stored = sqlx::query("UPDATE services SET status = ?, data = coalesce(?, data) WHERE id = ? AND status = ?")
         .bind(action.status())
         .bind(new_data.map(|d| d.to_string()))
         .bind(service_id)
+        .bind(&status)
         .execute(&mut *tx)
         .await?;
+    if stored.rows_affected() == 0 {
+        bail!("{}", i18n::trf("Service #{} changed while this was running. Please look at it again.", &[&service_id.to_string()]));
+    }
     // Who suspended decides what lifts it: the billing run's suspension ends with the payment,
     // one set by a person only when a person ends it.
     if matches!(action, Action::Suspend | Action::Unsuspend) {

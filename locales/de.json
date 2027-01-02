@@ -457,6 +457,7 @@
  "Sent through the public cancellation form, without login. Check that the sender is the client, then end the contract on the service's page and mark the cancellation as handled.": "Über das öffentliche Kündigungsformular eingegangen, ohne Anmeldung. Prüfen Sie, ob der Absender der Kunde ist, beenden Sie dann den Vertrag auf der Seite des Dienstes und markieren Sie die Kündigung als erledigt.",
  "Service #{} ({}) of {}: {}. Its module does nothing by itself, so this is yours to do.": "Dienst #{} ({}) von {}: {}. Das Modul tut selbst nichts, das ist also von Hand zu erledigen.",
  "Service #{} ({}): {}": "Dienst #{} ({}): {}",
+ "Service #{} changed while this was running. Please look at it again.": "Dienst #{} hat sich geändert, während das lief. Bitte noch einmal ansehen.",
  "Service #{} handed to module {}": "Dienst #{} an Modul {} übergeben",
  "Service #{} is {}, so this action is not possible.": "Dienst #{} ist {}, daher ist diese Aktion nicht möglich.",
  "Service #{}: no suspension for an unpaid invoice until {}": "Dienst #{}: keine Sperrung wegen unbezahlter Rechnung bis {}",

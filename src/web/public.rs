@@ -391,7 +391,7 @@ async fn webhook(State(app): State<App>, Path(key): Path<String>, headers: Heade
         let note = if twice {
             crate::logf("{} reported a payment for invoice #{}, which is already marked as paid another way. If that was not this same payment, the money has arrived twice: send this one back.", &[&key, &payment.invoice_id.to_string()])
         } else {
-            crate::logf("{} reported a payment for invoice #{}, which is cancelled. The money has arrived but nothing was booked: send it back or write a new invoice.", &[&key, &payment.invoice_id.to_string()])
+            crate::logf("{} reported a payment for invoice #{}, which is cancelled. Unless this is a payment you have sent back already, the money has arrived but nothing was booked: send it back or write a new invoice.", &[&key, &payment.invoice_id.to_string()])
         };
         // Gateways send an event again until they get an answer, so the team is told once.
         // shortcut: a real second payment for the same cancelled invoice stays silent, key the note by the gateway's event id once payments carry one

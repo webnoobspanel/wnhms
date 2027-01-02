@@ -88,7 +88,7 @@
 <h2>{{ _("Administration") }}</h2>
 <div class="actions">
 <form class="inline" method="post" action="/admin/invoices/{{ invoice.id }}/paid"><button>{{ _("Mark as paid") }}</button></form>
-<form class="inline" method="post" action="/admin/invoices/{{ invoice.id }}/remind"><button class="quiet">{{ _("Send a reminder now") }}</button></form>
+{% if not invoice.topup and not invoice.sepa_file_id %}<form class="inline" method="post" action="/admin/invoices/{{ invoice.id }}/remind"><button class="quiet">{{ _("Send a reminder now") }}</button></form>{% endif %}
 <form class="inline" method="post" action="/admin/invoices/{{ invoice.id }}/cancel"><button class="danger">{{ _("Cancel invoice") }}</button></form>
 {% if invoice.sepa_file_id %}<form class="inline" method="post" action="/admin/invoices/{{ invoice.id }}/sepa-failed"><button class="quiet">{{ _("Direct debit failed") }}</button></form>{% endif %}
 </div>

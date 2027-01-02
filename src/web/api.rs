@@ -410,6 +410,11 @@ async fn invoice_cancel(State(app): State<App>, Token(user): Token, Path(id): Pa
 }
 
 async fn invoice_refund(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {
+    // Only what was paid: an invoice cancelled while unpaid, or a cancellation document, got no money to send back.
+    let paid: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM invoices WHERE id = ? AND paid_at IS NOT NULL AND cancels IS NULL)").bind(id).fetch_one(&app.db).await.map_err(anyhow::Error::from)?;
+    if !paid {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "only a paid invoice can be refunded".into()));
+    }
     // A refusal (not paid, the gateway says no) is the caller's to read, not a fault of ours.
     billing::refund_invoice(&app, id, Some(user.id)).await.map_err(|e| super::bad(format!("{e:#}")))?;
     changed(&app, id, "only a paid invoice can be refunded").await

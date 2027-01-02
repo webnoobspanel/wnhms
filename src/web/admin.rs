@@ -85,8 +85,9 @@ async fn recurring_per_month(db: &sqlx::SqlitePool) -> sqlx::Result<i64> {
 async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     let stats: (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
         "SELECT
-           (SELECT count(*) FROM invoices WHERE status = 'unpaid'),
-           (SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE status = 'unpaid'),
+           -- not the requests to top up credit: nobody owes those
+           (SELECT count(*) FROM invoices WHERE status = 'unpaid' AND NOT topup),
+           (SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE status = 'unpaid' AND NOT topup),
            -- as the report counts its newest month (see `months`): payments of the month, less its refunds
            (SELECT coalesce(sum(total_cents), 0) FROM invoices
               WHERE paid_at IS NOT NULL AND cancels IS NULL AND NOT topup AND substr(paid_at, 1, 7) = strftime('%Y-%m', 'now'))
@@ -120,7 +121,7 @@ async fn overview(State(app): State<App>, Admin(user): Admin) -> Page {
     ];
     let ctx = context! {
         // The part of the unpaid money that should be here already.
-        overdue_cents => sqlx::query_scalar::<_, i64>("SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE status = 'unpaid' AND due_date < ?")
+        overdue_cents => sqlx::query_scalar::<_, i64>("SELECT coalesce(sum(total_cents), 0) FROM invoices WHERE status = 'unpaid' AND NOT topup AND due_date < ?")
             .bind(billing::today(&app.db).await?)
             .fetch_one(&app.db)
             .await?,
@@ -268,7 +269,12 @@ async fn invoice_paid(State(app): State<App>, Admin(user): Admin, Path(id): Path
 /// A payment reminder outside the schedule, for a client who asks for the invoice again.
 /// The automatic reminders still go out as planned: this one is not counted.
 async fn invoice_remind(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>) -> Page {
-    let unpaid: Option<(i64, i64)> = sqlx::query_as("SELECT user_id, total_cents FROM invoices WHERE id = ? AND status = 'unpaid'").bind(id).fetch_optional(&app.db).await?;
+    // Not for a top-up request (nothing is owed) and not for one in a debit file: the client would pay what is collected anyway.
+    let unpaid: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT user_id, total_cents FROM invoices WHERE id = ? AND status = 'unpaid' AND NOT topup AND coalesce(sepa_file_id, 0) = 0")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?;
     let (client, total) = unpaid.ok_or(Error::NotFound)?;
     let s = settings::load(&app.db).await?;
     let lang = mail::user_lang(&app.db, client).await?;

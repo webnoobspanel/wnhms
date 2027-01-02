@@ -1320,10 +1320,11 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         vec![]
     };
     // Not within days of the suspension: a service suspended late (the run was down, a promise
-    // to wait ran out) would otherwise lose its data an hour after the first warning.
+    // to wait ran out) would otherwise lose its data an hour after the first warning. Nor within
+    // days of the end of a promised wait: the day named in the warnings may have passed in it.
     let mut warned = vec![];
     for id in abandoned {
-        let long_enough: bool = sqlx::query_scalar("SELECT suspended_on < date(?1, ?2) FROM services WHERE id = ?3")
+        let long_enough: bool = sqlx::query_scalar("SELECT suspended_on < date(?1, ?2) AND grace_until < date(?1, ?2) FROM services WHERE id = ?3")
             .bind(today)
             .bind(format!("-{LAST_WARNING_DAYS} days"))
             .bind(id)
@@ -1393,10 +1394,12 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
         // shortcut: the day has to match exactly, a run that was down that day sends no last warning; compare with <= and the log line when that matters.
         let candidates = abandoned_sql.replace("?2", "'+0 days'");
         let soon: Vec<(i64, i64, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT s.id, s.user_id, p.name, date(min(v.due_date), ?2) FROM services s JOIN products p ON p.id = s.product_id
+            // The day after a promised wait ended there is a new day to name: the old one may be past.
+            "SELECT s.id, s.user_id, p.name, max(date(min(v.due_date), ?2), CASE WHEN s.grace_until = date(?1, '-1 day') THEN date(?1, ?3) ELSE '' END)
+             FROM services s JOIN products p ON p.id = s.product_id
              JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id AND v.status = 'unpaid'
              WHERE s.status = 'suspended' AND s.id IN (SELECT id FROM ({candidates}))
-             GROUP BY s.id HAVING date(min(v.due_date), ?2) = date(?1, ?3)"
+             GROUP BY s.id HAVING date(min(v.due_date), ?2) = date(?1, ?3) OR (s.grace_until = date(?1, '-1 day') AND date(min(v.due_date), ?2) < date(?1, ?3))"
         )))
         .bind(today)
         .bind(format!("+{} days", terminate_days + 1))
@@ -1557,7 +1560,8 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
             "UPDATE users SET credit_warned = 1
              WHERE NOT credit_warned AND (SELECT coalesce(sum(amount_cents), 0) FROM credits c WHERE c.user_id = users.id) < ?1
                AND EXISTS (SELECT 1 FROM credits c WHERE c.user_id = users.id)
-               AND EXISTS (SELECT 1 FROM services sv WHERE sv.user_id = users.id AND sv.status IN ('active', 'suspended') AND NOT sv.cancel_at_period_end)
+               AND EXISTS (SELECT 1 FROM services sv WHERE sv.user_id = users.id AND sv.status IN ('active', 'suspended') AND NOT sv.cancel_at_period_end
+                             AND sv.next_due IS NOT NULL AND sv.price_cents > 0)
              RETURNING id, (SELECT coalesce(sum(amount_cents), 0) FROM credits c WHERE c.user_id = users.id)",
         )
         .bind(mark)
@@ -1773,6 +1777,26 @@ mod tests {
         run(&app, "2026-06-04").await.unwrap();
         assert_eq!(service(&app).await.0, "suspended", "four days, as the mail said");
         run(&app, "2026-06-05").await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_promised_wait_past_the_deletion_day_ends_with_a_new_warning() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('terminate_days', '30')").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        run(&app, "2026-01-20").await.unwrap();
+        run(&app, "2026-02-09").await.unwrap(); // suspended, deletion announced for 03-04
+        sqlx::query("UPDATE services SET grace_until = '2026-03-20'").execute(&app.db).await.unwrap();
+        run(&app, "2026-03-01").await.unwrap();
+        run(&app, "2026-03-04").await.unwrap();
+        run(&app, "2026-03-21").await.unwrap();
+        assert_ne!(service(&app).await.0, "cancelled", "the day the mails named passed during the wait");
+        assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE subject LIKE '%in 3 days%'").await, 1);
+        run(&app, "2026-03-23").await.unwrap();
+        assert_ne!(service(&app).await.0, "cancelled");
+        run(&app, "2026-03-24").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
     }
 

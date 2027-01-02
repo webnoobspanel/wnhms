@@ -223,13 +223,10 @@ pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
         .bind(user_id)
         .fetch_all(&app.db)
         .await?;
-    for id in topups {
-        crate::billing::cancel_invoice(app, id, None).await?;
-    }
     let blocked: bool = sqlx::query_scalar(
         "SELECT is_admin OR is_support
            OR EXISTS (SELECT 1 FROM services WHERE user_id = u.id AND status IN ('pending', 'active', 'suspended'))
-           OR EXISTS (SELECT 1 FROM invoices WHERE user_id = u.id AND status = 'unpaid')
+           OR EXISTS (SELECT 1 FROM invoices WHERE user_id = u.id AND status = 'unpaid' AND NOT (topup AND coalesce(sepa_file_id, 0) = 0))
            OR (SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = u.id) != 0
          FROM users u WHERE id = ?",
     )
@@ -238,6 +235,10 @@ pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
     .await?;
     if blocked {
         return Ok(false);
+    }
+    // Only now that the account really goes: a refused closure must leave the top-up payable.
+    for id in topups {
+        crate::billing::cancel_invoice(app, id, None).await?;
     }
     let (key, customer): (String, String) = sqlx::query_as("SELECT pay_gateway, pay_customer FROM users WHERE id = ?").bind(user_id).fetch_one(&app.db).await?;
     if let Some(gateway) = app.plugins.gateway(&key).filter(|_| !customer.is_empty()) {

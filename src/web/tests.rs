@@ -930,10 +930,25 @@ async fn top_ups_are_not_revenue_and_hold_no_account() {
     assert_eq!(lea.post(&format!("/credit/topup{}/withdraw", &wrong["/invoices".len()..]), "").await, "/dashboard");
     assert_ne!(lea.post("/credit/topup", "amount=50").await, wrong);
     assert_eq!(lea.send("POST", "/credit/topup/1/withdraw", "", None).await.status, StatusCode::NOT_FOUND, "a paid one stays");
+    // Asking and withdrawing over and over ends after a few: each round sends mails.
+    let mut loops = Browser::new(&app);
+    loops.post("/register", "name=Lo&email=lo%40x.de&password=supersecret1").await;
+    for _ in 0..5 {
+        let asked = loops.post("/credit/topup", "amount=20").await;
+        loops.post(&format!("/credit/topup{}/withdraw", &asked["/invoices".len()..]), "").await;
+    }
+    assert_eq!(loops.send("POST", "/credit/topup", "amount=20", None).await.status, StatusCode::BAD_REQUEST);
     // An unpaid top-up is cancelled when the account closes, instead of holding it open.
     let mut max = Browser::new(&app);
     max.post("/register", "name=Max&email=max%40x.de&password=supersecret1").await;
     let open = max.post("/credit/topup", "amount=20").await;
+    // A closure that is refused (credit is left) leaves the top-up payable, and without the button that cannot work.
+    sqlx::query("INSERT INTO credits (user_id, amount_cents, note) SELECT id, 5000, 'gift' FROM users WHERE email = 'max@x.de'").execute(&app.db).await.unwrap();
+    max.send("POST", "/profile/close", "current=supersecret1", None).await;
+    let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE '/invoices/' || id = ?").bind(&open).fetch_one(&app.db).await.unwrap();
+    assert_eq!(status, "unpaid");
+    assert!(!max.page(&open).await.contains("/credit\""), "no 'pay with credit' on a top-up");
+    sqlx::query("DELETE FROM credits WHERE note = 'gift' AND amount_cents = 5000").execute(&app.db).await.unwrap();
     assert_eq!(max.post("/profile/close", "current=supersecret1").await, "/");
     let status: String = sqlx::query_scalar("SELECT status FROM invoices WHERE '/invoices/' || id = ?").bind(open).fetch_one(&app.db).await.unwrap();
     assert_eq!(status, "cancelled");

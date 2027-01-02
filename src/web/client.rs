@@ -59,6 +59,7 @@ async fn dashboard(State(app): State<App>, user: User, Query(q): Query<ListQuery
         must_verify => auth::must_verify(&app, &user).await?,
         credit_cents => billing::credit_balance(&app.db, user.id).await?,
         topup_min => billing::topup_min_cents(&s),
+        prepaid_only => settings::prepaid_only(&s),
         // What is new in the last two weeks is pointed out here.
         news => sqlx::query_scalar::<_, String>("SELECT title FROM news WHERE created_at > datetime('now', '-14 days') ORDER BY id DESC LIMIT 1")
             .fetch_optional(&app.db)
@@ -285,10 +286,15 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
     // Prepaid only: an invoice for services is paid from credit; money comes in through top-ups.
     let prepaid_only = settings::prepaid_only(&s) && !invoice.topup;
     let debit = match (invoice.status.as_str(), invoice.sepa_file_id) {
-        ("unpaid", None | Some(1..)) if invoice.total_cents > 0 && !prepaid_only => crate::sepa::mandate(&app, &s, invoice.user_id).await?,
+        // In a file already, the bank collects it whatever the mode is now.
+        ("unpaid", Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(&app, &s, invoice.user_id).await?,
+        ("unpaid", None) if invoice.total_cents > 0 && !prepaid_only => crate::sepa::mandate(&app, &s, invoice.user_id).await?,
         _ => None,
     };
-    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && debit.is_none() && !prepaid_only {
+    // A top-up the debit has not picked up yet can be paid another way: the debit comes two weeks
+    // later at the earliest, too late for a client whose service waits for the credit.
+    let debit_waits = invoice.topup && invoice.sepa_file_id.is_none();
+    let gateways: Vec<PayOption> = if invoice.status == "unpaid" && (debit.is_none() || debit_waits) && !prepaid_only {
         app.plugins
             .gateways
             .iter()
@@ -348,6 +354,8 @@ struct Topup {
     amount: String,
 }
 
+const TOPUPS_PER_DAY: i64 = 5;
+
 /// Prepaid: the client asks to pay money in. They get a request for payment over the amount,
 /// with every payment method an invoice has; once it is paid, the amount is their credit.
 async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> Page {
@@ -362,6 +370,15 @@ async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> P
     })?;
     // One open request at a time: nobody needs a stack of them, and each one sends a mail.
     let open: Option<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE user_id = ? AND topup AND status = 'unpaid'").bind(user.id).fetch_optional(&app.db).await?;
+    // Withdrawn ones count: asking and withdrawing in a loop would send mails (also to the second
+    // invoice address, which nobody confirmed) and use up document numbers without end.
+    let today: i64 = sqlx::query_scalar("SELECT count(*) FROM invoices WHERE user_id = ? AND topup AND cancels IS NULL AND created_at > datetime('now', 'localtime', '-1 day')")
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
+    if open.is_none() && today >= TOPUPS_PER_DAY {
+        return Err(bad(tr("You have asked for several top-ups today. Please try again tomorrow, or write to us.")));
+    }
     let id = match open {
         Some(id) => id,
         None => billing::topup_invoice(&app, user.id, amount, &billing::today(&app.db).await?).await?,

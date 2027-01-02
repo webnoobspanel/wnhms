@@ -2,7 +2,7 @@ Your credit top-up {{ number }}
 
 Hello,
 
-here is how to pay in the {{ total_cents|money }} you want to add to your credit. As soon as the payment arrives, the amount is credit and pays your invoices and renewals.
+here is how to pay in the {{ total_cents|money }} you want to add to your credit. As soon as the payment arrives, the amount is credit{% if prepaid_only %} and pays your invoices and renewals{% else %}: new renewals are paid from it, and an invoice that is already open you pay with it on the invoice's page{% endif %}.
 
 {% if sepa %}We collect the amount by SEPA direct debit from your account, on {{ due_date|date }} at the earliest (mandate {{ sepa }}, creditor identifier {{ creditor_id }}). You do not need to do anything.
 

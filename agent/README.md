@@ -17,6 +17,7 @@ Let's Encrypt certificate and mailboxes. It speaks the HTTP module protocol
 | custom `restore-backup` | unpacks one of those over the account's files and loads its database dump, with the client's own rights; files made since the backup stay |
 | custom `usage` | measures how much disk space the account uses and shows it on the service page |
 | custom `set-cron`, `remove-cron` | the account's scheduled task: five cron time fields and a command (`*/15 * * * * php public/cron.php`), run as the account's user in its home directory; one per account; off while suspended |
+| custom `set-ssh-key`, `remove-ssh-key` | the client's public SSH key for SFTP, in place of or next to the password: one key per account, limited to file transfer, written with the account's own rights; a suspended account's key is refused like its password |
 | custom `new-database-password` | a new password for the account's database user; the client then updates their site's configuration |
 | custom `add-domain` / `remove-domain` | the client adds or removes additional domains on the service page; with HTTPS on, a domain must already point at the server |
 | custom `add-mailbox`, `new-mailbox-password`, `add-forward`, `remove-mailbox` | mailboxes at the account's domains (`info@example.org`), each with a generated password shown on the service page, and forwarding addresses; see *Mailboxes* |
@@ -73,8 +74,15 @@ Accounts have no shell. For SFTP access add to `sshd_config`:
 ```
 Match Group webnoobs
     ForceCommand internal-sftp
+    AllowTcpForwarding no
+    AllowStreamLocalForwarding no
+    X11Forwarding no
+    PermitTunnel no
     PasswordAuthentication yes
 ```
+
+The three "no" lines matter: without them an account's login, though it gets no shell, can open
+tunnels into the server (services that listen on localhost only) and out to the Internet.
 
 ### Mailboxes
 

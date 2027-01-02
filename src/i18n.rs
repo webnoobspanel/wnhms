@@ -240,7 +240,7 @@ mod tests {
         let csv_head = ["Number", "Date", "Net", "VAT rate %", "VAT", "Gross", "Paid on", "Cancels"];
         for dynamic in ["Disk usage", "Measure disk usage", "User", "Password", "Web directory", "Database", "Database user", "Database password", "Database host", "Additional domains", "Add a domain", "Remove a domain", "New database password", "Create backup", "Restore backup", "Backup file", "Backups", "Disk space", "Set scheduled task", "Remove scheduled task", "Scheduled task",
     "Add a mailbox", "New mailbox password", "Remove a mailbox with its mail, or a forwarding address", "Add a forwarding address", "Address (*@example.org for all others) and where its mail goes, e.g. info@example.org kim@example.com", "Address, e.g. info@example.org", "Address", "Mail server (user name: the address)",
-    "Schedule and command, e.g. */15 * * * * php public/cron.php", "Domain", "_language"].into_iter().chain(csv_head) {
+    "Schedule and command, e.g. */15 * * * * php public/cron.php", "Domain", "_language", "SSH key", "Set SSH key for SFTP", "Remove SSH key", "Public key, e.g. ssh-ed25519 AAAA... name (replaces the one before)"].into_iter().chain(csv_head) {
             used.insert(dynamic.to_owned());
         }
 

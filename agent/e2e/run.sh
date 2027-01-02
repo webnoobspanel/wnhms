@@ -84,7 +84,7 @@ expect "add a domain" "$(call custom 7 example.org)" '"Additional domains":"shop
 expect "added domain is served" "$(site shop.example.com /who.php; cat /tmp/out)" "php-as-wn7"
 expect "a taken domain is refused" "$(call custom 8 other.org)" "already in use"
 CI=nodns.example.com
-expect "a domain that points elsewhere is refused" "$(call custom 7 example.org)" "Point the domain at this server first"
+expect "a domain that points elsewhere is refused" "$(call custom 7 example.org)" "together with this account's other domains (shop.example.com)"
 expect "and is not served" "$(plain nodns.example.com /; cat /tmp/out)" "nginx"
 
 expect "suspend" "$(call suspend 7 example.org)" "200"

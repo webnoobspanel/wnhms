@@ -387,8 +387,12 @@ const GERMAN: &[(&str, &str)] = &[
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
     ("{} is not an additional domain of this account", "{} ist keine zusätzliche Domain dieses Kontos"),
     (
-        "Let's Encrypt could not verify {}. Point the domain at this server first, then add it again.",
-        "Let's Encrypt konnte {} nicht prüfen. Die Domain muss zuerst auf diesen Server zeigen; danach bitte erneut hinzufügen.",
+        "Let's Encrypt could not verify {}. Point the domain at this server first, then add it again. The account's own domain {} has to point here as well.",
+        "Let's Encrypt konnte {} nicht prüfen. Die Domain muss zuerst auf diesen Server zeigen; danach bitte erneut hinzufügen. Auch die eigene Domain des Kontos ({}) muss hierher zeigen.",
+    ),
+    (
+        "Let's Encrypt could not verify {} together with this account's other domains ({}). All of them must point at this server: fix or remove the one that does not, then add it again.",
+        "Let's Encrypt konnte {} zusammen mit den weiteren Domains dieses Kontos ({}) nicht prüfen. Alle müssen auf diesen Server zeigen: Die betroffene Domain bitte korrigieren oder entfernen; danach erneut hinzufügen.",
     ),
     (
         "There is no backup named \"{}\". The names are listed on the service page.",
@@ -672,7 +676,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 // Without a certificate for it the name would only show browser warnings: take it back.
                 let conf = acct.site_with(sys, &domain, &before, false);
                 acct.publish(sys, Some(conf), true)?;
-                return Err(say("Let's Encrypt could not verify {}. Point the domain at this server first, then add it again.", &[&alias]));
+                if !before.is_empty() {
+                    // One certificate covers all the account's names, so an older one that has
+                    // moved away fails it just the same: do not blame the new name alone.
+                    return Err(say("Let's Encrypt could not verify {} together with this account's other domains ({}). All of them must point at this server: fix or remove the one that does not, then add it again.", &[&alias, &before.join(", ")]));
+                }
+                return Err(say("Let's Encrypt could not verify {}. Point the domain at this server first, then add it again. The account's own domain {} has to point here as well.", &[&alias, &domain]));
             }
             // shortcut: if re-issuing fails after a removal the old certificate stays and still names the
             // removed domain; certbot's renewal will complain until a later add/remove re-issues it.
@@ -1117,7 +1126,8 @@ pub mod tests {
         // A domain Let's Encrypt cannot verify is not added.
         sys.certbot_ok = false;
         let err = custom(&mut sys, 7, "example.org", "add-domain", "nodns.example.com", &data).unwrap_err();
-        assert!(err.to_string().contains("Point the domain at this server first"), "{err}");
+        // The account has another domain already, and one certificate covers both: it is named too.
+        assert!(err.to_string().contains("together with this account's other domains (shop.example.com)"), "{err}");
         assert!(!sys.files[VHOST].contains("nodns.example.com"));
 
         sys.certbot_ok = true;

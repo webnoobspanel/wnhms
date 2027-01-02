@@ -396,18 +396,21 @@ async fn collected(app: &App, s: &settings::Settings, invoice: &Invoice) -> Resu
         // In a file already, the bank collects it whatever the mode is now.
         ("unpaid", Some(1..)) if invoice.total_cents > 0 => crate::sepa::mandate(app, s, invoice.user_id).await,
         ("unpaid", None) if invoice.total_cents > 0 && (invoice.topup || !settings::prepaid_only(s)) => {
-            // As the debit file: not the renewal of a term the client cancelled.
-            let cancelled_term: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM invoice_items i JOIN services sv ON sv.id = i.service_id
-                                WHERE i.invoice_id = ? AND sv.cancel_at_period_end AND i.period = sv.next_due)",
-            )
-            .bind(invoice.id)
-            .fetch_one(&app.db)
-            .await?;
-            if cancelled_term { Ok(None) } else { crate::sepa::mandate(app, s, invoice.user_id).await }
+            if cancelled_term(app, invoice.id).await? { Ok(None) } else { crate::sepa::mandate(app, s, invoice.user_id).await }
         }
         _ => Ok(None),
     }
+}
+
+/// As the debit file: the renewal of a term the client cancelled is not collected.
+async fn cancelled_term(app: &App, invoice_id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM invoice_items i JOIN services sv ON sv.id = i.service_id
+                        WHERE i.invoice_id = ? AND sv.cancel_at_period_end AND i.period = sv.next_due)",
+    )
+    .bind(invoice_id)
+    .fetch_one(&app.db)
+    .await
 }
 
 /// Whether the billing run will charge this open invoice to a saved payment method (its rule:
@@ -476,7 +479,8 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
         e_invoice_missing => crate::einvoice::xml(&app, &s, &invoice, i18n::current()).await?.err().map(|missing| e_invoice_missing(&missing)),
         debit => Serde(debit),
         // Direct debit is offered: the page says so to a client who has given no mandate yet.
-        debit_on => crate::sepa::enabled(&s),
+        // No "give a mandate" either for an invoice no mandate would collect.
+        debit_on => crate::sepa::enabled(&s) && !cancelled_term(&app, invoice.id).await?,
         gateways => Serde(gateways),
         prepaid_only,
         can_top_up => billing::topup_min_cents(&s).is_some(),
@@ -580,7 +584,15 @@ async fn pay(State(app): State<App>, user: User, Path((id, key)): Path<(i64, Str
         return Err(Error::NotFound);
     }
     let gateway = app.plugins.gateway(&key).filter(|g| g.enabled(&s) && g.online()).ok_or(Error::NotFound)?;
-    let url = gateway.checkout(&s, &billing::invoice_ctx(&app, &s, invoice.id, i18n::current()).await?).await?;
+    // The gateway refusing (an amount below its minimum, a key that changed, an outage) is no
+    // fault of ours to report as "internal error": say it, and keep the reason for the team.
+    let url = match gateway.checkout(&s, &billing::invoice_ctx(&app, &s, invoice.id, i18n::current()).await?).await {
+        Ok(url) => url,
+        Err(e) => {
+            crate::log(&app.db, Some(user.id), &format!("Checkout for invoice #{} failed: {e:#}", invoice.id)).await?;
+            return Err(bad(tr("Paying online did not work just now. Please try again later or pay another way.")));
+        }
+    };
     Ok(Redirect::to(&url).into_response())
 }
 
@@ -618,7 +630,10 @@ async fn service(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
     // For the admin: which module (server) looks after this service, and where it could go.
     let (module, grace_until): (String, String) = sqlx::query_as("SELECT module, grace_until FROM services WHERE id = ?").bind(id).fetch_one(&app.db).await?;
     let modules = if user.is_admin { super::admin::modules(&app, &settings::load(&app.db).await?) } else { vec![] };
-    let ctx = context! { actions => Serde(actions), data => Serde(data), has_password, options, plans => Serde(plans), service => Serde(&service), price_plain, module, modules, grace_until };
+    // The button's date has passed: cancelling "to" it is refused, so the page says why instead.
+    let today = billing::today(&app.db).await?;
+    let term_begun = service.next_due.as_deref().is_some_and(|due| due <= today.as_str());
+    let ctx = context! { actions => Serde(actions), data => Serde(data), has_password, options, plans => Serde(plans), service => Serde(&service), price_plain, module, modules, grace_until, term_begun };
     // What this service was billed with, so nobody has to search the whole invoice list for it.
     // shortcut: the latest 24 only, add paging when someone keeps a monthly service for longer and asks.
     let billed: Vec<(i64, String, String, i64)> = sqlx::query_as(

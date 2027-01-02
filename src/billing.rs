@@ -196,6 +196,15 @@ pub async fn order(app: &App, user_id: i64, product_id: i64, label: &str, today:
     order_lines(app, user_id, &[Line { product_id, label: label.into(), options: options.to_vec() }], today, promo, false).await
 }
 
+/// Nothing new for an account that was closed while this request waited for its turn: the closure
+/// checked for orders before this one was written, and would leave it on an anonymised account.
+async fn still_open(tx: &mut sqlx::SqliteConnection, user_id: i64) -> Result<()> {
+    if sqlx::query_scalar("SELECT password_hash = '' FROM users WHERE id = ?").bind(user_id).fetch_optional(&mut *tx).await? == Some(true) {
+        bail!("{}", crate::i18n::tr("This account is closed."));
+    }
+    Ok(())
+}
+
 /// Orders several products at once: a pending service for each, one invoice for all of them.
 /// `from_cart` empties the client's cart along with it. Returns the invoice id.
 pub async fn order_lines(app: &App, user_id: i64, lines: &[Line], today: &str, promo: &str, from_cart: bool) -> Result<i64> {
@@ -204,6 +213,7 @@ pub async fn order_lines(app: &App, user_id: i64, lines: &[Line], today: &str, p
     }
     let s = settings::load(&app.db).await?;
     let mut tx = app.tx().await?;
+    still_open(&mut tx, user_id).await?;
     // Invoice texts are written once, in the client's language.
     let lang = mail::user_lang(&mut *tx, user_id).await?;
     // Per line: service id, product name, price with options, setup fee, details, cycle.
@@ -351,6 +361,7 @@ pub fn topup_min_cents(s: &Settings) -> Option<i64> {
 pub async fn topup_invoice(app: &App, user_id: i64, amount_cents: i64, today: &str) -> Result<i64> {
     let s = settings::load(&app.db).await?;
     let mut tx = app.tx().await?;
+    still_open(&mut tx, user_id).await?;
     let due: String = sqlx::query_scalar("SELECT date(?, '+14 days')").bind(today).fetch_one(&mut *tx).await?;
     let lang = mail::user_lang(&mut *tx, user_id).await?;
     let item = Item { service_id: None, period: None, description: crate::i18n::tf(&lang, "Credit top-up", &[]), details: String::new(), cycle: None, amount_cents };

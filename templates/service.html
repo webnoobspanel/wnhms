@@ -43,6 +43,8 @@
   {% if service.cancel_at_period_end %}
   <p>{{ _("Cancelled to {}. The service keeps running until then.", service.next_due|date) if service.status == "active" else _("Cancelled to {}.", service.next_due|date) }}</p>
   <form method="post" action="/services/{{ service.id }}/cancel"><input type="hidden" name="withdraw" value="1"><p class="actions"><button>{{ _("Withdraw cancellation") }}</button></p></form>
+  {% elif term_begun %}
+  <p class="muted">{{ _("The current term has begun and its invoice is still open. Once it is paid, you can cancel to the end of this term.") }}</p>
   {% else %}
   <form method="post" action="/services/{{ service.id }}/cancel"><p class="actions"><button class="danger">{{ _("Cancel to {}", service.next_due|date) }}</button></p></form>
   {% endif %}

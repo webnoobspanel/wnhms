@@ -20,7 +20,7 @@
 {% if service.status == "active" %}
 {% for name, label, ask in actions %}
 <form class="stack" method="post" action="/services/{{ service.id }}/action/{{ name }}">
-  {% if ask %}<label>{{ _(ask) }} <input name="input" required maxlength="253"></label>{% endif %}
+  {% if ask %}<label>{{ _(ask) }} <input name="input" required maxlength="2000"></label>{% endif %}
   <button class="quiet">{{ _(label) }}</button>
 </form>
 {% endfor %}

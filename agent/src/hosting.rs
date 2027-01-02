@@ -764,12 +764,14 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             if !cfg.mysql.is_empty() {
                 // Root makes the dump, the account's own user writes it into the home directory:
                 // whatever the client has put at that path, only their own rights apply.
+                // That writer starts inside root's shell, so it is given an empty environment here:
+                // the agent's own (the database admin command among it) is not for the account.
                 // The main database goes to database.sql, an additional one (wn7_shop) to database-shop.sql.
                 let script = format!(
                     "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; user=$1; home=$2; shift 2; \
                      for db in \"$user\" \"$@\"; do {} \"$db\" > \"$tmp\"; \
                      file=database.sql; [ \"$db\" = \"$user\" ] || file=\"database-${{db#\"$user\"_}}.sql\"; \
-                     runuser -u \"$user\" -- sh -c 'umask 077; cat > \"$1/$2\"' sh \"$home\" \"$file\" < \"$tmp\"; done",
+                     env -i PATH=\"$PATH\" runuser -u \"$user\" -- sh -c 'umask 077; cat > \"$1/$2\"' sh \"$home\" \"$file\" < \"$tmp\"; done",
                     cfg.mysqldump
                 );
                 let more = more_databases(user, &svc.data);

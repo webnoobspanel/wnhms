@@ -473,6 +473,7 @@ async fn ticket_new(State(app): State<App>, user: User, Form(form): Form<NewTick
     if subject.is_empty() || body.is_empty() {
         return Err(bad(tr("Subject and message must not be empty.")));
     }
+    message_allowed(&app, &user).await?;
     let mut tx = app.tx().await?;
     let id = sqlx::query("INSERT INTO tickets (user_id, subject) VALUES (?, ?)")
         .bind(user.id)
@@ -559,9 +560,25 @@ async fn ticket_reply(State(app): State<App>, user: User, Path(id): Path<i64>, F
     redirect(&format!("/tickets/{id}"))
 }
 
+/// Each message of a client mails the team. Without a cap one account fills the mail queue, and
+/// everybody's password and invoice mails wait behind it.
+async fn message_allowed(app: &App, user: &User) -> Result<(), Error> {
+    let recent: i64 = sqlx::query_scalar("SELECT count(*) FROM ticket_messages WHERE user_id = ? AND created_at > datetime('now', '-1 hour')")
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
+    if recent >= MESSAGES_PER_HOUR && !user.is_admin {
+        return Err(bad(tr("That is a lot of messages in a short time. Please wait a little before writing again.")));
+    }
+    Ok(())
+}
+
 /// Adds a message (for a file: its name as the text) to a ticket, tells the other side by mail
 /// and sets whose turn it is.
 async fn post_message(app: &App, user: &User, ticket: &Ticket, body: &str, file: Option<&[u8]>) -> Result<(), Error> {
+    if user.id == ticket.user_id {
+        message_allowed(app, user).await?;
+    }
     sqlx::query("INSERT INTO ticket_messages (ticket_id, user_id, body, file_name, file) VALUES (?, ?, ?, ?, ?)")
         .bind(ticket.id)
         .bind(user.id)
@@ -582,6 +599,9 @@ async fn post_message(app: &App, user: &User, ticket: &Ticket, body: &str, file:
     sqlx::query("UPDATE tickets SET status = ? WHERE id = ?").bind(status).bind(ticket.id).execute(&app.db).await?;
     Ok(())
 }
+
+/// Per client, over all their tickets.
+const MESSAGES_PER_HOUR: i64 = 30;
 
 const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 /// Per account and day, so that nobody fills the database with uploads.
@@ -823,7 +843,7 @@ async fn email_change(State(app): State<App>, user: User, Form(form): Form<Email
         return profile_page(&app, &user, &tr("The current password is wrong.")).await;
     }
     let new = form.email.trim();
-    if !new.contains('@') || new.len() > 254 || new.chars().any(char::is_whitespace) {
+    if !super::email_ok(new) {
         return profile_page(&app, &user, &tr("Please enter a valid email address.")).await;
     }
     match auth::change_email(&app, &user, new).await? {

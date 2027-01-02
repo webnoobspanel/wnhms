@@ -133,7 +133,8 @@ async fn invoice_cancel(State(app): State<App>, Token(user): Token, Path(id): Pa
 }
 
 async fn invoice_refund(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {
-    billing::refund_invoice(&app, id, Some(user.id)).await?;
+    // A refusal (not paid, the gateway says no) is the caller's to read, not a fault of ours.
+    billing::refund_invoice(&app, id, Some(user.id)).await.map_err(|e| super::bad(format!("{e:#}")))?;
     invoice_status(&app, id).await
 }
 

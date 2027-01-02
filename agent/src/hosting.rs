@@ -255,7 +255,9 @@ pub fn valid_domain(input: &str) -> Result<String> {
             && !l.starts_with('-')
             && !l.ends_with('-')
     };
-    if domain.len() > 253 || domain.split('.').count() < 2 || !domain.split('.').all(label_ok) {
+    // No top-level domain is a number: that is an IP address.
+    let numeric = domain.rsplit('.').next().is_some_and(|tld| tld.bytes().all(|b| b.is_ascii_digit()));
+    if domain.len() > 253 || domain.split('.').count() < 2 || !domain.split('.').all(label_ok) || numeric {
         return Err(say("\"{}\" is not a valid domain (expected e.g. example.org)", &[input.trim()]));
     }
     Ok(domain)
@@ -437,6 +439,12 @@ pub fn refresh_sites(sys: &mut impl System, cfg: &Config) -> Result<()> {
 fn domain_owner(sys: &mut impl System, acct: &Account, domain: &str) -> Option<String> {
     // Taken means: someone serves the name itself or its www twin.
     let (www, bare) = (format!("www.{domain}"), domain.strip_prefix("www.").unwrap_or(domain));
+    // The server's own name is taken by the server: as a client's domain it would share, rewrite
+    // and on termination delete the certificate the server's own services use.
+    let host = acct.cfg.public_host.to_ascii_lowercase();
+    if [domain, www.as_str(), bare].contains(&host.as_str()) {
+        return Some(host);
+    }
     let own = acct.vhost.rsplit('/').next().unwrap_or_default().to_owned();
     sys.list(&acct.cfg.nginx_dir).into_iter().filter(|name| name.starts_with("webnoobs-") && *name != own).find(|name| {
         let conf = sys.read(&format!("{}/{name}", acct.cfg.nginx_dir)).unwrap_or_default();
@@ -949,7 +957,7 @@ pub mod tests {
         assert_eq!(valid_domain("xn--mller-kva.de").unwrap(), "xn--mller-kva.de");
         for bad in [
             "", "localhost", "a..b", "-a.de", "a-.de", "a b.de", "a.de;", "a.de\n}", "müller.de", "a.de/x",
-            "$host.de", "*.a.de", &format!("{}.de", "a".repeat(64)),
+            "$host.de", "*.a.de", &format!("{}.de", "a".repeat(64)), "192.168.0.1",
         ] {
             assert!(valid_domain(bad).is_err(), "{bad:?} must be rejected");
         }
@@ -1013,6 +1021,12 @@ pub mod tests {
         // The same domain can't be given to a second account.
         let err = apply(&mut sys, &cfg, Action::Create, &svc(8, "example.org")).unwrap_err();
         assert!(err.to_string().contains("already in use"), "{err}");
+        assert!(!sys.users.contains("wn8"));
+        // Nor the server's own name, with or without www.
+        for own in ["web1.example.net", "www.web1.example.net", "WEB1.example.net"] {
+            let err = apply(&mut sys, &cfg, Action::Create, &svc(8, own)).unwrap_err();
+            assert!(err.to_string().contains("already in use"), "{err}");
+        }
         assert!(!sys.users.contains("wn8"));
 
         apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap();

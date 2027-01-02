@@ -110,8 +110,18 @@ async fn insert_invoice(
     // With a direct debit mandate the mail announces the debit (the bank rules ask for that).
     // Not for a renewal the client's credit pays in the same breath (see the run): the mail
     // would announce a debit, or a charge to the saved card, that never comes.
-    let covered: bool = items.iter().any(|i| i.period.is_some())
-        && sqlx::query_scalar("SELECT coalesce(sum(amount_cents), 0) >= ? FROM credits WHERE user_id = ?").bind(total).bind(user_id).fetch_one(&mut *conn).await?;
+    // A renewal is told from a new order (whose items carry a period too, and which credit
+    // does not pay by itself) by its service: that one is running already.
+    let renewed: Option<i64> = items.iter().find(|i| i.period.is_some()).and_then(|i| i.service_id);
+    let covered: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM services WHERE id = ?1 AND status = 'active')
+                AND (SELECT coalesce(sum(amount_cents), 0) FROM credits WHERE user_id = ?3) >= ?2",
+    )
+    .bind(renewed)
+    .bind(total)
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await?;
     let sepa: Option<String> = if crate::sepa::enabled(s) && total > 0 && !covered {
         let mandate: Option<i64> = sqlx::query_scalar("SELECT id FROM mandates WHERE user_id = ? AND revoked_at IS NULL").bind(user_id).fetch_optional(&mut *conn).await?;
         mandate.map(crate::sepa::reference)
@@ -1071,6 +1081,9 @@ mod tests {
         run(&app, "2026-02-01").await.unwrap();
         assert_eq!(count(&app, "SELECT count(*) FROM invoices WHERE status = 'paid' AND gateway = 'credit'").await, 1);
         assert_eq!(announced().await, before, "the credit paid it; no charge is coming");
+        // A new order is not paid from credit by itself: its mail still says the card is charged.
+        order(&app, 1, 1, "", "2026-02-01", "", &[]).await.unwrap();
+        assert_eq!(announced().await, before + 1);
     }
 
     #[tokio::test]

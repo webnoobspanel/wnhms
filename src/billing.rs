@@ -613,7 +613,7 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
             .await?;
     if let Some(user_id) = user_id {
         // Money that came from the client's credit goes back there.
-        sqlx::query(
+        let to_credit = sqlx::query(
             "INSERT INTO credits (user_id, amount_cents, note)
              SELECT user_id, total_cents, ?1 FROM invoices WHERE id = ?2 AND gateway = 'credit' AND ?3 = 'paid'",
         )
@@ -621,7 +621,9 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
         .bind(invoice_id)
         .bind(from)
         .execute(&mut *tx)
-        .await?;
+        .await?
+        .rows_affected()
+            > 0;
         freeze_parties(&mut tx, &s, invoice_id).await?;
         let document = sqlx::query(
             "INSERT INTO invoices (user_id, status, total_cents, tax_cents, tax_rate_bp, small_business, due_date, cancels, parties, reverse_charge, created_at)
@@ -648,6 +650,7 @@ async fn cancel(app: &App, invoice_id: i64, actor: Option<i64>, from: &str) -> R
             attach_invoice => document,
             document_number => settings::invoice_number(&s, document),
             refund => from == "paid",
+            to_credit,
         };
         mail::send(&mut *tx, app, &s, To::User(user_id), &lang, "invoice_cancelled", ctx).await?;
         // Pending services have nothing provisioned, so no module call is needed.
@@ -1052,6 +1055,16 @@ mod tests {
 
         mark_paid(&app, 2, "bank", None).await.unwrap();
         assert_eq!(service(&app).await, ("active".into(), Some("2026-03-28".into())));
+    }
+
+    #[tokio::test]
+    async fn a_refund_to_credit_says_so_in_the_mail() {
+        let app = app_with_client().await;
+        let id = manual_invoice(&app, 1, "A", 500, "2026-01-01").await.unwrap();
+        mark_paid(&app, id, "credit", None).await.unwrap();
+        refund_invoice(&app, id, None).await.unwrap();
+        let body: String = sqlx::query_scalar("SELECT body FROM emails ORDER BY id DESC LIMIT 1").fetch_one(&app.db).await.unwrap();
+        assert!(body.contains("back in your credit") && !body.contains("sending your payment back"), "{body}");
     }
 
     #[tokio::test]

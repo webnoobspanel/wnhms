@@ -2,7 +2,7 @@ Rechnung {{ number }} wurde storniert
 
 Guten Tag,
 
-die Rechnung {{ number }} wurde storniert{% if refund %}, Ihre Zahlung erstatten wir zurück{% else %}, es ist nichts mehr zu zahlen{% endif %}. Die Stornorechnung hat die Nummer {{ document_number }}:
+die Rechnung {{ number }} wurde storniert{% if refund %}{% if to_credit %}, der Betrag ist wieder Ihrem Guthaben gutgeschrieben{% else %}, Ihre Zahlung erstatten wir zurück{% endif %}{% else %}, es ist nichts mehr zu zahlen{% endif %}. Die Stornorechnung hat die Nummer {{ document_number }}:
 
 {{ base_url }}/invoices/{{ document }}
 

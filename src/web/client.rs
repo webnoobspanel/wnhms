@@ -192,6 +192,7 @@ async fn orders_today(app: &App, user: &User) -> Result<(), Error> {
 }
 
 async fn order(State(app): State<App>, user: User, Path(product_id): Path<i64>, Form(form): Form<Order>) -> Page {
+    let _one_at_a_time = billing::client_lock(user.id).await;
     let label = order_label(&orderable(&app, product_id).await?, &form.label)?;
     if form.cart.is_some() {
         // Only options of this product that can be booked get into the cart.
@@ -255,6 +256,7 @@ async fn cart_remove(State(app): State<App>, user: User, Path(id): Path<i64>) ->
 
 /// Orders everything in the cart: one invoice for all of it.
 async fn cart_order(State(app): State<App>, user: User, Form(form): Form<Order>) -> Page {
+    let _one_at_a_time = billing::client_lock(user.id).await;
     if form.accept.is_empty() && !settings::load(&app.db).await?["legal_links"].trim().is_empty() {
         return Err(bad(tr("Please accept the terms to order.")));
     }
@@ -516,6 +518,7 @@ const TOPUPS_PER_DAY: i64 = 5;
 /// Prepaid: the client asks to pay money in. They get a request for payment over the amount,
 /// with every payment method an invoice has; once it is paid, the amount is their credit.
 async fn topup(State(app): State<App>, user: User, Form(form): Form<Topup>) -> Page {
+    let _one_at_a_time = billing::client_lock(user.id).await;
     let s = settings::load(&app.db).await?;
     let min = billing::topup_min_cents(&s).ok_or(Error::NotFound)?;
     if auth::must_verify(&app, &user).await? {
@@ -662,6 +665,7 @@ struct PlanForm {
 
 /// Moves the service to another plan; an upgrade leads to the invoice for the difference.
 async fn service_plan(State(app): State<App>, user: User, Path(id): Path<i64>, Form(form): Form<PlanForm>) -> Page {
+    let _one_at_a_time = billing::client_lock(user.id).await;
     load_service(&app, &user, id).await?;
     let today = billing::today(&app.db).await?;
     let changed = match billing::change_plan(&app, id, form.product_id, &today, Some(user.id)).await {
@@ -747,6 +751,7 @@ const TICKETS_PER_DAY: i64 = 20;
 const MAX_MESSAGE_CHARS: usize = 20_000;
 
 async fn ticket_new(State(app): State<App>, user: User, Form(form): Form<NewTicket>) -> Page {
+    let _one_at_a_time = billing::client_lock(user.id).await;
     let (subject, body) = (form.subject.trim(), form.body.trim());
     if subject.is_empty() || body.is_empty() {
         return Err(bad(tr("Subject and message must not be empty.")));
@@ -836,6 +841,7 @@ struct Reply {
 }
 
 async fn ticket_reply(State(app): State<App>, user: User, Path(id): Path<i64>, Form(form): Form<Reply>) -> Page {
+    let _one_at_a_time = billing::client_lock(user.id).await;
     let ticket = load_ticket(&app, &user, id).await?;
     let body = form.body.trim();
     if form.insert.is_some() {
@@ -934,6 +940,7 @@ fn safe_file_name(name: &str) -> String {
 
 /// Attaches a file to a ticket, as a message of its own.
 async fn ticket_file(State(app): State<App>, user: User, Path(id): Path<i64>, mut form: Multipart) -> Page {
+    let _one_at_a_time = billing::client_lock(user.id).await;
     let ticket = load_ticket(&app, &user, id).await?;
     // The body limit of this route cuts larger uploads off, which the parser reports as an error.
     let too_big = || bad(tr("The file is too large (5 MB at most)."));

@@ -1725,6 +1725,21 @@ fn every_form_field_has_a_label() {
 }
 
 #[tokio::test]
+async fn two_requests_side_by_side_count_as_two() {
+    let app = crate::test_app().await;
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    sqlx::query("INSERT INTO settings VALUES ('topup_min', '5')").execute(&app.db).await.unwrap();
+    let mut twin = Browser::new(&app);
+    twin.cookie = kim.cookie.clone();
+    // A double click, or a script: both would find no open request and each write one.
+    let (a, b) = tokio::join!(kim.post("/credit/topup", "amount=20"), twin.post("/credit/topup", "amount=20"));
+    assert_eq!((a.as_str(), b.as_str()), ("/invoices/1", "/invoices/1"));
+    let written: i64 = sqlx::query_scalar("SELECT count(*) FROM invoices").fetch_one(&app.db).await.unwrap();
+    assert_eq!(written, 1);
+}
+
+#[tokio::test]
 async fn clients_top_up_their_credit() {
     let app = crate::test_app().await;
     let mut kim = Browser::new(&app);

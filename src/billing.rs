@@ -367,6 +367,17 @@ async fn service_lock(service_id: i64) -> tokio::sync::OwnedMutexGuard<()> {
     lock.lock_owned().await
 }
 
+/// One request of a client at a time where a limit is counted and then used up (orders, top-ups,
+/// tickets, files, plan changes): requests sent side by side would each pass a count made before
+/// any of them wrote.
+// shortcut: as with the service lock, one entry per client stays in memory and it holds within one process only.
+pub(crate) async fn client_lock(user_id: i64) -> tokio::sync::OwnedMutexGuard<()> {
+    static LOCKS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, std::sync::Arc<tokio::sync::Mutex<()>>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let lock = LOCKS.lock().unwrap_or_else(|e| e.into_inner()).entry(user_id).or_default().clone();
+    lock.lock_owned().await
+}
+
 /// Runs `work` to its end even when the request that asked for it is dropped: a visitor who
 /// closes the connection (or a proxy that stops waiting) must not leave a module call without
 /// its result written down, or a paid service without its unsuspension.

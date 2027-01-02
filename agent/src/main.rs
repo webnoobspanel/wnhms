@@ -82,7 +82,7 @@ async fn main() -> anyhow::Result<()> {
         mysql: var("MYSQL", ""),
         quota_filesystem: var("QUOTA_FILESYSTEM", ""),
         cron_dir: var("CRON_DIR", "/etc/cron.d"),
-        mysqldump: var("MYSQLDUMP", "mysqldump --single-transaction"),
+        mysqldump: var("MYSQLDUMP", "mysqldump --single-transaction --routines --events"),
         certbot_email: var("CERTBOT_EMAIL", ""),
         cert_dir: var("CERT_DIR", "/etc/letsencrypt/live"),
         mail_dir: var("MAIL_DIR", ""),

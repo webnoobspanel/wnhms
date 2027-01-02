@@ -41,6 +41,9 @@ pub struct Config {
     pub mail_dir: String,
     /// Shell command run after the tables changed, e.g. `postmap /etc/webnoobs-mail/mailboxes && …`.
     pub mail_update: String,
+    /// Shell command that prints a name's DNS TXT records, each in double quotes; the name is
+    /// appended. Empty = domains are taken on trust (only where the operator enters them all).
+    pub txt_lookup: String,
 }
 
 struct Account<'a> {
@@ -478,6 +481,10 @@ const GERMAN: &[(&str, &str)] = &[
         "„{}“ ist keine Adresse, an die weitergeleitet werden kann (erwartet wird z. B. kim@example.com, und nicht die Adresse selbst)",
     ),
     ("{} still has mail addresses. Remove them first.", "{} hat noch Mail-Adressen. Diese müssen zuerst entfernt werden."),
+    (
+        "Mail for {} needs proof that the domain is yours. Set the DNS TXT record {} to {} and try again once it is visible; that can take a while.",
+        "Mail für {} braucht den Nachweis, dass die Domain dem Konto gehört. Dazu den DNS-TXT-Eintrag {} auf {} setzen und es erneut versuchen, sobald er sichtbar ist; das kann eine Weile dauern.",
+    ),
 ];
 
 /// A public SSH key as pasted, tidied to "type key name": one line, a key type sshd knows, a
@@ -505,6 +512,24 @@ fn more_databases(user: &str, data: &Value) -> Vec<String> {
 
 fn database_suffix(name: &str) -> bool {
     (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+/// Anyone can type any domain into an order. Before this server takes mail for one, its owner
+/// has to show that it is theirs: a TXT record that names the account.
+fn prove_domain(sys: &mut impl System, cfg: &Config, user: &str, domain: &str) -> Result<()> {
+    if cfg.txt_lookup.is_empty() {
+        return Ok(());
+    }
+    let (name, proof) = (format!("_webnoobs.{domain}"), format!("webnoobs-verify={user}"));
+    // The closing quote keeps wn7's record from proving wn70's claim.
+    let script = format!("{} \"$1\" | grep -qF -- \"$2\\\"\"", cfg.txt_lookup);
+    if !sys.check("sh", &["-c", &script, "txt", &name, &proof])? {
+        return Err(say(
+            "Mail for {} needs proof that the domain is yours. Set the DNS TXT record {} to {} and try again once it is visible; that can take a while.",
+            &[domain, &name, &proof],
+        ));
+    }
+    Ok(())
 }
 
 /// An error for the reader of this request: in German if they read German and we have the
@@ -777,6 +802,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 Some(domain) => format!("*@{domain}"),
                 None => mail::valid_address(input, &domains)?,
             };
+            if matches!(svc.custom_action.as_str(), "add-mailbox" | "add-forward") {
+                prove_domain(sys, cfg, user, address.rsplit('@').next().unwrap_or_default())?;
+            }
             let mut data = if svc.data.is_object() { svc.data.clone() } else { json!({}) };
             data["_actions"] = offered_actions(cfg);
             if svc.custom_action == "remove-mailbox" {
@@ -889,6 +917,7 @@ pub mod tests {
             cert_dir: "/etc/letsencrypt/live".into(),
             mail_dir: String::new(),
             mail_update: "postmap-all".into(),
+            txt_lookup: "dig +short TXT".into(),
         }
     }
 
@@ -1219,6 +1248,14 @@ pub mod tests {
 
         cfg.mail_dir = "/etc/webnoobs-mail".into();
         apply(&mut sys, &cfg, Action::Create, &svc(8, "other.org")).unwrap();
+        // No mail for a domain whose owner has not named this account in its DNS.
+        sys.unproven = true;
+        for (action, input) in [("add-mailbox", "info@example.org"), ("add-forward", "*@example.org kim@elsewhere.test")] {
+            let err = custom(&mut sys, &cfg, 7, "example.org", action, input, &data).unwrap_err().to_string();
+            assert!(err.contains("TXT record _webnoobs.example.org to webnoobs-verify=wn7"), "{err}");
+        }
+        assert!(!sys.files.contains_key("/etc/webnoobs-mail/domains"), "nothing reached the mail tables");
+        sys.unproven = false;
         let data = custom(&mut sys, &cfg, 7, "example.org", "add-mailbox", " Info@Example.org ", &data).unwrap().unwrap();
         let password = data["info@example.org"].as_str().unwrap().to_owned();
         assert!(password.len() == 20 && data["Mail server (user name: the address)"] == "web1.example.net, IMAP 993, SMTP 587" && data["User"] == "wn7");

@@ -88,6 +88,7 @@ async fn main() -> anyhow::Result<()> {
         cert_dir: var("CERT_DIR", "/etc/letsencrypt/live"),
         mail_dir: var("MAIL_DIR", ""),
         mail_update: var("MAIL_UPDATE", ""),
+        txt_lookup: var("TXT_LOOKUP", "dig +short TXT"),
     };
     if !["", "on", "listen"].contains(&config.http2.as_str()) {
         anyhow::bail!("HTTP2 must be empty, `on` (nginx from 1.25.1) or `listen` (older nginx), not `{}`", config.http2);

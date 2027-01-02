@@ -167,6 +167,8 @@ async fn full_journey() {
     client.post("/services/1/cancel", "").await;
     assert!(client.page("/services/1").await.contains("Gekündigt zum"));
     client.post("/services/1/cancel", "").await;
+    assert!(client.page("/services/1").await.contains("Gekündigt zum"), "a second click does not withdraw it");
+    client.post("/services/1/cancel", "withdraw=1").await;
     assert!(!client.page("/services/1").await.contains("Gekündigt zum"));
 
     // Admin service actions respect the state machine.

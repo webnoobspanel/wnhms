@@ -131,6 +131,9 @@ fn mac(secret: &str, t: &str, body: &[u8]) -> Hmac<Sha256> {
     mac
 }
 
+/// How many `v1=` values of one header are looked at. Two are in use while a secret is rotated.
+const MAX_SIGNATURES: usize = 8;
+
 /// The header value for a request sent at unix time `t`.
 pub fn sign(secret: &str, t: i64, body: &[u8]) -> String {
     format!("t={t},v1={}", hex(&mac(secret, &t.to_string(), body).finalize().into_bytes()))
@@ -144,9 +147,13 @@ pub fn signature_ok(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
     if secret.is_empty() || t.parse::<i64>().map_or(true, |t| (now - t).abs() > MAX_SKEW_SECS) {
         return false;
     }
+    // Hashed once, whatever the header holds: the header is the sender's, and thousands of `v1=`
+    // fields each hashing a large body again would keep the receiver busy for minutes, unsigned.
+    let mac = mac(secret, t, body);
     fields()
         .filter(|(k, _)| *k == "v1")
-        .any(|(_, sig)| unhex(sig).is_some_and(|sig| mac(secret, t, body).verify_slice(&sig).is_ok()))
+        .take(MAX_SIGNATURES)
+        .any(|(_, sig)| unhex(sig).is_some_and(|sig| mac.clone().verify_slice(&sig).is_ok()))
 }
 
 pub fn unix_now() -> i64 {
@@ -168,6 +175,13 @@ mod tests {
         assert!(!signature_ok("", &sign("", 1000, body), body, 1000), "unconfigured secret");
         assert!(!signature_ok("whsec", "garbage", body, 1000));
         assert!(!signature_ok("whsec", "t=1000,v1=zz", body, 1000));
+        // A second signature (secret rotation) still counts; a header stuffed with fields costs one hash.
+        assert!(signature_ok("whsec", &good.replace(",v1=", ",v1=00,v1="), body, 1100));
+        let big = vec![b'x'; 2_000_000];
+        let stuffed = format!("t=1000{}", ",v1=".repeat(100_000));
+        let started = std::time::Instant::now();
+        assert!(!signature_ok("whsec", &stuffed, &big, 1000));
+        assert!(started.elapsed().as_secs() < 5, "hashed the body once per field");
     }
 
     #[test]

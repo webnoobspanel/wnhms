@@ -320,7 +320,7 @@ pub async fn close_account(app: &App, user_id: i64) -> Result<bool> {
     let (key, customer): (String, String) = sqlx::query_as("SELECT pay_gateway, pay_customer FROM users WHERE id = ?").bind(user_id).fetch_one(&app.db).await?;
     // The payment provider not answering is said, not an "internal error"; nothing is changed yet.
     if let Err(e) = forget_payment_method(app, &s, &key, &customer).await {
-        crate::log(&app.db, Some(user_id), &format!("Closing the account: the saved payment method could not be removed: {e:#}")).await?;
+        crate::log(&app.db, Some(user_id), &crate::logf("Closing the account: the saved payment method could not be removed: {}", &[&format!("{e:#}")])).await?;
         return Err(webnoobs_module::ForClient(crate::i18n::tr("The saved payment method could not be removed just now, so the account was not closed. Please try again later.")).into());
     }
     // Only now that the account really goes: a refused closure must leave the top-up payable.

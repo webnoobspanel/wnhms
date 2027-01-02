@@ -598,7 +598,7 @@ async fn pay(State(app): State<App>, user: User, Path((id, key)): Path<(i64, Str
     let url = match gateway.checkout(&s, &billing::invoice_ctx(&app, &s, invoice.id, i18n::current()).await?).await {
         Ok(url) => url,
         Err(e) => {
-            crate::log(&app.db, Some(user.id), &format!("Checkout for invoice #{} failed: {e:#}", invoice.id)).await?;
+            crate::log(&app.db, Some(user.id), &crate::logf("Checkout for invoice {} failed: {}", &[&settings::invoice_number(&s, invoice.id), &format!("{e:#}")])).await?;
             return Err(bad(tr("Paying online did not work just now. Please try again later or pay another way.")));
         }
     };
@@ -1276,7 +1276,7 @@ async fn payment_method_remove(State(app): State<App>, user: User) -> Page {
     let (key, customer): (String, String) = sqlx::query_as("SELECT pay_gateway, pay_customer FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
     // The gateway's own words (its address, our customer number there, "401") are for the team.
     if let Err(e) = crate::auth::forget_payment_method(&app, &s, &key, &customer).await {
-        crate::log(&app.db, Some(user.id), &format!("The saved payment method could not be removed: {e:#}")).await?;
+        crate::log(&app.db, Some(user.id), &crate::logf("The saved payment method could not be removed: {}", &[&format!("{e:#}")])).await?;
         return Err(bad(tr("The saved payment method could not be removed just now. Please try again later.")));
     }
     sqlx::query("UPDATE users SET pay_gateway = '', pay_customer = '' WHERE id = ?").bind(user.id).execute(&app.db).await?;

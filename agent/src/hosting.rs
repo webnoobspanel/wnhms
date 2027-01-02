@@ -424,6 +424,9 @@ pub fn say(text: &str, args: &[&str]) -> anyhow::Error {
     anyhow!(message)
 }
 
+/// Accounts get the user id UID_BASE + service number: above what useradd hands out by itself.
+const UID_BASE: u64 = 2_000_000;
+
 pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceCtx) -> Result<Option<Value>> {
     LANGUAGE.with(|l| l.replace(svc.language.clone()));
     let acct = Account::new(cfg, svc.service_id)?;
@@ -436,12 +439,13 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             }
             sys.run("groupadd", &["--force", "webnoobs"], "")?;
             if !sys.check("id", &["-u", user])? {
+                // A user id of its own, from the service number, which is never given twice. Left
+                // to useradd, the next account would get the id of the one terminated last, and
+                // with it whatever that one left outside its home (a setuid file in /var/tmp, say).
+                let uid = (UID_BASE + user[2..].parse::<u64>().context("the account name has no number")?).to_string();
                 // No shell: access is SFTP only (see README for the sshd Match block).
-                sys.run(
-                    "useradd",
-                    &["--create-home", "--home-dir", &acct.home, "--shell", "/usr/sbin/nologin", "--groups", "webnoobs", user],
-                    "",
-                )?;
+                #[rustfmt::skip]
+                sys.run("useradd", &["--uid", &uid, "--no-log-init", "--create-home", "--home-dir", &acct.home, "--shell", "/usr/sbin/nologin", "--groups", "webnoobs", user], "")?;
             }
             let disk = set_quota(sys, cfg, user, svc)?;
             // Always a fresh password, so a retried create still ends with one the client was told.
@@ -790,7 +794,7 @@ pub mod tests {
             sys.log,
             [
                 "groupadd --force webnoobs",
-                "useradd --create-home --home-dir /var/www/wn7 --shell /usr/sbin/nologin --groups webnoobs wn7",
+                "useradd --uid 2000007 --no-log-init --create-home --home-dir /var/www/wn7 --shell /usr/sbin/nologin --groups webnoobs wn7",
                 "chpasswd ",
                 "mkdir -p /var/www/wn7/public",
                 "chown -R wn7:wn7 /var/www/wn7",

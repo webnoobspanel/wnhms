@@ -1,0 +1,9 @@
+Top-up {{ number }} was cancelled
+
+Hello,
+
+the credit top-up {{ number }} has been cancelled{% if refund %}; the credit is taken back and we are sending your payment back{% else %}; nothing is owed for it{% endif %}. The document for it is {{ document_number }}:
+
+{{ base_url }}/invoices/{{ document }}
+
+{{ site }}

@@ -8,6 +8,8 @@ für Sie wurde die Rechnung {{ number }} über {{ total_cents|money }} erstellt,
 
 Ansehen: {{ base_url }}/invoices/{{ id }}{% elif saved_method %}Wir buchen den Betrag am Fälligkeitstag von Ihrem gespeicherten Zahlungsmittel ab. Sie müssen nichts weiter tun.
 
+Ansehen: {{ base_url }}/invoices/{{ id }}{% elif from_credit %}Sie wird aus Ihrem Guthaben bezahlt, sobald es dafür reicht.
+
 Ansehen: {{ base_url }}/invoices/{{ id }}{% else %}Ansehen und bezahlen: {{ base_url }}/invoices/{{ id }}{% endif %}
 
 {{ site }}

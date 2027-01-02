@@ -119,6 +119,12 @@ expect "backup belongs to the account and is private" "$(stat -c '%U %a' "/var/w
 expect "backup holds the site and the database" "$(tar -tzf "/var/www/wn7/backups/$BACKUP" | tr '\n' ' ')" "./public/marker.txt"
 tar -tzf "/var/www/wn7/backups/$BACKUP" | grep -q '^./database.sql$' || fail "no database dump in the backup"
 [ -e /var/www/wn7/database.sql ] && fail "the dump was left lying in the home directory"
+# A file the client keeps under the dump's name is not replaced: the backup asks them to move it.
+runuser -u wn7 -- sh -c 'echo mine > /var/www/wn7/database.sql'
+CA=backup; CI=
+expect "a backup does not replace the client's own database.sql" "$(call custom 7 example.org)" "rename or move"
+expect "and the file is as it was" "$(cat /var/www/wn7/database.sql)" "mine"
+rm -f /var/www/wn7/database.sql
 CA=usage
 call custom 7 example.org | grep -Eq '"Disk usage":"[0-9]+ MB"' && echo "ok: disk usage is measured" || fail "disk usage was not measured"
 [ -e /run/webnoobs-usage-wn7 ] && fail "the measurement was left lying in /run"

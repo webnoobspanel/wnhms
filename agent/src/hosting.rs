@@ -263,6 +263,17 @@ tar -czf "backups/.$name.part" --exclude=./backups . || [ $? -eq 1 ]
 mv "backups/.$name.part" "backups/$name"; rm -f database.sql
 ls -1 backups | grep -E '^site-[0-9]{8}-[0-9]{6}\.tar\.gz$' | sort -r | tail -n +4 | while read -r old; do rm -f "backups/$old"; done"#;
 
+/// Backup and restore put the database dump at `database.sql` in the home directory and remove
+/// it afterwards. A file the client keeps under that name would be lost, so they are asked to
+/// move it. Only ordinary files count: anything else there is nothing to lose.
+fn dump_name_free(sys: &mut impl System, user: &str, home: &str) -> Result<()> {
+    let free = "for file in \"$1\"/database.sql \"$1\"/database-*.sql; do [ ! -f \"$file\" ] || exit 1; done";
+    if !sys.check("runuser", &["-u", user, "--", "sh", "-c", free, "sh", home])? {
+        return Err(say("Your account has a file named database.sql (or database-….sql). Backups use that name and would replace it; please rename or move the file first.", &[]));
+    }
+    Ok(())
+}
+
 /// `site-20260131-235959.tar.gz` and nothing else: the name goes into a shell command.
 fn backup_name(name: &str) -> bool {
     let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
@@ -382,6 +393,7 @@ thread_local! {
 /// The messages a client may get to read, in German; worded without "Sie" or "du" so they fit
 /// formal and informal German alike. Everything else stays English, for the admin.
 const GERMAN: &[(&str, &str)] = &[
+    ("Your account has a file named database.sql (or database-….sql). Backups use that name and would replace it; please rename or move the file first.", "Im Konto liegt eine Datei namens database.sql (oder database-….sql). Backups nutzen diesen Namen und würden sie ersetzen; bitte die Datei vorher umbenennen oder verschieben."),
     ("\"{}\" is not a valid domain (expected e.g. example.org)", "„{}“ ist keine gültige Domain (erwartet wird z. B. example.org)"),
     ("The domain {} is already in use on this server ({})", "Die Domain {} wird auf diesem Server bereits verwendet ({})"),
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
@@ -534,6 +546,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
         }
         Action::Renew => Ok(None),
         Action::Custom if svc.custom_action == "backup" => {
+            dump_name_free(sys, user, &acct.home)?;
             if !cfg.mysql.is_empty() {
                 // Root makes the dump, the account's own user writes it into the home directory:
                 // whatever the client has put at that path, only their own rights apply.
@@ -557,6 +570,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             if !backup_name(name) || !backups(sys, &acct).iter().any(|b| b == name) {
                 return Err(say("There is no backup named \"{}\". The names are listed on the service page.", &[name]));
             }
+            dump_name_free(sys, user, &acct.home)?;
             // Unpacked by the account's own user, over what is there: files made since stay.
             let unpack = "set -e; cd \"$1\"; rm -f database.sql; tar -xzf \"backups/$2\"";
             sys.run("runuser", &["-u", user, "--", "sh", "-c", unpack, "sh", &acct.home, name], "").context("unpacking the backup")?;

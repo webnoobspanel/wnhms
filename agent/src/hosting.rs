@@ -6,7 +6,7 @@
 
 use crate::mail;
 use crate::system::System;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use webnoobs_module::{Action, ServiceCtx};
 
@@ -608,7 +608,7 @@ pub fn say(text: &str, args: &[&str]) -> anyhow::Error {
         message += arg;
         message += part;
     }
-    anyhow!(message)
+    anyhow::Error::new(webnoobs_module::ForClient(message))
 }
 
 /// Connections one account's database login may hold at a time. The server has 151 for

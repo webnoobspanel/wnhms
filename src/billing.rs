@@ -356,7 +356,8 @@ async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, cus
         config["options"] = serde_json::from_str(&options).unwrap_or_default();
     }
     if !action.allowed_from(&status) {
-        bail!("{}", i18n::trf("Service #{} is {}, so this action is not possible.", &[&service_id.to_string(), &i18n::tr(&status)]));
+        let message = i18n::trf("Service #{} is {}, so this action is not possible.", &[&service_id.to_string(), &i18n::tr(&status)]);
+        return Err(anyhow::Error::new(webnoobs_module::ForClient(message)));
     }
     let ctx = ServiceCtx {
         service_id,
@@ -392,7 +393,8 @@ async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, cus
         .execute(&mut *tx)
         .await?;
     if stored.rows_affected() == 0 {
-        bail!("{}", i18n::trf("Service #{} changed while this was running. Please look at it again.", &[&service_id.to_string()]));
+        let message = i18n::trf("Service #{} changed while this was running. Please look at it again.", &[&service_id.to_string()]);
+        return Err(anyhow::Error::new(webnoobs_module::ForClient(message)));
     }
     // Who suspended decides what lifts it: the billing run's suspension ends with the payment,
     // one set by a person only when a person ends it.

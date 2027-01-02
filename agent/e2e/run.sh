@@ -127,7 +127,7 @@ rm /var/www/wn7/public; mv /var/www/wn7/public.real /var/www/wn7/public
 case "$swap" in *secret8*) fail "the site's folder as a link handed out another account's file: $swap" ;; 40[34]*) echo "ok: the site's folder as a link to another account's is not served" ;; *) fail "site folder as a link: got '$swap'" ;; esac
 rm /var/www/wn7/public/leak.txt /var/www/wn7/public/link.txt /var/www/wn7/public/own.txt /var/www/wn8/public/secret.txt
 expect "domain is unique" "$(call create 9 example.org)" "already in use"
-expect "bad domain is refused" "$(call create 9 'x;y')" "422"
+expect "bad domain is refused" "$(call create 9 'x;y')" "400"
 
 # The client's own actions: additional domains.
 CA=add-domain; CI=shop.example.com

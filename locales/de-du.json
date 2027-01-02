@@ -31,6 +31,7 @@
  "Shown to everyone at /news; clients are pointed to a new post in their client area for two weeks. To reach clients by mail, use the service message under Emails.": "Für alle unter /news sichtbar; Kunden werden im Kundenbereich zwei Wochen lang auf einen neuen Beitrag hingewiesen. Um Kunden per Mail zu erreichen, nutze die Servicemitteilung unter E-Mails.",
  "Subject of your message to this client": "Betreff deiner Nachricht an diesen Kunden",
  "That is a lot of messages in a short time. Please wait a little before writing again.": "Das sind viele Nachrichten in kurzer Zeit. Bitte warte einen Moment, bevor du wieder schreibst.",
+ "That did not work. We have been told and will look into it.": "Das hat nicht funktioniert. Wir wurden informiert und kümmern uns darum.",
  "The cancellation form is overloaded at the moment. Please send us your cancellation by email or letter.": "Das Kündigungsformular ist gerade überlastet. Bitte sende uns deine Kündigung per E-Mail oder Brief.",
  "The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.": "Der Ereignis-Webhook antwortet nicht: {} Ereignisse warten. Prüfe die URL in den Einstellungen und das empfangende System.",
  "The link is on its way again. Please look into your mailbox.": "Der Link ist wieder unterwegs. Bitte sieh in dein Postfach.",

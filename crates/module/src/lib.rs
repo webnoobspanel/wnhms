@@ -160,6 +160,20 @@ pub fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
+/// A failure worded for the client ("This domain is already in use"). A module answers it with
+/// status 400 and the text as body. Any other failure is for the team: its text may hold command
+/// lines, paths and other sites' names, so the client gets a neutral sentence instead.
+#[derive(Debug)]
+pub struct ForClient(pub String);
+
+impl std::fmt::Display for ForClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ForClient {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

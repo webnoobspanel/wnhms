@@ -773,7 +773,11 @@ async fn saved_payment_method_pays_due_invoices() {
             a.lock().unwrap().push(format!("checkout {body}"));
             Json(json!({ "url": "https://pay.test/session" }))
         }))
-        .route("/v1/customers/{customer}/payment_methods", get(|| async { Json(json!({ "data": [{ "id": "pm_1" }] })) }))
+        .route("/v1/customers/{customer}/payment_methods", get(|axum::extract::RawQuery(query): axum::extract::RawQuery| async move {
+            // The newest method is a bank debit, which takes days; asked for cards, Stripe lists the card.
+            let card = query.unwrap_or_default().contains("type=card");
+            Json(json!({ "data": [{ "id": if card { "pm_1" } else { "pm_debit" } }] }))
+        }))
         .route("/v1/payment_intents", post(move |headers: axum::http::HeaderMap, Form(form): Form<HashMap<String, String>>| async move {
             let key = headers["idempotency-key"].to_str().unwrap().to_owned();
             b.lock().unwrap().push(format!("intent {key} {} {} {} {}", form["customer"], form["payment_method"], form["off_session"], form["metadata[invoice_id]"]));

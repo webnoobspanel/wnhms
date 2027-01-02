@@ -381,17 +381,20 @@ async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, cus
 
 async fn act_now(app: &App, service_id: i64, action: Action, actor: Option<i64>, custom_action: &str, custom_input: &str) -> Result<()> {
     let _one_at_a_time = service_lock(service_id).await;
-    let row: Option<(String, String, i64, String, String, String, String, String, String, String)> = sqlx::query_as(
+    let row: Option<(String, String, i64, String, String, String, String, String, String, String, bool)> = sqlx::query_as(
         "SELECT s.status, s.module, u.id, u.email, u.name, p.name, p.config, s.data, s.label,
-                (SELECT json_group_array(json_extract(value, '$.name')) FROM json_each(s.options))
+                (SELECT json_group_array(json_extract(value, '$.name')) FROM json_each(s.options)), s.held
          FROM services s JOIN products p ON p.id = s.product_id JOIN users u ON u.id = s.user_id
          WHERE s.id = ?",
     )
     .bind(service_id)
     .fetch_optional(&app.db)
     .await?;
-    let (status, module, client_id, client_email, client_name, product, config, data, label, options) =
+    let (status, module, client_id, client_email, client_name, product, config, data, label, options, held) =
         row.ok_or_else(|| anyhow!("service {service_id} not found"))?;
+    // A payment asked for the renewal while the service was running, and the billing run suspended
+    // it before this got its turn: what the paid service needs now is to be switched on again.
+    let action = if matches!(action, Action::Renew) && actor.is_none() && status == "suspended" && !held { Action::Unsuspend } else { action };
     // The module finds the booked options next to the product's own configuration.
     let mut config: serde_json::Value = serde_json::from_str(&config).unwrap_or_default();
     if options != "[]" {
@@ -1464,6 +1467,21 @@ mod tests {
         assert!(i18n::scope("de".into(), tokio::time::timeout(std::time::Duration::from_millis(5), work)).await.is_err());
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         assert!(done.load(std::sync::atomic::Ordering::SeqCst), "finished, and in the visitor's language");
+    }
+
+    #[tokio::test]
+    async fn a_renewal_that_finds_the_service_suspended_switches_it_on() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        // The run's suspension got in between the payment and its renewal.
+        sqlx::query("UPDATE services SET status = 'suspended'").execute(&app.db).await.unwrap();
+        act(&app, 1, Action::Renew, None, "", "").await.unwrap();
+        assert_eq!(service(&app).await.0, "active");
+        // Not what the team holds: that stays off whoever pays.
+        sqlx::query("UPDATE services SET status = 'suspended', held = 1").execute(&app.db).await.unwrap();
+        assert!(act(&app, 1, Action::Renew, None, "", "").await.is_err());
+        assert_eq!(service(&app).await.0, "suspended");
     }
 
     async fn app_with_client() -> App {

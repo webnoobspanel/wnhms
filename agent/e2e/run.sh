@@ -316,6 +316,12 @@ case "$(call custom 7 example.org)" in *200) fail "a dump that is no SQL was res
 [ -e /var/www/wn7/database.sql ] && fail "a failed restore left its dump in the home directory"
 rm -f /var/www/wn7/backups/site-20000101-000000.tar.gz
 echo "ok: a failed restore leaves no dump behind"
+# A dump may carry shell lines for the database client; what such a line leaves running ends with the restore.
+mkdir /tmp/stay && printf '%s\n' '\! sleep 777 &' 'SELECT 1;' > /tmp/stay/database.sql && tar -czf /var/www/wn7/backups/site-20000102-000000.tar.gz -C /tmp/stay database.sql && chown wn7: /var/www/wn7/backups/site-20000102-000000.tar.gz
+CI=site-20000102-000000.tar.gz; call custom 7 example.org >/dev/null
+pgrep -f 'sleep 777' >/dev/null && fail "a program started by a restored dump outlived the restore"
+rm -f /var/www/wn7/backups/site-20000102-000000.tar.gz
+echo "ok: nothing a restored dump starts outlives the restore"
 CI=$BACKUP; DATA="{\"Database password\":\"$NEWPW\"}"
 expect "restore" "$(call custom 7 example.org)" "200"
 DATA=

@@ -78,6 +78,10 @@ fn finish(mut child: Child, what: &str) -> Result<(ExitStatus, String)> {
     let deadline = Instant::now() + limit();
     let status = loop {
         if let Some(status) = child.try_wait()? {
+            // What the program left running in its group ends with it: an account's restore or
+            // cron line could otherwise leave a process that holds our pipe (and the thread
+            // reading it) for as long as it likes. Daemons start their own session and stay.
+            let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).stderr(Stdio::null()).status();
             break status;
         }
         if Instant::now() >= deadline {

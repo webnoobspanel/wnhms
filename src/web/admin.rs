@@ -334,8 +334,15 @@ async fn promo_new(State(app): State<App>, Admin(user): Admin, Form(form): Form<
     redirect("/admin/promos")
 }
 
-async fn promo_toggle(State(app): State<App>, Admin(_): Admin, Path(code): Path<String>) -> Page {
-    sqlx::query("UPDATE promo_codes SET active = NOT active WHERE code = ?").bind(code).execute(&app.db).await?;
+/// What a switch button asks for: on (the field is there) or off. The button says which, so a
+/// second click, a page left open or a colleague who was faster must not turn it into the opposite.
+#[derive(Deserialize)]
+struct Switch {
+    on: Option<String>,
+}
+
+async fn promo_toggle(State(app): State<App>, Admin(_): Admin, Path(code): Path<String>, Form(form): Form<Switch>) -> Page {
+    sqlx::query("UPDATE promo_codes SET active = ? WHERE code = ?").bind(form.on.is_some()).bind(code).execute(&app.db).await?;
     redirect("/admin/promos")
 }
 
@@ -611,8 +618,8 @@ async fn cancellations(State(app): State<App>, Admin(user): Admin) -> Page {
     render(&app, "admin/cancellations.html", Some(&user), context! { rows => Serde(rows) }).await
 }
 
-async fn cancellation_done(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>) -> Page {
-    sqlx::query("UPDATE cancellations SET handled = NOT handled WHERE id = ?").bind(id).execute(&app.db).await?;
+async fn cancellation_done(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>, Form(form): Form<Switch>) -> Page {
+    sqlx::query("UPDATE cancellations SET handled = ? WHERE id = ?").bind(form.on.is_some()).bind(id).execute(&app.db).await?;
     redirect("/admin/cancellations")
 }
 
@@ -736,8 +743,8 @@ async fn option_new(State(app): State<App>, Admin(_): Admin, Path(id): Path<i64>
 }
 
 /// Options are switched off rather than deleted or edited: running services keep what they booked.
-async fn option_toggle(State(app): State<App>, Admin(_): Admin, Path((id, option)): Path<(i64, i64)>) -> Page {
-    sqlx::query("UPDATE product_options SET active = NOT active WHERE id = ? AND product_id = ?").bind(option).bind(id).execute(&app.db).await?;
+async fn option_toggle(State(app): State<App>, Admin(_): Admin, Path((id, option)): Path<(i64, i64)>, Form(form): Form<Switch>) -> Page {
+    sqlx::query("UPDATE product_options SET active = ? WHERE id = ? AND product_id = ?").bind(form.on.is_some()).bind(option).bind(id).execute(&app.db).await?;
     redirect(&format!("/admin/products/{id}"))
 }
 

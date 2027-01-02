@@ -11,7 +11,7 @@
     <td>{% if user_id %}<a href="/admin/clients/{{ user_id }}">{{ name }}</a>{% else %}{{ name }} <span class="muted">({{ _("no client with this address") }})</span>{% endif %}<br>{{ email }}</td>
     <td>{% if withdrawal %}<strong>{{ _("Withdrawal") }}</strong>{% endif %}<div class="pre">{{ contract }}</div>{% if extraordinary %}<strong>{{ _("for cause (extraordinary)") }}</strong>{% endif %}{% if reason %}<div class="pre muted">{{ reason }}</div>{% endif %}</td>
     <td>{% if not withdrawal %}{{ wanted|date if wanted else _("the earliest possible date") }}{% endif %}</td>
-    <td><form class="inline" method="post" action="/admin/cancellations/{{ id }}/done"><button class="quiet">{{ _("Reopen") if handled else _("Handled") }}</button></form></td>
+    <td><form class="inline" method="post" action="/admin/cancellations/{{ id }}/done">{% if not handled %}<input type="hidden" name="on" value="1">{% endif %}<button class="quiet">{{ _("Reopen") if handled else _("Handled") }}</button></form></td>
   </tr>
   {% else %}<tr><td colspan="5">{{ _("No cancellations.") }}</td></tr>{% endfor %}
 </table>

@@ -9,7 +9,7 @@
     <th scope="row">{{ code }}</th><td class="num">{{ percent }} %</td>
     <td class="num">{{ uses }}{% if max_uses %} / {{ max_uses }}{% endif %}</td>
     <td>{{ _("on") if active else _("off") }}</td>
-    <td><form class="inline" method="post" action="/admin/promos/{{ code }}/toggle"><button class="quiet">{{ _("Switch off") if active else _("Switch on") }}</button></form></td>
+    <td><form class="inline" method="post" action="/admin/promos/{{ code }}/toggle">{% if not active %}<input type="hidden" name="on" value="1">{% endif %}<button class="quiet">{{ _("Switch off") if active else _("Switch on") }}</button></form></td>
   </tr>
   {% else %}
   <tr><td colspan="5">{{ _("No promo codes yet.") }}</td></tr>

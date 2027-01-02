@@ -320,6 +320,15 @@ echo "ok: a failed restore leaves no dump behind"
 mkdir /tmp/stay && printf '%s\n' '\! sleep 777 &' 'SELECT 1;' > /tmp/stay/database.sql && tar -czf /var/www/wn7/backups/site-20000102-000000.tar.gz -C /tmp/stay database.sql && chown wn7: /var/www/wn7/backups/site-20000102-000000.tar.gz
 CI=site-20000102-000000.tar.gz; call custom 7 example.org >/dev/null
 pgrep -f 'sleep 777' >/dev/null && fail "a program started by a restored dump outlived the restore"
+# One that leaves the group (setsid) is the account's own program like any other, but it must not
+# keep anything of the agent's: each such restore would cost the agent one open file for good.
+AGENT_PID=$(pgrep -x webnoobs-agent | head -n 1); FDS=$(ls /proc/$AGENT_PID/fd | wc -l)
+printf '%s\n' '\! setsid sleep 778 &' 'SELECT 1;' > /tmp/stay/database.sql && tar -czf /var/www/wn7/backups/site-20000102-000000.tar.gz -C /tmp/stay database.sql && chown wn7: /var/www/wn7/backups/site-20000102-000000.tar.gz
+for n in 1 2 3; do call custom 7 example.org >/dev/null; done
+sleep 3
+[ "$(ls /proc/$AGENT_PID/fd | wc -l)" -le "$FDS" ] || fail "restores left open files in the agent: $FDS before, $(ls /proc/$AGENT_PID/fd | wc -l) after"
+pkill -f 'sleep 778' || true
+echo "ok: a program that leaves the group keeps nothing of the agent's open"
 rm -f /var/www/wn7/backups/site-20000102-000000.tar.gz
 echo "ok: nothing a restored dump starts outlives the restore"
 CI=$BACKUP; DATA="{\"Database password\":\"$NEWPW\"}"

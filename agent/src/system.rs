@@ -61,16 +61,16 @@ fn start(command: &mut Command, program: &str) -> std::io::Result<Child> {
 
 /// Waits for a program, but no longer than `limit()`: then it and what it started are killed
 /// (which also ends a stopped process). Returns its exit status and what it wrote to stderr.
-fn finish(mut child: Child, what: &str) -> Result<(ExitStatus, String)> {
-    // Read on the side: a process the program left behind may keep the pipe open for good.
+fn finish(mut child: Child, what: &str, errors: Option<Errors>) -> Result<(ExitStatus, String)> {
+    // Read on the side: a process the program left behind may keep its end open for good.
     let (tx, rx) = std::sync::mpsc::channel();
-    let pipe = child.stderr.take();
+    let pipe = errors.as_ref().and_then(|errors| errors.try_clone().ok());
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(mut pipe) = pipe {
             // The first 16 KiB are kept for the message; the rest is read and dropped, so a
             // program that complains without end neither fills the memory nor blocks on the pipe.
-            let _ = pipe.by_ref().take(16 * 1024).read_to_end(&mut bytes);
+            let _ = Read::by_ref(&mut pipe).take(16 * 1024).read_to_end(&mut bytes);
             let _ = std::io::copy(&mut pipe, &mut std::io::sink());
         }
         let _ = tx.send(String::from_utf8_lossy(&bytes).trim().to_owned());
@@ -92,22 +92,47 @@ fn finish(mut child: Child, what: &str) -> Result<(ExitStatus, String)> {
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    Ok((status, rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default()))
+    let said = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    // Our end is closed for reading now, which ends the thread above whoever still holds the
+    // other end: a program that left the group (setsid) would else cost one thread and one open
+    // file per call, until the agent has none left for anybody.
+    if let Some(errors) = errors {
+        let _ = errors.shutdown(std::net::Shutdown::Both);
+    }
+    Ok((status, said))
+}
+
+/// Where a program's complaints arrive: a socket and not a pipe, because only a socket's reader
+/// can be told to stop while somebody still holds the writing end.
+#[cfg(unix)]
+type Errors = std::os::unix::net::UnixStream;
+#[cfg(unix)]
+fn errors() -> Result<(Stdio, Option<Errors>)> {
+    let (ours, theirs) = Errors::pair()?;
+    Ok((Stdio::from(std::os::fd::OwnedFd::from(theirs)), Some(ours)))
+}
+// The agent runs on Linux; elsewhere (tests on a developer's machine) nothing is read.
+#[cfg(not(unix))]
+type Errors = std::net::TcpStream;
+#[cfg(not(unix))]
+fn errors() -> Result<(Stdio, Option<Errors>)> {
+    Ok((Stdio::null(), None))
 }
 
 impl System for Real {
     fn check(&mut self, program: &str, args: &[&str]) -> Result<bool> {
         let child = start(command(program, args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()), program)
             .with_context(|| format!("cannot run {program}"))?;
-        Ok(finish(child, program)?.0.success())
+        Ok(finish(child, program, None)?.0.success())
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &str) -> Result<()> {
-        let mut child = start(command(program, args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()), program)
+        let (theirs, ours) = errors()?;
+        let mut child = start(command(program, args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(theirs), program)
             .with_context(|| format!("cannot run {program}"))?;
         // Dropping the handle after writing closes stdin, so programs reading it can finish.
         child.stdin.take().context("no stdin")?.write_all(stdin.as_bytes())?;
-        let (status, stderr) = finish(child, program)?;
+        let (status, stderr) = finish(child, program, ours)?;
         if !status.success() {
             bail!("{program} {}: {stderr}", args.join(" "));
         }

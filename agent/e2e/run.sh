@@ -16,7 +16,10 @@ printf 'Match Group webnoobs\n    ForceCommand internal-sftp\n    AllowTcpForwar
 # Mail, set up the way the README tells admins to.
 [ -f /etc/postfix/main.cf ] || cp /usr/share/postfix/main.cf.debian /etc/postfix/main.cf
 newaliases
+# A server set up before the tables were closed has world-readable .db files; setting up again closes them.
+mkdir -p /etc/webnoobs-mail && : > /etc/webnoobs-mail/mailboxes && chmod 644 /etc/webnoobs-mail/mailboxes && postmap /etc/webnoobs-mail/mailboxes
 sh agent/mail/setup.sh
+[ "$(stat -c %a /etc/webnoobs-mail/mailboxes.db)" = 640 ] || { echo "FAIL: setting up again left mailboxes.db readable"; exit 1; } # "fail" is defined further down
 postconf -e maillog_file=/var/log/postfix.log
 service postfix start >/dev/null
 dovecot

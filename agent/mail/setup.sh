@@ -17,6 +17,9 @@ for f in private/passwd users mailboxes domains forwards; do [ -e "$D/$f" ] || :
 chgrp postfix "$D/mailboxes" "$D/domains" "$D/forwards"
 chgrp dovecot "$D/users"
 chmod 640 "$D/mailboxes" "$D/domains" "$D/forwards" "$D/users"
+# On a server set up before: postmap keeps the owner and mode of a .db file that exists, so the
+# old world-readable ones go first.
+rm -f "$D/mailboxes.db" "$D/domains.db" "$D/forwards.db"
 postmap "$D/mailboxes" "$D/domains" "$D/forwards"
 
 # Port 25: take mail for the mailboxes' domains, refuse addresses that do not exist, store through Dovecot.

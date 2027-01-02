@@ -531,6 +531,7 @@
  "The credit from this top-up is already spent, so it cannot be refunded.": "Das Guthaben aus dieser Aufladung ist bereits verbraucht, sie kann daher nicht erstattet werden.",
  "The current password is wrong.": "Das aktuelle Passwort stimmt nicht.",
  "The current password stops working.": "Das bisherige Passwort gilt dann nicht mehr.",
+ "The current term has begun and its invoice is still open. Once it is paid, you can cancel to the end of this term.": "Die laufende Periode hat begonnen und ihre Rechnung ist noch offen. Sobald sie bezahlt ist, können Sie zum Ende dieser Periode kündigen.",
  "The description must not be empty.": "Die Beschreibung darf nicht leer sein.",
  "The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.": "Der Ereignis-Webhook antwortet nicht: {} Ereignisse warten. Prüfen Sie die URL in den Einstellungen und das empfangende System.",
  "The file is too large (5 MB at most).": "Die Datei ist zu groß (höchstens 5 MB).",

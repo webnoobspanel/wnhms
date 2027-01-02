@@ -33,6 +33,7 @@
  "That did not work. We have been told and will look into it.": "Das hat nicht funktioniert. Wir wurden informiert und kümmern uns darum.",
  "That is a lot of messages in a short time. Please wait a little before writing again.": "Das sind viele Nachrichten in kurzer Zeit. Bitte warte einen Moment, bevor du wieder schreibst.",
  "The cancellation form is overloaded at the moment. Please send us your cancellation by email or letter.": "Das Kündigungsformular ist gerade überlastet. Bitte sende uns deine Kündigung per E-Mail oder Brief.",
+ "The current term has begun and its invoice is still open. Once it is paid, you can cancel to the end of this term.": "Die laufende Periode hat begonnen und ihre Rechnung ist noch offen. Sobald sie bezahlt ist, kannst du zum Ende dieser Periode kündigen.",
  "The event webhook does not answer: {} events are waiting. Check its URL in the settings and the receiving system.": "Der Ereignis-Webhook antwortet nicht: {} Ereignisse warten. Prüfe die URL in den Einstellungen und das empfangende System.",
  "The link is on its way again. Please look into your mailbox.": "Der Link ist wieder unterwegs. Bitte sieh in dein Postfach.",
  "The link was sent a moment ago. Please wait five minutes before asking again.": "Der Link wurde gerade erst gesendet. Bitte warte fünf Minuten, bevor du ihn erneut anforderst.",

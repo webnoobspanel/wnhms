@@ -629,6 +629,12 @@ async fn service_cancel(State(app): State<App>, user: User, Path(id): Path<i64>,
     if service.next_due.is_none() || !matches!(service.status.as_str(), "active" | "suspended") {
         return Err(bad(tr("This service cannot be cancelled to the end of its term.")));
     }
+    // The date on the button has passed: the term after it is under way and its invoice is open.
+    // Cancelling "to" that date would end the service, and delete its data, within the hour.
+    let today = billing::today(&app.db).await?;
+    if form.withdraw.is_none() && !service.cancel_at_period_end && service.next_due.as_deref().is_some_and(|due| due <= today.as_str()) {
+        return Err(bad(tr("The current term has begun and its invoice is still open. Once it is paid, you can cancel to the end of this term.")));
+    }
     sqlx::query("UPDATE services SET cancel_at_period_end = ? WHERE id = ?")
         .bind(form.withdraw.is_none())
         .bind(id)

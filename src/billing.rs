@@ -1159,7 +1159,11 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     // 2. End services the client cancelled, once the paid period is over.
     // What the team holds waits for the team here too: the contract is over, the data stays for now.
     let ended_sql = "SELECT id FROM services WHERE cancel_at_period_end AND status IN ('active', 'suspended')
-         AND next_due <= date(?1, ?2) AND NOT held";
+         AND next_due <= date(?1, ?2) AND NOT held
+         -- not while the bank is collecting an invoice of this service: that money pays the term
+         -- which has begun, and booking it moves the end of the service one term on
+         AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id
+                         WHERE i.service_id = services.id AND v.status = 'unpaid' AND v.sepa_file_id > 0)";
     let ended = ids(app, ended_sql, today, "+0 days").await?;
 
     // 2b. Prepaid only: credit that came in without a top-up (booked by the team, a refund) pays
@@ -2290,6 +2294,26 @@ mod tests {
         // The debit came back: now it is an unpaid order like any other.
         sqlx::query("UPDATE invoices SET sepa_file_id = 0").execute(&app.db).await.unwrap();
         run(&app, "2026-02-20").await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_term_the_bank_is_collecting_is_not_ended_under_the_client() {
+        let app = app_with_client().await;
+        let first = order(&app, 1, 1, "", "2026-01-10", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap(); // next due 02-10
+        run(&app, "2026-01-28").await.unwrap(); // renewal invoice
+        // It is in a direct debit file; then the client cancels to the end of the term.
+        sqlx::query("UPDATE invoices SET sepa_file_id = 1 WHERE status = 'unpaid'").execute(&app.db).await.unwrap();
+        sqlx::query("UPDATE services SET cancel_at_period_end = 1").execute(&app.db).await.unwrap();
+        run(&app, "2026-02-11").await.unwrap();
+        assert_eq!(service(&app).await.0, "active", "the bank takes the money for this term: it is not deleted meanwhile");
+        // The money is booked: the term is paid, and the cancellation ends the service after it.
+        let renewal: i64 = sqlx::query_scalar("SELECT id FROM invoices WHERE status = 'unpaid'").fetch_one(&app.db).await.unwrap();
+        mark_paid(&app, renewal, "sepa", None).await.unwrap();
+        run(&app, "2026-02-12").await.unwrap();
+        assert_eq!(service(&app).await, ("active".into(), Some("2026-03-10".into())));
+        run(&app, "2026-03-10").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
     }
 

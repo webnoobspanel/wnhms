@@ -308,6 +308,11 @@ async fn full_journey() {
     let service = client.page("/services/1").await;
     assert!(service.contains("aktiv") && service.contains("kündigen"));
     assert!(service.contains("Rechnungen zu diesem Dienst") && service.contains("<a href=\"/invoices/1\">RE-00001</a>"), "the service shows what it was billed with");
+    // A term that has begun with its invoice open cannot be "cancelled to" the day it began.
+    sqlx::query("UPDATE services SET next_due = date('now', 'localtime', '-1 day') WHERE id = 1").execute(&app.db).await.unwrap();
+    let late = client.send("POST", "/services/1/cancel", "", None).await;
+    assert!(late.status == StatusCode::BAD_REQUEST && late.body.contains("Periode hat begonnen"), "{}", late.body);
+    sqlx::query("UPDATE services SET next_due = date('now', 'localtime', '+1 month') WHERE id = 1").execute(&app.db).await.unwrap();
     client.post("/services/1/cancel", "").await;
     assert!(client.page("/services/1").await.contains("Gekündigt zum"));
     let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE event = 'service.cancel_requested'").fetch_one(&app.db).await.unwrap();

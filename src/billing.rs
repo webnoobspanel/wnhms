@@ -1369,7 +1369,7 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
                 (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != '') AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')))
            -- Not for a term the client has cancelled (the service ends instead, or is held by the team).
            AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services sv ON sv.id = i.service_id
-                           WHERE i.invoice_id = v.id AND sv.cancel_at_period_end AND sv.status IN ('active', 'suspended'))",
+                           WHERE i.invoice_id = v.id AND sv.cancel_at_period_end AND i.period = sv.next_due)",
     )
     .bind(today)
     .fetch_all(&app.db)

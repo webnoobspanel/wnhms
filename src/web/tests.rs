@@ -1643,7 +1643,7 @@ async fn saved_payment_method_pays_due_invoices() {
     sqlx::query("INSERT INTO services (user_id, product_id, status, price_cents, module, next_due, cancel_at_period_end) VALUES (1, 1, 'active', 1190, 'manual', '2026-01-15', 1)")
         .execute(&app.db).await.unwrap();
     let cancelled_term = crate::billing::manual_invoice(&app, 1, "Renewal", 1190, "2026-01-01").await.unwrap();
-    sqlx::query("UPDATE invoice_items SET service_id = 1 WHERE invoice_id = ?").bind(cancelled_term).execute(&app.db).await.unwrap();
+    sqlx::query("UPDATE invoice_items SET service_id = 1, period = '2027-01-15' WHERE invoice_id = ?").bind(cancelled_term).execute(&app.db).await.unwrap();
     let returned = crate::billing::manual_invoice(&app, 1, "Returned", 900, "2026-01-01").await.unwrap();
     sqlx::query("UPDATE invoices SET sepa_file_id = 0 WHERE id = ?").bind(returned).execute(&app.db).await.unwrap();
     // What this test is about is the charge, not the end of the service.
@@ -1653,6 +1653,13 @@ async fn saved_payment_method_pays_due_invoices() {
     assert_eq!(intents.len(), 1, "{intents:?}");
     assert_eq!((status(cancelled_term).await.0, status(returned).await.0), ("unpaid".to_string(), "unpaid".to_string()));
     sqlx::query("UPDATE invoices SET status = 'cancelled' WHERE id IN (?, ?)").bind(cancelled_term).bind(returned).execute(&app.db).await.unwrap();
+    // Another invoice of that cancelled service (an upgrade for the time it still runs) is charged
+    // as its mail says: only the term that never starts is left out, as for a direct debit.
+    let upgrade = crate::billing::manual_invoice(&app, 1, "Upgrade", 300, "2026-01-01").await.unwrap();
+    sqlx::query("UPDATE invoice_items SET service_id = 1 WHERE invoice_id = ?").bind(upgrade).execute(&app.db).await.unwrap();
+    assert!(kim.page(&format!("/invoices/{upgrade}")).await.contains("buchen wir am F\u{e4}lligkeitstag"));
+    crate::billing::run(&app, "2026-01-16").await.unwrap();
+    assert_eq!(status(upgrade).await.0, "paid");
 
     // A declined charge: the invoice stays open and the client, who was told to do nothing, is told.
     let declined = crate::billing::manual_invoice(&app, 1, "Declined", 999, "2026-02-01").await.unwrap();

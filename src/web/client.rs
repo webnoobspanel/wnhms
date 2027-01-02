@@ -420,7 +420,7 @@ async fn charged(app: &App, invoice: &Invoice) -> Result<bool, sqlx::Error> {
            AND v.sepa_file_id IS NULL AND NOT EXISTS
                 (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != ''))
            AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN services sv ON sv.id = i.service_id
-                           WHERE i.invoice_id = v.id AND sv.cancel_at_period_end AND sv.status IN ('active', 'suspended'))
+                           WHERE i.invoice_id = v.id AND sv.cancel_at_period_end AND i.period = sv.next_due)
          FROM invoices v JOIN users u ON u.id = v.user_id WHERE v.id = ?",
     )
     .bind(invoice.id)
@@ -452,7 +452,9 @@ async fn invoice(State(app): State<App>, user: User, Path(id): Path<i64>) -> Pag
         app.plugins
             .gateways
             .iter()
-            .filter(|g| g.enabled(&s))
+            // While a debit waits for this top-up: only ways we hear of at once. A bank transfer
+            // is booked days later, and the debit file made in between would take the money again.
+            .filter(|g| g.enabled(&s) && (debit.is_none() || g.online()))
             .map(|g| PayOption { key: g.key(), name: g.name(), instructions: g.instructions(&s, &ictx), online: g.online() })
             .collect()
     } else {

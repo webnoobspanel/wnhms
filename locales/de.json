@@ -540,8 +540,8 @@
  "yearly": "jährlich",
  "yes": "ja",
  "{} ordered for client #{}": "{} für Kunde #{} bestellt",
+ "{} reported a payment for invoice #{}, which is already marked as paid another way. If that was not this same payment, the money has arrived twice: send this one back.": "{} hat eine Zahlung für Rechnung #{} gemeldet, die bereits auf anderem Weg als bezahlt markiert ist. Falls das nicht dieselbe Zahlung war, ist das Geld doppelt eingegangen: Diese Zahlung dann bitte zurücküberweisen.",
  "{} reported a payment for invoice #{}, which is cancelled. The money has arrived but nothing was booked: send it back or write a new invoice.": "{} meldet eine Zahlung für Rechnung #{}, die storniert ist. Das Geld ist eingegangen, gebucht wurde nichts: zurücküberweisen oder eine neue Rechnung schreiben.",
- "{} reported a payment for invoice #{}, which was paid another way already. The money has arrived twice: send this payment back.": "{} hat eine Zahlung für Rechnung #{} gemeldet, die bereits auf anderem Weg bezahlt wurde. Das Geld ist doppelt eingegangen: Diese Zahlung bitte zurücküberweisen.",
  "{} reported a payment of {} cents for invoice #{}, but the invoice total is {} cents. Not marked as paid.": "{} meldet eine Zahlung von {} Cent für Rechnung #{}, die Rechnung lautet aber auf {} Cent. Nicht als bezahlt markiert.",
  "← newer": "← neuere"
 }

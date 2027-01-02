@@ -498,7 +498,7 @@ pub async fn plan_options(db: &SqlitePool, service_id: i64) -> Result<Vec<(i64, 
 /// applies when that invoice is paid; the invoice's id is returned.
 pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &str, actor: Option<i64>) -> Result<Option<i64>> {
     let new = plan_options(&app.db, service_id).await?.into_iter().find(|(id, ..)| *id == product_id);
-    let (_, new_name, new_price) = new.ok_or_else(|| anyhow!("{}", i18n::tr("This plan is not available for this service.")))?;
+    let (_, new_name, new_price) = new.ok_or_else(|| webnoobs_module::ForClient(i18n::tr("This plan is not available for this service.")))?;
     // An open invoice was written for the old plan; mixing the two would bill the wrong price.
     let open: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id WHERE i.service_id = ? AND v.status = 'unpaid'",
@@ -507,7 +507,7 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
     .fetch_one(&app.db)
     .await?;
     if open > 0 {
-        bail!("{}", i18n::tr("Please pay this service's open invoice first, then change the plan."));
+        return Err(webnoobs_module::ForClient(i18n::tr("Please pay this service's open invoice first, then change the plan.")).into());
     }
     // Share of the paid period that is still ahead, in whole days.
     let (user_id, old_name, old_price, next_due, days_left, days_total): (i64, String, i64, String, i64, i64) = sqlx::query_as(

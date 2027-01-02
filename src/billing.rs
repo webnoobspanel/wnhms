@@ -362,7 +362,19 @@ async fn service_lock(service_id: i64) -> tokio::sync::OwnedMutexGuard<()> {
     lock.lock_owned().await
 }
 
+/// Runs `work` to its end even when the request that asked for it is dropped: a visitor who
+/// closes the connection (or a proxy that stops waiting) must not leave a module call without
+/// its result written down, or a paid service without its unsuspension.
+async fn finish<T: Send + 'static>(work: impl Future<Output = Result<T>> + Send + 'static) -> Result<T> {
+    tokio::spawn(i18n::scope(i18n::current(), work)).await?
+}
+
 async fn act(app: &App, service_id: i64, action: Action, actor: Option<i64>, custom_action: &str, custom_input: &str) -> Result<()> {
+    let (app, custom_action, custom_input) = (app.clone(), custom_action.to_owned(), custom_input.to_owned());
+    finish(async move { act_now(&app, service_id, action, actor, &custom_action, &custom_input).await }).await
+}
+
+async fn act_now(app: &App, service_id: i64, action: Action, actor: Option<i64>, custom_action: &str, custom_input: &str) -> Result<()> {
     let _one_at_a_time = service_lock(service_id).await;
     let row: Option<(String, String, i64, String, String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT s.status, s.module, u.id, u.email, u.name, p.name, p.config, s.data, s.label,
@@ -597,6 +609,9 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
     crate::log(&mut *tx, actor, &logf("Invoice {} paid ({})", &[&number, gateway])).await?;
     tx.commit().await?;
 
+    let task_app = app.clone();
+    finish(async move {
+    let app = &task_app;
     for (service_id, _, _, status) in items {
         let action = match status.as_str() {
             "pending" => Action::Create,
@@ -618,7 +633,11 @@ pub async fn mark_paid(app: &App, invoice_id: i64, gateway: &str, actor: Option<
             paid_but_failed(app, &s, service_id, &e).await?;
         }
     }
-    // Prepaid only: the top-up was made to pay what is open.
+    Ok(())
+    })
+    .await?;
+    // Prepaid only: the top-up was made to pay what is open. Outside the task above (it pays
+    // invoices, which leads back here); dropped with the request, the daily run does it.
     if sqlx::query_scalar("SELECT topup FROM invoices WHERE id = ?").bind(invoice_id).fetch_one(&app.db).await? {
         Box::pin(pay_open_from_credit(app, Some(user_id))).await?;
     }
@@ -1398,6 +1417,21 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn work_goes_on_when_the_request_is_dropped() {
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = done.clone();
+        let work = finish(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            flag.store(i18n::current() == "de", std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        });
+        // The visitor gives up after 5 ms; the work is dropped with the request.
+        assert!(i18n::scope("de".into(), tokio::time::timeout(std::time::Duration::from_millis(5), work)).await.is_err());
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(done.load(std::sync::atomic::Ordering::SeqCst), "finished, and in the visitor's language");
+    }
 
     async fn app_with_client() -> App {
         let app = crate::test_app().await;

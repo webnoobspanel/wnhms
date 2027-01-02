@@ -848,6 +848,10 @@ async fn settings_save(State(app): State<App>, Admin(user): Admin, Form(form): F
     if form.get("smtp_url").is_some_and(|url| !url.is_empty() && lettre::AsyncSmtpTransport::<lettre::Tokio1Executor>::from_url(url).is_err()) {
         return Err(bad(tr("The SMTP URL is not valid. Write it like smtps://user:password@mail.example.com:465.")));
     }
+    // A mistyped account would switch direct debit off without a word.
+    if form.get("sepa_iban").is_some_and(|iban| !iban.trim().is_empty() && crate::sepa::iban(iban).is_none()) {
+        return Err(bad(tr("The IBAN of the account that collects is not valid. Please check it.")));
+    }
     settings::save(&app.db, &form).await?;
     crate::log(&app.db, Some(user.id), &logf("Settings changed", &[])).await?;
     redirect("/admin/settings")

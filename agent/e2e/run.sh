@@ -100,6 +100,7 @@ NEWPW=$(call custom 7 example.org | sed -n 's/.*"Database password":"\([^"]*\)".
 [ -n "$NEWPW" ] && [ "$NEWPW" != "$DBPW" ] || fail "no new database password"
 expect "new database password works" "$(db wn7 "$NEWPW" wn7)" "db-ok"
 # One account cannot take every connection the database server has.
+HOLD=""
 for i in $(seq 25); do mariadb -u wn7 -p"$NEWPW" wn7 -e 'SELECT SLEEP(4)' >/dev/null 2>&1 & HOLD="$HOLD $!"; done
 sleep 1
 expect "the 26th connection of one account is refused" "$(db wn7 "$NEWPW" wn7)" "db-denied"

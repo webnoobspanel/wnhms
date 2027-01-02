@@ -801,7 +801,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 // set -e: a refused import must not end in the "rm" and count as restored.
                 // database-shop.sql goes into wn7_shop; the client's rights end at their own databases.
                 let import = format!(
-                    "read -r MYSQL_PWD; export MYSQL_PWD; set -e; cd \"$1\"; for file in database.sql database-*.sql; do [ -f \"$file\" ] || continue; \
+                    "read -r MYSQL_PWD; export MYSQL_PWD; set -e; cd \"$1\"; trap 'rm -f database.sql database-*.sql' EXIT; for file in database.sql database-*.sql; do [ -f \"$file\" ] || continue; \
                      db=$2; [ \"$file\" = database.sql ] || {{ name=${{file#database-}}; db=\"$2_${{name%.sql}}\"; }}; \
                      {client} -u \"$2\" \"$db\" < \"$file\"; rm -f \"$file\"; done"
                 );

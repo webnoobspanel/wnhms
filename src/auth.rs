@@ -448,6 +448,14 @@ pub async fn reset_password(app: &App, token: &str, password: &str) -> Result<bo
     if dropped.rows_affected() > 0 {
         crate::log(&mut *tx, Some(user_id), &crate::logf("Two-factor login removed by a password reset: the address had never been confirmed", &[])).await?;
     }
+    // Nor is a second address for invoices entered before: the owner's invoices would go there too.
+    sqlx::query(
+        "UPDATE users SET invoice_email = '' WHERE id = ? AND NOT email_verified AND NOT is_admin AND NOT is_support
+         AND NOT EXISTS (SELECT 1 FROM invoices WHERE user_id = users.id)",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
     // The link proved the mailbox; from here on the second factor set up is the owner's and stays.
     sqlx::query("UPDATE users SET email_verified = 1, verify_hash = '' WHERE id = ? AND NOT email_verified").bind(user_id).execute(&mut *tx).await?;
     // Whoever holds the mailbox is not guessing: the block from wrong tries before ends here,

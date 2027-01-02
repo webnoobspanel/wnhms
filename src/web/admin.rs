@@ -899,6 +899,10 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
     if !super::name_ok(name) || !super::email_ok(email) {
         return Err(bad(tr("Please enter your name and a valid email address.")));
     }
+    // As the client's own form: what is saved here, they must be able to save again.
+    if !super::details_ok(form.company.trim(), form.address.trim(), form.vat_id.trim()) {
+        return Err(bad(tr("Company, address or tax details are too long or have characters that are not allowed.")));
+    }
     if email.len() > 254 || email.chars().any(char::is_whitespace) {
         return Err(bad(tr("Please enter your name and a valid email address.")));
     }

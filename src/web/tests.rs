@@ -829,6 +829,7 @@ async fn full_journey() {
         assert_eq!(on, stays, "{country}");
     }
     // What is printed on invoices has a size: no endless company name, no address of twenty lines.
+    assert_eq!(admin.send("POST", "/admin/clients/2", &format!("name=Kim&email=kim%40x.de&company=Kim+GmbH&address=Wien&vat_id={}", "1".repeat(31)), None).await.status, StatusCode::BAD_REQUEST, "the admin's form has the same limits");
     for long in [format!("company={}&address=Wien", "K".repeat(201)), format!("company=K&address={}", "Weg+1%0D%0A".repeat(9)), "company=K%0AGmbH&address=Wien".to_owned(), format!("company=K&address=Wien&vat_id={}", "1".repeat(31))] {
         assert_eq!(client.send("POST", "/profile", &format!("name=Kim&{long}"), None).await.status, StatusCode::BAD_REQUEST, "{long}");
     }

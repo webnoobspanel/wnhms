@@ -227,11 +227,17 @@ async fn set_language(State(app): State<App>, axum::extract::Path(code): axum::e
         .and_then(|r| r.strip_prefix(&*app.base_url))
         // "//host" would be another site again.
         .filter(|path| path.starts_with('/') && !path.starts_with("//"))
-        // The answer to a form of the profile has that form's address, which only takes the form.
-        .map(|path| if path.starts_with("/profile/") { "/profile" } else { path })
         .unwrap_or("/");
+    // The answer to a form (a refusal, say) has that form's address, which only takes the form:
+    // back to the page the form is on.
+    let back = match *back.splitn(4, '/').collect::<Vec<_>>() {
+        ["", "profile", _, ..] => "/profile".to_owned(),
+        ["", kind @ ("services" | "invoices" | "tickets"), id, _] => format!("/{kind}/{id}"),
+        ["", "credit", ..] | ["", "tickets"] => "/dashboard".to_owned(),
+        _ => back.to_owned(),
+    };
     let cookie = format!("lang={lang}; Path=/; SameSite=Lax; Max-Age=31536000");
-    Ok(([(header::SET_COOKIE, cookie)], Redirect::to(back)).into_response())
+    Ok(([(header::SET_COOKIE, cookie)], Redirect::to(&back)).into_response())
 }
 
 /// Serves CSS, fonts and images: from the chosen theme's `static/` if it has the file, else from

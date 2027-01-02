@@ -376,7 +376,8 @@ pub fn now_unix() -> Result<u64> {
 
 /// Mails a reset link if the address has an account. Callers show the same answer either way.
 pub async fn request_reset(app: &App, email: &str) -> Result<()> {
-    let Some(user_id) = sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE email = ?")
+    // Not a closed account: nobody reads its address, and it has no password to set.
+    let Some(user_id) = sqlx::query_scalar::<_, i64>("SELECT id FROM users WHERE email = ? AND password_hash != ''")
         .bind(email)
         .fetch_optional(&app.db)
         .await?

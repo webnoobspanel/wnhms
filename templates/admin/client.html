@@ -32,7 +32,7 @@
 </form>
 {% endif %}
 
-{% if admin and not closed and not client.is_admin %}
+{% if admin and not closed and not client.is_admin and not client.is_support %}
 <form method="post" action="/admin/clients/{{ client.id }}/close"><p class="actions">
   <button class="danger">{{ _("Close account and remove personal data") }}</button>
   <span class="muted">{{ _("For a client who asks to be deleted. Works once nothing is running, unpaid or left as credit; invoices are kept.") }}</span></p></form>

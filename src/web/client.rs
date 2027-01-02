@@ -1043,8 +1043,8 @@ struct Profile {
 }
 
 async fn profile_page(app: &App, user: &User, message: &str) -> Page {
-    let (company, address, secret, pending, vat_id, saved_method, buyer_reference, country, invoice_email): (String, String, String, String, String, bool, String, String, String) =
-        sqlx::query_as("SELECT company, address, totp_secret, totp_pending, vat_id, pay_customer != '', buyer_reference, country, invoice_email FROM users WHERE id = ?")
+    let (company, address, secret, pending, vat_id, saved_method, buyer_reference, country, invoice_email, pending_email): (String, String, String, String, String, bool, String, String, String, String) =
+        sqlx::query_as("SELECT company, address, totp_secret, totp_pending, vat_id, pay_customer != '', buyer_reference, country, invoice_email, pending_email FROM users WHERE id = ?")
             .bind(user.id)
             .fetch_one(&app.db)
             .await?;
@@ -1057,7 +1057,7 @@ async fn profile_page(app: &App, user: &User, message: &str) -> Page {
     };
     let sepa = crate::sepa::profile_ctx(app, user).await?;
     let prepaid_only = settings::prepaid_only(&settings::load(&app.db).await?);
-    let ctx = context! { company, address, vat_id, buyer_reference, country, invoice_email, message, two_factor => !secret.is_empty(), pending, qr, sepa, saved_method, prepaid_only };
+    let ctx = context! { company, address, vat_id, buyer_reference, country, invoice_email, message, two_factor => !secret.is_empty(), pending, qr, sepa, saved_method, prepaid_only, pending_email };
     render(app, "profile.html", Some(user), ctx).await
 }
 
@@ -1249,7 +1249,11 @@ async fn two_factor(State(app): State<App>, user: User, Path(step): Path<String>
 async fn payment_method_remove(State(app): State<App>, user: User) -> Page {
     let s = settings::load(&app.db).await?;
     let (key, customer): (String, String) = sqlx::query_as("SELECT pay_gateway, pay_customer FROM users WHERE id = ?").bind(user.id).fetch_one(&app.db).await?;
-    crate::auth::forget_payment_method(&app, &s, &key, &customer).await.map_err(|e| bad(format!("{e:#}")))?;
+    // The gateway's own words (its address, our customer number there, "401") are for the team.
+    if let Err(e) = crate::auth::forget_payment_method(&app, &s, &key, &customer).await {
+        crate::log(&app.db, Some(user.id), &format!("The saved payment method could not be removed: {e:#}")).await?;
+        return Err(bad(tr("The saved payment method could not be removed just now. Please try again later.")));
+    }
     sqlx::query("UPDATE users SET pay_gateway = '', pay_customer = '' WHERE id = ?").bind(user.id).execute(&app.db).await?;
     redirect("/profile")
 }

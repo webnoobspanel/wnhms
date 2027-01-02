@@ -220,6 +220,8 @@ async fn set_language(State(app): State<App>, axum::extract::Path(code): axum::e
         .and_then(|r| r.strip_prefix(&*app.base_url))
         // "//host" would be another site again.
         .filter(|path| path.starts_with('/') && !path.starts_with("//"))
+        // The answer to a form of the profile has that form's address, which only takes the form.
+        .map(|path| if path.starts_with("/profile/") { "/profile" } else { path })
         .unwrap_or("/");
     let cookie = format!("lang={lang}; Path=/; SameSite=Lax; Max-Age=31536000");
     Ok(([(header::SET_COOKIE, cookie)], Redirect::to(back)).into_response())

@@ -927,15 +927,18 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             if let (Some(client), Some(db_password)) = (cfg.mysql.split_whitespace().next(), svc.data["Database password"].as_str()) {
                 // set -e: a refused import must not end in the "rm" and count as restored.
                 // database-shop.sql goes into wn7_shop; the client's rights end at their own databases.
-                // An additional database the client has removed since is skipped: the rest of
-                // the backup is still theirs to get back, and the restore must not stop half-way.
+                // An additional database the client has removed since ($3 lists those there are)
+                // is skipped: the rest of the backup is still theirs to get back, and the restore
+                // must not stop half-way. Asking the server instead would also skip, and report
+                // success, when it is only busy.
                 let import = format!(
                     "read -r MYSQL_PWD; export MYSQL_PWD; set -e; cd \"$1\"; trap 'rm -f database.sql database-*.sql' EXIT; for file in database.sql database-*.sql; do [ -f \"$file\" ] || continue; \
                      db=$2; [ \"$file\" = database.sql ] || {{ name=${{file#database-}}; db=\"$2_${{name%.sql}}\"; }}; \
-                     [ \"$file\" = database.sql ] || {client} -u \"$2\" \"$db\" -e '' 2>/dev/null || {{ rm -f \"$file\"; continue; }}; \
+                     [ \"$file\" = database.sql ] || case \" $3 \" in *\" $db \"*) ;; *) rm -f \"$file\"; continue;; esac; \
                      {client} -u \"$2\" \"$db\" < \"$file\"; rm -f \"$file\"; done"
                 );
-                sys.run("runuser", &["-u", user, "--", "sh", "-c", &import, "sh", &acct.home, user], &format!("{db_password}\n")).context("restoring the database")?;
+                let there = more_databases(user, &svc.data).join(" ");
+                sys.run("runuser", &["-u", user, "--", "sh", "-c", &import, "sh", &acct.home, user, &there], &format!("{db_password}\n")).context("restoring the database")?;
             }
             Ok(())
             })();

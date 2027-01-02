@@ -151,7 +151,7 @@ pub fn set(sys: &mut impl System, cfg: &Config, user: &str, address: &str, passw
     store(sys, cfg, user, &boxes, suspended)?;
     // A new password is often set because somebody else knows the old one: their session goes.
     if !new {
-        end_sending(sys);
+        end_sending_once(sys, user);
         end_reading(sys, address);
     }
     Ok(())
@@ -184,7 +184,7 @@ pub fn remove(sys: &mut impl System, cfg: &Config, user: &str, address: &str) ->
     };
     boxes.remove(at);
     store(sys, cfg, user, &boxes, suspended)?;
-    end_sending(sys);
+    end_sending_once(sys, user);
     end_reading(sys, address);
     // Deleted by the account's own user: whatever the client has put at that path, only their
     // own rights apply.
@@ -213,6 +213,21 @@ pub fn suspend(sys: &mut impl System, cfg: &Config, user: &str, suspended: bool)
 /// A login on port 587 lasts as long as its connection, and that runs as Postfix, not as the
 /// account: the account's end does not reach it. So the open connections of that port end here;
 /// mail programs of other accounts connect again. None open is fine.
+/// For what a client does themselves (a new password, a removed address): at most once in ten
+/// minutes per account. The connections of every account end with it, and a client repeating
+/// the action in a loop would keep everybody's mail program from sending.
+/// shortcut: a second change within the ten minutes leaves an open port 587 session alone;
+/// end single sessions once Postfix can be asked for one login's connections.
+fn end_sending_once(sys: &mut impl System, user: &str) {
+    static LAST: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    last.retain(|(_, at)| at.elapsed().as_secs() < 600);
+    if !last.iter().any(|(who, _)| who == user) {
+        last.push((user.to_owned(), std::time::Instant::now()));
+        end_sending(sys);
+    }
+}
+
 fn end_sending(sys: &mut impl System) {
     let _ = sys.check("pkill", &["-f", "^smtpd -n submission"]);
 }

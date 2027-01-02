@@ -349,7 +349,7 @@ pkill -f 'sleep 778' || true
 echo "ok: a program that leaves the group keeps nothing of the agent's open"
 rm -f /var/www/wn7/backups/site-20000102-000000.tar.gz
 echo "ok: nothing a restored dump starts outlives the restore"
-CI=$BACKUP; DATA="{\"Database password\":\"$NEWPW\"}"
+CI=$BACKUP; DATA="{\"Database password\":\"$NEWPW\",\"More databases\":\"wn7_shop\"}"
 expect "restore" "$(call custom 7 example.org)" "200"
 DATA=
 expect "files are restored" "$(cat /var/www/wn7/public/marker.txt)" "v1"

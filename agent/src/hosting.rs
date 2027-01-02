@@ -806,7 +806,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                     // the agent's own (the database admin command among it) is not for the account.
                     // The main database goes to database.sql, an additional one (wn7_shop) to database-shop.sql.
                     let script = format!(
-                        "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; user=$1; home=$2; shift 2; \
+                        "set -e; umask 077; user=$1; home=$2; tmp=/run/webnoobs-dump-$user; shift 2; \
                          for db in \"$user\" \"$@\"; do {} \"$db\" > \"$tmp\"; \
                          file=database.sql; [ \"$db\" = \"$user\" ] || file=\"database-${{db#\"$user\"_}}.sql\"; \
                          env -i PATH=\"$PATH\" runuser -u \"$user\" -- sh -c 'umask 077; cat > \"$1/$2\"' sh \"$home\" \"$file\" < \"$tmp\"; done",
@@ -815,7 +815,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                     let more = more_databases(user, &svc.data);
                     let mut args = vec!["-c", script.as_str(), "sh", user, acct.home.as_str()];
                     args.extend(more.iter().map(String::as_str));
-                    sys.run("sh", &args, "").context("dumping the databases")?;
+                    // The dump lies at a path only root can write to, and is removed here whatever
+                    // happened: a step stopped at its deadline is killed and cleans up nothing itself.
+                    let dumped = sys.run("sh", &args, "").context("dumping the databases");
+                    sys.remove(&format!("/run/webnoobs-dump-{user}"))?;
+                    dumped?;
                 }
                 // shortcut: runs while the request waits, so a site of many gigabytes outlasts the core's
                 // two-minute timeout (the backup still finishes); make it a background job when sites grow.
@@ -1666,7 +1670,7 @@ pub mod tests {
 
         // Backups are made and unpacked by the account's own user; only real backup names are accepted.
         let backed_up = custom(&mut sys, 7, "example.org", "backup", "", &data).unwrap().unwrap();
-        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; tmp=$(mktemp)") && l.ends_with("sh wn7 /var/www/wn7")), "{:?}", sys.log);
+        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; umask 077; user=$1; home=$2; tmp=/run/webnoobs-dump-$user") && l.ends_with("sh wn7 /var/www/wn7")), "{:?}", sys.log);
 
         // Additional databases: the account's own names only, granted to its user, part of the backup.
         let shop = custom(&mut sys, 7, "example.org", "add-database", " shop ", &data).unwrap().unwrap();
@@ -1678,7 +1682,7 @@ pub mod tests {
             assert!(custom(&mut sys, 7, "example.org", "add-database", bad, &both).is_err(), "{bad}");
         }
         custom(&mut sys, 7, "example.org", "backup", "", &both).unwrap();
-        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; tmp=$(mktemp)") && l.ends_with("sh wn7 /var/www/wn7 wn7_shop wn7_blog2")), "{:?}", sys.log);
+        assert!(sys.log.iter().any(|l| l.starts_with("sh -c set -e; umask 077; user=$1; home=$2; tmp=/run/webnoobs-dump-$user") && l.ends_with("sh wn7 /var/www/wn7 wn7_shop wn7_blog2")), "{:?}", sys.log);
         // A list the core sends back with foreign names in it reaches no other database.
         let mut forged = both.clone();
         forged["More databases"] = json!("wn7_shop, wn8_shop, mysql, wn7_x`y, wn71");

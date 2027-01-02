@@ -60,6 +60,8 @@ With `CERTBOT_EMAIL` set, a new site first goes up on port 80, then the agent as
 for a certificate (`certbot certonly --webroot`, for the domain and `www.` if both resolve, else
 the domain alone) and switches the site to HTTPS with a redirect from HTTP. If the domain does
 not point at the server yet, the site stays on HTTP and the agent tries again every hour.
+The files Let's Encrypt asks for are served from `/var/lib/webnoobs/acme`, a folder of root's, for
+every site: certbot runs as root and must not write into a folder a client controls.
 
 Renewal is certbot's own job (its package installs a timer). Make nginx pick up renewed
 certificates:

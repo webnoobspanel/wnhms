@@ -585,6 +585,7 @@
  "This plan is not available for this service.": "Dieser Tarif ist für diesen Dienst nicht verfügbar.",
  "This promo code is not valid.": "Dieser Gutscheincode ist nicht gültig.",
  "This service cannot be cancelled to the end of its term.": "Dieser Dienst kann nicht zum Laufzeitende gekündigt werden.",
+ "This service is part of an unpaid order with other services, and ending it would cancel the whole order. Cancel the invoice instead.": "Dieser Dienst gehört zu einer unbezahlten Bestellung mit weiteren Diensten; ihn zu beenden würde die ganze Bestellung stornieren. Stattdessen die Rechnung stornieren.",
  "This ticket is with nobody yet.": "Dieses Ticket liegt noch bei niemandem.",
  "This ticket is with {}.": "Dieses Ticket liegt bei {}.",
  "Ticket": "Ticket",

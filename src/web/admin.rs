@@ -313,6 +313,18 @@ async fn service_list(State(app): State<App>, Admin(user): Admin, Query(q): Quer
 
 async fn service_action(State(app): State<App>, Admin(user): Admin, Path((id, action)): Path<(i64, String)>) -> Page {
     let action = Action::parse(&action).ok_or(Error::NotFound)?;
+    // The run voids an unpaid invoice with a cancelled service on it, and with it the other new services of that order.
+    let shared: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM services s JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id AND v.status = 'unpaid'
+                        JOIN invoice_items i2 ON i2.invoice_id = v.id AND i2.service_id != s.id JOIN services s2 ON s2.id = i2.service_id AND s2.status = 'pending'
+                        WHERE s.id = ? AND s.status = 'pending')",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await?;
+    if shared && matches!(action, Action::Terminate) {
+        return Err(bad(tr("This service is part of an unpaid order with other services, and ending it would cancel the whole order. Cancel the invoice instead.")));
+    }
     // Module failures (wrong state, unreachable server) are the admin's to read, not a 500.
     billing::service_action(&app, id, action, Some(user.id)).await.map_err(|e| bad(format!("{e:#}")))?;
     redirect(&format!("/services/{id}"))

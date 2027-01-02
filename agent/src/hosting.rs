@@ -1083,8 +1083,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 // (the agent's own is not for a process of the account).
                 // No pkill before it: with one, the container test's chain of programs ended in
                 // "Cannot fork" for the agent itself, three runs out of three.
+                // No login from here on: one that arrives between the kill and userdel would make
+                // userdel refuse, with the site and the mail gone already.
+                sys.run("usermod", &["--lock", "--expiredate", "1", user], "")?;
+                // setpriv, not runuser: PAM refuses runuser for the account just locked.
                 #[rustfmt::skip]
-                sys.check("env", &["-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "timeout", "-s", "KILL", "10", "runuser", "-u", user, "--", "kill", "-KILL", "-1"])?;
+                sys.check("env", &["-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "timeout", "-s", "KILL", "10", "setpriv", "--reuid", user, "--regid", user, "--clear-groups", "kill", "-KILL", "-1"])?;
                 sys.check("pkill", &["-KILL", "-u", user])?;
                 sys.run("userdel", &["--remove", user], "")?;
             }

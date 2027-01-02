@@ -221,13 +221,18 @@ impl Gateway for Stripe {
         let Some(customer) = inv.customer("stripe") else { return Ok(None) };
         let (http, base) = (reqwest::Client::new(), stripe_base(s));
         let methods: Value = http
-            .get(format!("{base}/v1/customers/{customer}/payment_methods?limit=1"))
+            // Cards only: they answer at once. A bank debit stays "processing" for days, and in
+            // that time the invoice would be reminded and the service suspended over money on its way.
+            // shortcut: a saved bank debit is not charged by the run, that client pays by hand; give invoices a "being charged" state when that is wanted.
+            .get(format!("{base}/v1/customers/{customer}/payment_methods?type=card&limit=1"))
             .bearer_auth(&s["stripe_secret_key"])
             .send()
             .await?
             .json()
             .await?;
-        let Some(method) = methods["data"][0]["id"].as_str() else { return Ok(None) };
+        // The client was told this invoice would be charged: no card there is a charge that failed
+        // (logged, and where the run mails about failed charges, mailed), not a silent nothing.
+        let Some(method) = methods["data"][0]["id"].as_str() else { bail!("no card is saved at Stripe for this client") };
         let (total, id) = (inv.total_cents.to_string(), inv.id.to_string());
         let res: Value = http
             .post(format!("{base}/v1/payment_intents"))

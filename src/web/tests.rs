@@ -448,6 +448,13 @@ async fn full_journey() {
     assert_eq!(admin.post("/admin/clients/2/order", "product_id=2&label=example.org").await, "/invoices/4");
     let invoice = client.page("/invoices/4").await;
     assert!(invoice.contains("Domain .de – example.org") && invoice.contains("Einrichtungsgebühr"));
+    // A reset link asked for before the admin corrects the address must not work afterwards.
+    sqlx::query("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ('h', 2, datetime('now', '+1 hour'))").execute(&app.db).await.unwrap();
+    admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=&address=").await;
+    let resets = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM password_resets WHERE user_id = 2").fetch_one(&app.db).await.unwrap() };
+    assert_eq!(resets().await, 1, "saving without a new address ends nothing");
+    admin.post("/admin/clients/2", "name=Kim&email=kim2%40x.de&company=&address=").await;
+    assert_eq!(resets().await, 0, "a corrected address ends the reset links that went to the old one");
     admin.post("/admin/clients/2", "name=Kim&email=kim%40x.de&company=&address=").await;
     let taken = admin.send("POST", "/admin/clients/2", "name=Kim&email=eve%40x.de&company=&address=", None).await;
     assert_eq!(taken.status, StatusCode::BAD_REQUEST);
@@ -517,7 +524,10 @@ async fn full_journey() {
     assert!(csv.contains("-49,00;\"storniert\";\"\";\"\";\"RE-00002\""), "{csv}");
     assert_eq!(client.status("GET", &format!("/admin/reports/{month}.csv")).await, StatusCode::FORBIDDEN);
     assert_eq!(super::admin::csv_cell("=1+1 \"x\""), "\"'=1+1 \"\"x\"\"\"");
+    // What a module keeps under a "_" key is not the client's to read, in the export either.
+    sqlx::query("UPDATE services SET data = '{\"Login\":\"kim\",\"_internal\":\"s3cret-id\"}' WHERE id = 1").execute(&app.db).await.unwrap();
     let export: serde_json::Value = serde_json::from_str(&client.page("/profile/export").await).unwrap();
+    assert!(export["services"].to_string().contains("kim") && !export.to_string().contains("s3cret-id"), "{}", export["services"]);
     assert_eq!(export["profile"]["email"], "kim@x.de");
     assert_eq!(export["invoices"].as_array().unwrap().len(), 6);
     assert!(export["my_ticket_messages"].to_string().contains("Geht nicht") && !export.to_string().contains("Schon erledigt"));
@@ -1789,6 +1799,22 @@ async fn the_confirmation_mail_is_not_sent_over_and_over() {
     kim.post("/verify", "").await;
     let mails: i64 = sqlx::query_scalar("SELECT count(*) FROM emails WHERE to_addr = 'victim@x.de'").fetch_one(&app.db).await.unwrap();
     assert_eq!(mails, 2);
+}
+
+#[tokio::test]
+async fn a_client_cannot_order_without_end() {
+    let app = crate::test_app().await;
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=kim%40x.de&password=supersecret1").await;
+    sqlx::query("UPDATE users SET email_verified = 1").execute(&app.db).await.unwrap();
+    sqlx::query("INSERT INTO products (name, price_cents, cycle, module) VALUES ('Web', 500, 'monthly', 'manual')").execute(&app.db).await.unwrap();
+    for _ in 0..20 {
+        assert!(kim.post("/order/1", "").await.starts_with("/invoices/"));
+    }
+    let refused = kim.send("POST", "/order/1", "", None).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "the twenty-first order of the day");
+    let invoices: i64 = sqlx::query_scalar("SELECT count(*) FROM invoices").fetch_one(&app.db).await.unwrap();
+    assert_eq!(invoices, 20);
 }
 
 #[tokio::test]

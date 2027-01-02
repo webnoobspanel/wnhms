@@ -537,7 +537,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("This account is suspended.", "Dieses Konto ist gesperrt."),
     ("Your account has a file named database.sql (or database-….sql). Backups use that name and would replace it; please rename or move the file first.", "Im Konto liegt eine Datei namens database.sql (oder database-….sql). Backups nutzen diesen Namen und würden sie ersetzen; bitte die Datei vorher umbenennen oder verschieben."),
     ("\"{}\" is not a valid domain (expected e.g. example.org)", "„{}“ ist keine gültige Domain (erwartet wird z. B. example.org)"),
-    ("The domain {} is already in use on this server ({})", "Die Domain {} wird auf diesem Server bereits verwendet ({})"),
+    ("The domain {} is already in use on this server", "Die Domain {} wird auf diesem Server bereits verwendet"),
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
     ("{} is not an additional domain of this account", "{} ist keine zusätzliche Domain dieses Kontos"),
     (
@@ -646,7 +646,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
         Action::Create => {
             let domain = valid_domain(&svc.label)?;
             if let Some(other) = domain_owner(sys, &acct, &domain) {
-                return Err(say("The domain {} is already in use on this server ({})", &[&domain, &other]));
+                // Which account or site has it is for the team (stderr), not for the client who asks.
+                eprintln!("{domain} is served by {other}");
+                return Err(say("The domain {} is already in use on this server", &[&domain]));
             }
             // The account is there already, for another site: billing's numbers and the server's do
             // not match (a restored billing backup). Creating would hand the old site's files,
@@ -952,7 +954,8 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                         return Err(say("{} already belongs to this account", &[&alias]));
                     }
                     if let Some(other) = domain_owner(sys, &acct, &alias) {
-                        return Err(say("The domain {} is already in use on this server ({})", &[&alias, &other]));
+                        eprintln!("{alias} is served by {other}");
+                        return Err(say("The domain {} is already in use on this server", &[&alias]));
                     }
                     aliases.push(alias.clone());
                 }

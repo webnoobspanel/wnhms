@@ -867,6 +867,9 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
     }
     let country = crate::einvoice::country(&form.country).ok_or_else(|| bad(tr("Please enter the country as a two-letter code such as AT, or leave it empty.")))?;
     let invoice_email = form.invoice_email.as_deref().map(super::client::invoice_email).transpose()?;
+    // A corrected address must end what went to the old one: reset links asked for from the old
+    // (perhaps mistyped, perhaps someone else's) mailbox, and a change of address still waiting.
+    let before: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = ?").bind(id).fetch_optional(&app.db).await?;
     let saved = sqlx::query("UPDATE users SET name = ?, email = ?, company = ?, address = ?, vat_id = ?, reverse_charge = ?, notes = ?, is_support = ?, buyer_reference = ?, country = ?, invoice_email = coalesce(?, invoice_email) WHERE id = ?")
         .bind(name)
         .bind(email)
@@ -888,6 +891,10 @@ async fn client_save(State(app): State<App>, Admin(user): Admin, Path(id): Path<
         }
         other => other?,
     };
+    if before.is_some_and(|before| before != email) {
+        sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(id).execute(&app.db).await?;
+        sqlx::query("UPDATE users SET pending_email = '', verify_hash = '' WHERE id = ? AND pending_email != ''").bind(id).execute(&app.db).await?;
+    }
     crate::log(&app.db, Some(user.id), &logf("Client #{} edited", &[&id.to_string()])).await?;
     redirect(&format!("/admin/clients/{id}"))
 }

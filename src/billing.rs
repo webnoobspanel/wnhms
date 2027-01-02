@@ -681,7 +681,7 @@ pub async fn change_plan(app: &App, service_id: i64, product_id: i64, today: &st
     .fetch_one(&app.db)
     .await?;
     if waiting > 0 {
-        bail!("{}", i18n::tr("The plan change you paid for is still being set up. Please wait for it, or open a ticket."));
+        return Err(webnoobs_module::ForClient(i18n::tr("The plan change you paid for is still being set up. Please wait for it, or open a ticket.")).into());
     }
     // Share of the paid period that is still ahead, in whole days.
     let (user_id, old_name, old_price, next_due, days_left, days_total): (i64, String, i64, String, i64, i64) = sqlx::query_as(

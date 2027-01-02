@@ -175,6 +175,22 @@ pub fn order_label(product: &Product, label: &str) -> Result<String, Error> {
 /// At most this many products wait in one cart.
 const CART_LINES: i64 = 20;
 
+const ORDERS_PER_DAY: i64 = 20;
+
+/// Every order mails its invoice, also to the address for invoices, which nobody has confirmed.
+/// Without a limit a client could have this server send a stranger mail after mail (and use up
+/// invoice numbers). Counts every invoice of the day that is not a top-up; those have their own limit.
+async fn orders_today(app: &App, user: &User) -> Result<(), Error> {
+    let today: i64 = sqlx::query_scalar("SELECT count(*) FROM invoices WHERE user_id = ? AND NOT topup AND cancels IS NULL AND created_at > datetime('now', 'localtime', '-1 day')")
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
+    if today >= ORDERS_PER_DAY {
+        return Err(bad(tr("You have placed many orders today. Please pay the open ones or try again tomorrow, or write to us.")));
+    }
+    Ok(())
+}
+
 async fn order(State(app): State<App>, user: User, Path(product_id): Path<i64>, Form(form): Form<Order>) -> Page {
     let label = order_label(&orderable(&app, product_id).await?, &form.label)?;
     if form.cart.is_some() {
@@ -210,6 +226,7 @@ async fn order(State(app): State<App>, user: User, Path(product_id): Path<i64>, 
     keep_address(&app, &user, &form.address).await?;
     let today = billing::today(&app.db).await?;
     let options: Vec<i64> = form.rest.keys().filter_map(|key| key.strip_prefix("option_")?.parse().ok()).collect();
+    orders_today(&app, &user).await?;
     let invoice_id = billing::order(&app, user.id, product_id, &label, &today, &form.promo, &options).await.map_err(|e| bad(format!("{e:#}")))?;
     redirect(&format!("/invoices/{invoice_id}"))
 }
@@ -258,6 +275,7 @@ async fn cart_order(State(app): State<App>, user: User, Form(form): Form<Order>)
     }
     let today = billing::today(&app.db).await?;
     // A product that left the shop meanwhile stops the order; the client removes it and orders the rest.
+    orders_today(&app, &user).await?;
     let invoice_id = billing::order_lines(&app, user.id, &lines, &today, &form.promo, true).await.map_err(|e| bad(format!("{e:#}")))?;
     redirect(&format!("/invoices/{invoice_id}"))
 }
@@ -1069,6 +1087,13 @@ async fn export(State(app): State<App>, user: User) -> Page {
     .bind(user.id)
     .fetch_all(&app.db)
     .await?;
+    // What a module keeps under "_" keys is its own (the service page hides it too).
+    for service in &mut services {
+        if let Ok(mut stored) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&service.data) {
+            stored.retain(|key, _| !key.starts_with('_'));
+            service.data = serde_json::Value::Object(stored).to_string();
+        }
+    }
     let data = serde_json::json!({
         "profile": { "name": profile.0, "email": profile.1, "company": profile.2, "address": profile.3, "registered": profile.4, "vat_id": profile.5, "invoice_reference": profile.7, "country": profile.8, "invoice_email": profile.9, "notes_about_you": profile.6 },
         "sepa_mandates": sqlx::query_as::<_, (String, String, String, Option<String>)>("SELECT iban, holder, signed_at, revoked_at FROM mandates WHERE user_id = ? ORDER BY id")

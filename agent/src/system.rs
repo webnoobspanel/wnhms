@@ -30,7 +30,7 @@ fn command(program: &str, args: &[&str]) -> Command {
         return command;
     }
     let mut command = Command::new("setsid");
-    command.arg("--wait").arg(program).args(args).env_clear().env("PATH", "/usr/local/bin:/usr/bin:/bin");
+    command.arg("--wait").arg(program).args(args).env_clear().env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
     command
 }
 

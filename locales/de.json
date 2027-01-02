@@ -186,6 +186,7 @@
  "Invoice {}": "Rechnung {}",
  "Invoice {} paid ({})": "Rechnung {} bezahlt ({})",
  "Invoice {} refunded through {}": "Rechnung {} über {} erstattet",
+ "Invoice {} was collected with SEPA file #{}, but was paid another way or cancelled before. The client has paid twice: send the debit back.": "Rechnung {} wurde mit SEPA-Datei #{} eingezogen, war aber vorher schon anders bezahlt oder storniert. Der Kunde hat doppelt gezahlt: Die Lastschrift bitte zurücküberweisen.",
  "Invoiced": "Berechnet",
  "Invoiced counts every document by its date; a cancellation document takes its invoice back out. Received counts payments by the day they arrived.": "„Berechnet“ zählt jeden Beleg nach seinem Datum; eine Stornorechnung nimmt ihre Rechnung wieder heraus. „Eingegangen“ zählt Zahlungen nach dem Tag ihres Eingangs.",
  "Invoices": "Rechnungen",

@@ -478,11 +478,31 @@ fn domain_owner(sys: &mut impl System, acct: &Account, domain: &str) -> Option<S
         let conf = sys.read(&format!("{}/{name}", acct.cfg.nginx_dir)).unwrap_or_default();
         // Every server block of the file: the operator's files are not written by us.
         // shortcut: reads the files in NGINX_DIR only, not conf.d or includes; list those too when an operator keeps sites there.
-        conf.split("server_name ").skip(1).flat_map(|rest| rest.split(';').next().unwrap_or_default().split_whitespace()).any(|n| {
-            let n = n.to_ascii_lowercase();
-            n == domain || n == www || n == bare
-        })
+        let conf = conf.replace(';', " ; ");
+        let mut words = conf.split_whitespace();
+        while words.by_ref().any(|word| word == "server_name") {
+            if words.by_ref().take_while(|word| *word != ";").any(|name| [domain, &www, bare].iter().any(|wanted| name_covers(name, wanted))) {
+                return true;
+            }
+        }
+        false
     })
+}
+
+/// Whether a name from an nginx `server_name` line serves `domain`: the name itself, or one of
+/// nginx's wildcard forms (`*.example.com`, `.example.com`, `www.example.*`).
+// shortcut: a regular expression name (`~^www\d+\.example\.com$`) is not evaluated; add a regex crate when an operator uses one for names clients could order.
+fn name_covers(name: &str, domain: &str) -> bool {
+    let name = name.trim_matches(|c| c == '"' || c == '\'').to_ascii_lowercase();
+    if let Some(parent) = name.strip_prefix("*.") {
+        domain.ends_with(&format!(".{parent}"))
+    } else if let Some(parent) = name.strip_prefix('.') {
+        domain == parent || domain.ends_with(&name)
+    } else if let Some(start) = name.strip_suffix(".*") {
+        domain.starts_with(&format!("{start}."))
+    } else {
+        name == domain
+    }
 }
 
 thread_local! {
@@ -1075,7 +1095,9 @@ pub mod tests {
         // The same domain can't be given to a second account.
         // The server's own sites are taken too, whichever block of the file names them.
         sys.files.insert("/etc/nginx/sites-enabled/panel".into(), "server { server_name _; }\nserver {\n  listen 443 ssl;\n  server_name Billing.Example.com\n    mail.example.com;\n}\n".into());
-        for taken in ["billing.example.com", "www.mail.example.com"] {
+        // Also written with a tab, in quotes, or as one of nginx's wildcards.
+        sys.files.insert("/etc/nginx/sites-enabled/more".into(), "server {\n  server_name\tpanel.example.net \"quoted.example.net\";\n}\nserver { server_name *.wild.example.net .both.example.net shop.*; }\n".into());
+        for taken in ["billing.example.com", "www.mail.example.com", "panel.example.net", "quoted.example.net", "login.wild.example.net", "both.example.net", "a.both.example.net", "shop.de"] {
             assert!(apply(&mut sys, &cfg, Action::Create, &svc(8, taken)).unwrap_err().to_string().contains("already in use"), "{taken}");
         }
         // The same number for another site is not a retry: the old site is not handed over.

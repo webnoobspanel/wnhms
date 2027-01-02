@@ -1175,8 +1175,10 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     let abandoned_sql = "SELECT DISTINCT s.id FROM (SELECT * FROM services WHERE NOT held) s
              JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id
              WHERE s.status = 'suspended' AND v.status = 'unpaid' AND v.due_date < date(?1, ?2) AND s.grace_until < ?1
-               -- not while the bank is collecting the invoice: nobody deletes data over money on its way
-               AND coalesce(v.sepa_file_id, 0) = 0";
+               -- not while the bank is collecting the invoice, nor while a mandate waits for the next
+               -- debit file (the page tells that client there is nothing to do): the rule of step 3
+               AND (v.sepa_file_id = 0 OR (v.sepa_file_id IS NULL AND NOT EXISTS
+                    (SELECT 1 FROM mandates m WHERE m.user_id = v.user_id AND m.revoked_at IS NULL AND 2 = (SELECT count(*) FROM settings WHERE key IN ('sepa_creditor_id', 'sepa_iban') AND trim(value) != '') AND (v.topup OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'prepaid_only' AND value = '1')))))";
     let abandoned_after = format!("-{terminate_days} days");
     let abandoned = if terminate_days > 0 {
         ids(app, abandoned_sql, today, &abandoned_after).await?
@@ -1534,6 +1536,21 @@ mod tests {
         assert_eq!(service(&app).await.0, "suspended");
         run(&app, "2026-03-04").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn no_data_is_deleted_while_a_debit_is_to_collect_the_invoice() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('terminate_days', '30'), ('sepa_creditor_id', 'DE98ZZZ09999999999'), ('sepa_iban', 'DE02120300000000202051')").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap(); // next due 02-01
+        run(&app, "2026-01-20").await.unwrap(); // renewal invoice
+        run(&app, "2026-02-09").await.unwrap(); // suspended
+        assert_eq!(service(&app).await.0, "suspended");
+        // The client gives a mandate; the invoice page now says "we collect this, nothing to do".
+        sqlx::query("INSERT INTO mandates (user_id, iban, holder) VALUES (1, 'DE89370400440532013000', 'A')").execute(&app.db).await.unwrap();
+        run(&app, "2026-03-20").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended", "the wait for the debit file is ours, not the client's");
     }
 
     #[tokio::test]

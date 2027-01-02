@@ -812,6 +812,10 @@ async fn full_journey() {
     assert!(page.contains("100,00 €") && !page.contains("119,00 €") && !page.contains("Umsatzsteuer 19"));
     // A name is one line: a line break in it would start a line of its own in mails and documents.
     assert_eq!(client.send("POST", "/profile", "name=Kim%0A%23+Rechnung&company=&address=", None).await.status, StatusCode::BAD_REQUEST);
+    // A corrected address still reaches the open invoice: only a change of the VAT ID or the country freezes it.
+    client.post("/profile", "name=Kim&company=Kim+GmbH&address=Linz&vat_id=ATU12345678").await;
+    assert!(client.page(&net).await.contains("Linz"));
+    client.post("/profile", "name=Kim&company=Kim+GmbH&address=Wien&vat_id=ATU12345678").await;
     client.post("/profile", "name=Kim&company=Kim+GmbH&address=Wien&vat_id=ATU99999999").await;
     let on: bool = sqlx::query_scalar("SELECT reverse_charge FROM users WHERE id = 2").fetch_one(&app.db).await.unwrap();
     assert!(!on);

@@ -760,6 +760,25 @@ async fn apply_plan_now(app: &App, service_id: i64, product_id: i64, actor: Opti
     Ok(())
 }
 
+/// The team promises to wait for the money until a day ("" ends the promise). False: nothing changed.
+pub async fn set_grace(app: &App, service_id: i64, until: &str, today: &str) -> Result<bool> {
+    // A wait cut short counts like a suspension of today: the run deletes no sooner than the
+    // days the warnings name after it, and mails the new day. Without this, taking back a wait
+    // that passed the announced day ended in deletion within the hour.
+    let changed = sqlx::query(
+        "UPDATE services SET grace_until = ?1,
+            suspended_on = CASE WHEN status = 'suspended' AND ?1 < grace_until AND grace_until >= date(?3, ?4) THEN ?3 ELSE suspended_on END
+         WHERE id = ?2 AND status IN ('active', 'suspended') AND (?1 = '' OR date(?1) IS ?1)",
+    )
+    .bind(until)
+    .bind(service_id)
+    .bind(today)
+    .bind(format!("-{LAST_WARNING_DAYS} days"))
+    .execute(&app.db)
+    .await?;
+    Ok(changed.rows_affected() > 0)
+}
+
 /// Products a service can move to: active ones from the shop's list, of the service's module and billing cycle.
 pub async fn plan_options(db: &SqlitePool, service_id: i64) -> Result<Vec<(i64, String, i64)>> {
     Ok(sqlx::query_as(
@@ -1389,21 +1408,23 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     }
     // And once more three days before, while paying still saves the data. The log line is the
     // memory that it was said: the run comes every hour.
-    if terminate_days > LAST_WARNING_DAYS {
+    if terminate_days > 0 {
         // Only for what step 4 would delete: not a held service, a promised wait, or a debit to come.
         // shortcut: the day has to match exactly, a run that was down that day sends no last warning; compare with <= and the log line when that matters.
         let candidates = abandoned_sql.replace("?2", "'+0 days'");
         let soon: Vec<(i64, i64, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            // The day after a promised wait ended there is a new day to name: the old one may be past.
-            "SELECT s.id, s.user_id, p.name, max(date(min(v.due_date), ?2), CASE WHEN s.grace_until = date(?1, '-1 day') THEN date(?1, ?3) ELSE '' END)
+            // The day step 4 deletes on: by the invoice's age, and not within days of the
+            // suspension or of the end of a promised wait. (date('') is NULL, and so would max be.)
+            "SELECT s.id, s.user_id, p.name, max(date(min(v.due_date), ?2), coalesce(date(s.suspended_on, ?4), ''), coalesce(date(nullif(s.grace_until, ''), ?4), '')) AS delete_on
              FROM services s JOIN products p ON p.id = s.product_id
              JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id AND v.status = 'unpaid'
              WHERE s.status = 'suspended' AND s.id IN (SELECT id FROM ({candidates}))
-             GROUP BY s.id HAVING date(min(v.due_date), ?2) = date(?1, ?3) OR (s.grace_until = date(?1, '-1 day') AND date(min(v.due_date), ?2) < date(?1, ?3))"
+             GROUP BY s.id HAVING delete_on = date(?1, ?3)"
         )))
         .bind(today)
         .bind(format!("+{} days", terminate_days + 1))
         .bind(format!("+{LAST_WARNING_DAYS} days"))
+        .bind(format!("+{} days", LAST_WARNING_DAYS + 1))
         .fetch_all(&app.db)
         .await?;
         for (service_id, user_id, product, delete_on) in soon {
@@ -1796,6 +1817,33 @@ mod tests {
         assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE subject LIKE '%in 3 days%'").await, 1);
         run(&app, "2026-03-23").await.unwrap();
         assert_ne!(service(&app).await.0, "cancelled");
+        run(&app, "2026-03-24").await.unwrap();
+        assert_eq!(service(&app).await.0, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn the_last_warning_names_the_day_the_data_really_goes() {
+        let app = app_with_client().await;
+        sqlx::query("INSERT INTO settings VALUES ('terminate_days', '30')").execute(&app.db).await.unwrap();
+        let first = order(&app, 1, 1, "", "2026-01-01", "", &[]).await.unwrap();
+        mark_paid(&app, first, "bank", None).await.unwrap();
+        run(&app, "2026-01-20").await.unwrap();
+        // A wait promised while the service still ran: it is suspended the day after, past the day by the invoice's age.
+        sqlx::query("UPDATE services SET grace_until = '2026-03-05'").execute(&app.db).await.unwrap();
+        run(&app, "2026-03-06").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended");
+        assert_eq!(count(&app, "SELECT count(*) FROM emails WHERE subject LIKE '%in 3 days%'").await, 0, "not on the day of the suspension, with another day than its mail");
+        run(&app, "2026-03-07").await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM activity WHERE text LIKE 'Final warning%2026-03-10'").await, 1);
+        // A new wait, taken back after the day the mails named: three days and a new warning, not the next run.
+        sqlx::query("UPDATE services SET grace_until = '2026-04-01'").execute(&app.db).await.unwrap();
+        assert!(set_grace(&app, 1, "", "2026-03-20").await.unwrap());
+        run(&app, "2026-03-20").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended");
+        run(&app, "2026-03-21").await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM activity WHERE text LIKE 'Final warning%2026-03-24'").await, 1);
+        run(&app, "2026-03-23").await.unwrap();
+        assert_eq!(service(&app).await.0, "suspended");
         run(&app, "2026-03-24").await.unwrap();
         assert_eq!(service(&app).await.0, "cancelled");
     }

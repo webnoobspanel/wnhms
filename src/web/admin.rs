@@ -422,12 +422,7 @@ struct ServiceGrace {
 /// The client has promised to pay: until that day the billing run leaves the service alone.
 async fn service_grace(State(app): State<App>, Admin(user): Admin, Path(id): Path<i64>, Form(form): Form<ServiceGrace>) -> Page {
     let until = form.until.trim();
-    let changed = sqlx::query("UPDATE services SET grace_until = ?1 WHERE id = ?2 AND status IN ('active', 'suspended') AND (?1 = '' OR date(?1) IS ?1)")
-        .bind(until)
-        .bind(id)
-        .execute(&app.db)
-        .await?;
-    if changed.rows_affected() == 0 {
+    if !billing::set_grace(&app, id, until, &billing::today(&app.db).await?).await? {
         return Err(bad(tr("Not changed: the service needs to be running and the date a valid one.")));
     }
     crate::log(&app.db, Some(user.id), &logf("Service #{}: no suspension for an unpaid invoice until {}", &[&id.to_string(), if until.is_empty() { "-" } else { until }])).await?;

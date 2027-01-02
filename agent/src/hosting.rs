@@ -547,19 +547,30 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
         Action::Renew => Ok(None),
         Action::Custom if svc.custom_action == "backup" => {
             dump_name_free(sys, user, &acct.home)?;
-            if !cfg.mysql.is_empty() {
-                // Root makes the dump, the account's own user writes it into the home directory:
-                // whatever the client has put at that path, only their own rights apply.
-                let script = format!(
-                    "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; {} \"$1\" > \"$tmp\"; \
-                     runuser -u \"$1\" -- sh -c 'umask 077; cat > \"$1/database.sql\"' sh \"$2\" < \"$tmp\"",
-                    cfg.mysqldump
-                );
-                sys.run("sh", &["-c", &script, "sh", user, &acct.home], "").context("dumping the database")?;
+            let made = (|| -> Result<()> {
+                if !cfg.mysql.is_empty() {
+                    // Root makes the dump, the account's own user writes it into the home directory:
+                    // whatever the client has put at that path, only their own rights apply.
+                    let script = format!(
+                        "set -e; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; {} \"$1\" > \"$tmp\"; \
+                         runuser -u \"$1\" -- sh -c 'umask 077; cat > \"$1/database.sql\"' sh \"$2\" < \"$tmp\"",
+                        cfg.mysqldump
+                    );
+                    sys.run("sh", &["-c", &script, "sh", user, &acct.home], "").context("dumping the database")?;
+                }
+                // shortcut: runs while the request waits, so a site of many gigabytes outlasts the core's
+                // two-minute timeout (the backup still finishes); make it a background job when sites grow.
+                sys.run("runuser", &["-u", user, "--", "sh", "-c", BACKUP, "sh", &acct.home], "").context("writing the backup")?;
+                Ok(())
+            })();
+            if made.is_err() {
+                // Whatever stopped it (a full account, a database that is gone, the deadline, which
+                // gives the script no chance to tidy up): no dump and no half archive stay behind.
+                // They would fill the account, and a dump left lying refuses every later backup.
+                let tidy = "cd \"$1\" && rm -f database.sql database-*.sql backups/.site-*.part";
+                let _ = sys.run("runuser", &["-u", user, "--", "sh", "-c", tidy, "sh", &acct.home], "");
             }
-            // shortcut: runs while the request waits, so a site of many gigabytes outlasts the core's
-            // two-minute timeout (the backup still finishes); make it a background job when sites grow.
-            sys.run("runuser", &["-u", user, "--", "sh", "-c", BACKUP, "sh", &acct.home], "").context("writing the backup")?;
+            made?;
             let mut data = if svc.data.is_object() { svc.data.clone() } else { json!({}) };
             data["_actions"] = offered_actions(cfg);
             data["Backups"] = json!(backups(sys, &acct).join(", "));

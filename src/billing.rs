@@ -1053,15 +1053,10 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     }
 
     // 2. End services the client cancelled, once the paid period is over.
-    let ended = ids(
-        app,
-        // What the team holds waits for the team here too: the contract is over, the data stays for now.
-        "SELECT id FROM services WHERE cancel_at_period_end AND status IN ('active', 'suspended')
-         AND next_due <= date(?1, ?2) AND NOT held",
-        today,
-        "+0 days",
-    )
-    .await?;
+    // What the team holds waits for the team here too: the contract is over, the data stays for now.
+    let ended_sql = "SELECT id FROM services WHERE cancel_at_period_end AND status IN ('active', 'suspended')
+         AND next_due <= date(?1, ?2) AND NOT held";
+    let ended = ids(app, ended_sql, today, "+0 days").await?;
 
     // 2b. Prepaid only: credit that came in without a top-up (booked by the team, a refund) pays
     //     what is open before anyone is suspended for it.
@@ -1081,19 +1076,15 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     // 4. Optionally terminate services that stayed suspended and unpaid. Destroys customer data,
     //    so it is off unless the admin sets terminate_days.
     let terminate_days: i64 = s["terminate_days"].trim().parse().unwrap_or(0);
-    let abandoned = if terminate_days > 0 {
-        ids(
-            app,
-            // Not what the team holds: data in a dispute or an abuse case is not deleted by a timer.
-            "SELECT DISTINCT s.id FROM (SELECT * FROM services WHERE NOT held) s
+    // Not what the team holds: data in a dispute or an abuse case is not deleted by a timer.
+    let abandoned_sql = "SELECT DISTINCT s.id FROM (SELECT * FROM services WHERE NOT held) s
              JOIN invoice_items i ON i.service_id = s.id JOIN invoices v ON v.id = i.invoice_id
              WHERE s.status = 'suspended' AND v.status = 'unpaid' AND v.due_date < date(?1, ?2) AND s.grace_until < ?1
                -- not while the bank is collecting the invoice: nobody deletes data over money on its way
-               AND coalesce(v.sepa_file_id, 0) = 0",
-            today,
-            &format!("-{terminate_days} days"),
-        )
-        .await?
+               AND coalesce(v.sepa_file_id, 0) = 0";
+    let abandoned_after = format!("-{terminate_days} days");
+    let abandoned = if terminate_days > 0 {
+        ids(app, abandoned_sql, today, &abandoned_after).await?
     } else {
         vec![]
     };
@@ -1115,10 +1106,22 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
 
     let actions = ended
         .into_iter()
-        .map(|id| (id, Action::Terminate))
-        .chain(overdue.into_iter().map(|id| (id, Action::Suspend)))
-        .chain(abandoned.into_iter().map(|id| (id, Action::Terminate)));
-    for (service_id, action) in actions {
+        .map(|id| (id, Action::Terminate, ended_sql, "+0 days"))
+        .chain(overdue.into_iter().map(|id| (id, Action::Suspend, overdue_sql, SUSPEND_DAYS_AFTER_DUE)))
+        .chain(abandoned.into_iter().map(|id| (id, Action::Terminate, abandoned_sql, abandoned_after.as_str())));
+    for (service_id, action, reason_sql, offset) in actions {
+        // The actions before this one took their time (each asks a server). Look again: a client
+        // who paid or took the cancellation back meanwhile must not lose the service for it.
+        // The three texts are the constants above; nothing from outside is in them.
+        let still: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT EXISTS (SELECT 1 FROM ({reason_sql}) WHERE id = ?3)")))
+            .bind(today)
+            .bind(offset)
+            .bind(service_id)
+            .fetch_one(&app.db)
+            .await?;
+        if !still {
+            continue;
+        }
         if let Err(e) = service_action(app, service_id, action, None).await {
             // The run comes every hour and fails the same way until someone acts: one line and
             // one mail to the team a day say it, not twenty-four.
@@ -1215,6 +1218,10 @@ pub async fn run(app: &App, today: &str) -> Result<()> {
     .fetch_all(&app.db)
     .await?;
     for (invoice_id, user_id) in chargeable {
+        // Paid by hand while the charges before this one ran: not charged a second time.
+        if !sqlx::query_scalar::<_, bool>("SELECT status = 'unpaid' FROM invoices WHERE id = ?").bind(invoice_id).fetch_one(&app.db).await? {
+            continue;
+        }
         let ctx = invoice_ctx(app, &s, invoice_id, mail::user_lang(&app.db, user_id).await?).await?;
         // A gateway that was switched off since cannot charge either: the client was promised a charge.
         let outcome = match app.plugins.gateway(&ctx.pay_gateway).filter(|g| g.enabled(&s)) {

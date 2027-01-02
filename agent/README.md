@@ -94,6 +94,7 @@ Accounts have no shell. For SFTP access add to `sshd_config`:
 Match Group webnoobs
     ForceCommand internal-sftp
     AllowTcpForwarding no
+    AllowStreamLocalForwarding no
     X11Forwarding no
     PermitTunnel no
     PasswordAuthentication yes

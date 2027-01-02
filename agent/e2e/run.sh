@@ -11,7 +11,7 @@ cron
 # SFTP, set up the way the README tells admins to.
 mkdir -p /run/sshd
 ssh-keygen -A >/dev/null
-printf 'Match Group webnoobs\n    ForceCommand internal-sftp\n    AllowTcpForwarding no\n    X11Forwarding no\n    PermitTunnel no\n    PasswordAuthentication yes\n' >> /etc/ssh/sshd_config
+printf 'Match Group webnoobs\n    ForceCommand internal-sftp\n    AllowTcpForwarding no\n    AllowStreamLocalForwarding no\n    X11Forwarding no\n    PermitTunnel no\n    PasswordAuthentication yes\n' >> /etc/ssh/sshd_config
 /usr/sbin/sshd
 # Mail, set up the way the README tells admins to.
 [ -f /etc/postfix/main.cf ] || cp /usr/share/postfix/main.cf.debian /etc/postfix/main.cf

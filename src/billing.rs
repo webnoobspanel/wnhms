@@ -369,7 +369,7 @@ async fn service_lock(service_id: i64) -> tokio::sync::OwnedMutexGuard<()> {
 /// Runs `work` to its end even when the request that asked for it is dropped: a visitor who
 /// closes the connection (or a proxy that stops waiting) must not leave a module call without
 /// its result written down, or a paid service without its unsuspension.
-async fn finish<T: Send + 'static>(work: impl Future<Output = Result<T>> + Send + 'static) -> Result<T> {
+pub(crate) async fn finish<T: Send + 'static>(work: impl Future<Output = Result<T>> + Send + 'static) -> Result<T> {
     tokio::spawn(i18n::scope(i18n::current(), work)).await?
 }
 
@@ -660,6 +660,13 @@ async fn paid_but_failed(app: &App, s: &settings::Settings, service_id: i64, e: 
 
 /// Moves a service to another product and tells its module. If the module refuses, nothing changes.
 async fn apply_plan(app: &App, service_id: i64, product_id: i64, actor: Option<i64>) -> Result<()> {
+    // As a whole: dropped between the module's refusal and the step back, the service would
+    // keep a plan and a price the server never got.
+    let app = app.clone();
+    finish(async move { apply_plan_now(&app, service_id, product_id, actor).await }).await
+}
+
+async fn apply_plan_now(app: &App, service_id: i64, product_id: i64, actor: Option<i64>) -> Result<()> {
     let old: (i64, i64) = sqlx::query_as("SELECT product_id, price_cents FROM services WHERE id = ?").bind(service_id).fetch_one(&app.db).await?;
     // The booked options move along at their prices.
     sqlx::query(

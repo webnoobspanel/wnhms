@@ -499,6 +499,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             acct.schedule(sys, None)?;
             acct.publish_site(sys, &domain, true)?;
             acct.sql(sys, &format!("ALTER USER IF EXISTS '{user}'@'localhost' ACCOUNT LOCK;\n"))?;
+            // The lock keeps new logins out; a session that is open already (held by a script of
+            // another account, say) would go on reading and writing. None open is fine.
+            let _ = acct.sql(sys, &format!("KILL USER '{user}'@'localhost';\n"));
             mail::suspend(sys, cfg, user, true)?;
             Ok(None)
         }
@@ -700,7 +703,10 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 sys.check("pkill", &["-KILL", "-u", user])?;
                 sys.run("userdel", &["--remove", user], "")?;
             }
-            acct.sql(sys, &format!("DROP DATABASE IF EXISTS `{user}`;\nDROP USER IF EXISTS '{user}'@'localhost';\n"))?;
+            // An open session with a transaction would make the drop wait for its lock, for as
+            // long as this step may take: end the sessions, and wait a minute at most.
+            let _ = acct.sql(sys, &format!("KILL USER '{user}'@'localhost';\n"));
+            acct.sql(sys, &format!("SET SESSION lock_wait_timeout = 60;\nDROP DATABASE IF EXISTS `{user}`;\nDROP USER IF EXISTS '{user}'@'localhost';\n"))?;
             Ok(None)
         }
     }
@@ -956,14 +962,14 @@ pub mod tests {
 
         apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap();
         assert!(sys.files[VHOST].contains("listen 443 ssl;") && sys.files[VHOST].contains("return 503"));
-        assert!(sys.sql.ends_with("ALTER USER IF EXISTS 'wn7'@'localhost' ACCOUNT LOCK;\n"));
+        assert!(sys.sql.ends_with("ALTER USER IF EXISTS 'wn7'@'localhost' ACCOUNT LOCK;\nKILL USER 'wn7'@'localhost';\n"));
         apply(&mut sys, &cfg, Action::Unsuspend, &svc(7, "example.org")).unwrap();
         assert!(sys.sql.ends_with("ACCOUNT UNLOCK;\n"));
 
         // Terminating removes database and certificate; a repeat must not touch the certificate
         // that by then belongs to the domain's next owner.
         apply(&mut sys, &cfg, Action::Terminate, &svc(7, "example.org")).unwrap();
-        assert!(sys.sql.ends_with("DROP DATABASE IF EXISTS `wn7`;\nDROP USER IF EXISTS 'wn7'@'localhost';\n"));
+        assert!(sys.sql.ends_with("KILL USER 'wn7'@'localhost';\nSET SESSION lock_wait_timeout = 60;\nDROP DATABASE IF EXISTS `wn7`;\nDROP USER IF EXISTS 'wn7'@'localhost';\n"));
         assert!(!sys.files.contains_key("/etc/letsencrypt/live/example.org/fullchain.pem"));
         apply(&mut sys, &cfg, Action::Create, &svc(8, "example.org")).unwrap();
         assert!(sys.files["/etc/nginx/sites-enabled/webnoobs-wn8.conf"].contains("listen 443 ssl;"));

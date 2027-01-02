@@ -87,7 +87,13 @@ CI=nodns.example.com
 expect "a domain that points elsewhere is refused" "$(call custom 7 example.org)" "Point the domain at this server first"
 expect "and is not served" "$(plain nodns.example.com /; cat /tmp/out)" "nginx"
 
+# A database session that is open when the suspension comes must not go on working.
+mariadb -u wn7 -p"$DBPW" wn7 -e 'SELECT SLEEP(300)' >/dev/null 2>&1 &
+sleep 1
+[ "$(mariadb -N -e "SELECT count(*) FROM information_schema.processlist WHERE user = 'wn7'")" = 1 ] || fail "the test's own database session did not start"
 expect "suspend" "$(call suspend 7 example.org)" "200"
+[ "$(mariadb -N -e "SELECT count(*) FROM information_schema.processlist WHERE user = 'wn7'")" = 0 ] || fail "a database session of the suspended account is still open"
+echo "ok: suspension ends the account's open database sessions"
 expect "suspended site answers 503" "$(site example.org /)" "503"
 expect "suspended database is locked" "$(db wn7 "$DBPW" wn7)" "db-denied"
 expect "other account unaffected" "$(site other.org /)" "200"

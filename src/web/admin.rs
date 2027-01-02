@@ -1200,6 +1200,18 @@ async fn save_product(app: &App, actor: i64, id: Option<i64>, form: ProductForm)
     if !serde_json::from_str::<serde_json::Value>(config).is_ok_and(|v| v.is_object()) {
         return Err(bad(tr("The module configuration must be a JSON object.")));
     }
+    // A service reads its cycle from the product but keeps its own price: with a new cycle the
+    // running ones would be billed in the new rhythm at the old price (a yearly 120.00 every month).
+    let in_use: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM products p JOIN services s ON s.product_id = p.id WHERE p.id = ? AND p.cycle != ? AND s.status != 'cancelled')",
+    )
+    .bind(id)
+    .bind(&form.cycle)
+    .fetch_one(&app.db)
+    .await?;
+    if in_use {
+        return Err(bad(tr("A product with services keeps its billing cycle: they would be billed in the new cycle at their old price. Create a new product for the new cycle and switch this one off for new orders.")));
+    }
     // Existing services keep their own price; only new orders and the shop see the change.
     sqlx::query(
         "INSERT INTO products (id, name, description, price_cents, cycle, module, config, active, ask, setup_cents, category, stock, hidden)

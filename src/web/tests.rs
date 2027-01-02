@@ -254,6 +254,10 @@ async fn full_journey() {
         assert!(invoice.contains(expected), "invoice lacks {expected}: {invoice}");
     }
     assert!(!invoice.contains("Als bezahlt markieren"), "admin buttons are not for clients");
+    // With a service on it, the product keeps its billing cycle (the service keeps its price).
+    let yearly = admin.send("POST", "/admin/products/1", &format!("{}&active=1", product.replace("cycle=monthly", "cycle=yearly")), None).await;
+    assert!(yearly.status == StatusCode::BAD_REQUEST && yearly.body.contains("Abrechnungszyklus"), "{}", yearly.body);
+    assert_eq!(admin.send("POST", "/admin/products/1", &format!("{product}&active=1"), None).await.status, StatusCode::SEE_OTHER, "anything else can still change");
 
     // Other people's things don't exist for a stranger, and clients can't use admin actions.
     stranger.post("/register", "name=Eve&email=eve%40x.de&password=supersecret1").await;

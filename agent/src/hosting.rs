@@ -477,6 +477,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("This account has the database {} already", "Dieses Konto hat die Datenbank {} bereits"),
     ("{} is not an additional database of this account", "{} ist keine zusätzliche Datenbank dieses Kontos"),
     ("An account has at most 10 additional databases", "Ein Konto hat höchstens 10 zusätzliche Datenbanken"),
+    ("This hosting account does not exist on the server (any more).", "Dieses Hosting-Konto gibt es auf dem Server nicht (mehr)."),
     ("\"{}\" is not a valid domain (expected e.g. example.org)", "„{}“ ist keine gültige Domain (erwartet wird z. B. example.org)"),
     ("The domain {} is already in use on this server ({})", "Die Domain {} wird auf diesem Server bereits verwendet ({})"),
     ("{} already belongs to this account", "{} gehört bereits zu diesem Konto"),
@@ -572,6 +573,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
     LANGUAGE.with(|l| l.replace(svc.language.clone()));
     let acct = Account::new(cfg, svc.service_id)?;
     let user = acct.user.as_str();
+    // Everything but creating and cleaning up needs the account to be there. Without this, a late
+    // "add a domain" on a deleted account writes a PHP pool for a user that is gone, and PHP-FPM
+    // stops for every site at its next reload.
+    if !matches!(action, Action::Create | Action::Terminate | Action::Renew) && !sys.check("id", &["-u", user])? {
+        return Err(say("This hosting account does not exist on the server (any more).", &[]));
+    }
     match action {
         Action::Create => {
             let domain = valid_domain(&svc.label)?;
@@ -1054,6 +1061,11 @@ pub mod tests {
         assert!(!sys.files.contains_key(VHOST) && !sys.files.contains_key(POOL));
         assert!(!sys.users.contains("wn7"));
         apply(&mut sys, &cfg, Action::Terminate, &svc(7, "")).unwrap(); // again: nothing left, no error
+        // A click that arrives after the account is gone writes nothing (a pool for a missing user stops PHP-FPM).
+        for action in [Action::Unsuspend, Action::Suspend, Action::Password, Action::Custom] {
+            assert!(apply(&mut sys, &cfg, action, &svc(7, "example.org")).unwrap_err().to_string().contains("does not exist"));
+        }
+        assert!(sys.files.keys().all(|f| !f.ends_with(".conf")), "{:?}", sys.files.keys());
     }
 
     #[test]

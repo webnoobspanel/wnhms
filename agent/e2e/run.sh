@@ -224,6 +224,12 @@ postmap -q last@example.org hash:/etc/webnoobs-mail/mailboxes >/dev/null && fail
 postmap -q example.org hash:/etc/webnoobs-mail/domains >/dev/null && fail "Postfix still takes mail for the terminated account's domain"
 expect "the other account's mailbox still works" "$(imap post@other.org "$OPW")" "first mail"
 expect "terminate again is harmless" "$(call terminate 7 '')" "200"
+# A click that arrives after the account is gone must not write a PHP pool for the missing user:
+# PHP-FPM would stop for every site at its next reload.
+CA=add-domain; CI=late.example.com
+late=$(call custom 7 example.org)
+ls "$PHP_POOL_DIR" | grep -q wn7 && fail "a PHP pool was written for the deleted account: $late"
+expect "a late click on the deleted account is refused" "$late" "does not exist"
 expect "other account still up" "$(site other.org /)" "200"
 
 if [ -n "${QUOTA_FILESYSTEM:-}" ]; then

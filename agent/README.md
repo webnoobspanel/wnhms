@@ -65,7 +65,7 @@ Renewal is certbot's own job (its package installs a timer). Make nginx pick up 
 certificates:
 
 ```
-echo 'renew_hook = systemctl reload nginx' >> /etc/letsencrypt/cli.ini
+echo 'deploy-hook = systemctl reload nginx' >> /etc/letsencrypt/cli.ini
 ```
 
 Accounts have no shell. For SFTP access add to `sshd_config`:

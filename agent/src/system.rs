@@ -44,7 +44,10 @@ fn finish(mut child: Child, what: &str) -> Result<(ExitStatus, String)> {
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut bytes);
+            // The first 16 KiB are kept for the message; the rest is read and dropped, so a
+            // program that complains without end neither fills the memory nor blocks on the pipe.
+            let _ = pipe.by_ref().take(16 * 1024).read_to_end(&mut bytes);
+            let _ = std::io::copy(&mut pipe, &mut std::io::sink());
         }
         let _ = tx.send(String::from_utf8_lossy(&bytes).trim().to_owned());
     });

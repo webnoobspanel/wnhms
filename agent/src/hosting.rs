@@ -475,6 +475,10 @@ pub fn retry_certificate(sys: &mut impl System, cfg: &Config, name: &str) -> Res
 /// Rewrites every site whose configuration is not what this version writes (after an update of
 /// the agent), suspended ones as suspended. Run at start.
 pub fn refresh_sites(sys: &mut impl System, cfg: &Config) -> Result<()> {
+    // Written once; the operator may change the number, so a file that is there stays.
+    if sys.read(PROCESS_LIMIT.0).is_none() {
+        sys.write(PROCESS_LIMIT.0, PROCESS_LIMIT.1)?;
+    }
     // `publish` removes a vhost nginx rejects; with nginx broken beforehand that would be every site.
     sys.run("nginx", &["-t"], "").context("nginx rejects its configuration as it is; no site was rewritten")?;
     if !cfg.certbot_email.is_empty() {
@@ -676,6 +680,14 @@ fn cron_field(field: &str, low: u32, high: u32) -> bool {
         range_ok && step.is_none_or(|step| step.parse::<u32>().is_ok_and(|step| (1..=high).contains(&step)))
     })
 }
+
+/// How many programs one account may have running: without a limit a program that keeps starting
+/// others takes every process the server has, and then nothing starts for anybody, the agent's
+/// own steps included. All accounts are in the group; PAM applies the file to what is started
+/// for them (SFTP logins, scheduled tasks, the agent's own helpers).
+// shortcut: PHP's workers are started by PHP-FPM, not through PAM, so what PHP code starts is not
+// under this limit (the unit's TasksMax is); give each account a systemd slice when that matters.
+const PROCESS_LIMIT: (&str, &str) = ("/etc/security/limits.d/webnoobs.conf", "# Written by webnoobs-agent when missing; change the number as you like.\n@webnoobs hard nproc 200\n");
 
 /// Connections one account's database login may hold at a time. The server has 151 for
 /// everybody by default; without a limit one site (or one script in a loop) takes them all.

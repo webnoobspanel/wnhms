@@ -120,6 +120,13 @@ echo '<?php echo sys_get_temp_dir(), ":", @file_put_contents("/tmp/shared-probe"
 chown wn8:wn8 /var/www/wn8/public/tmp.php
 expect "PHP's temporary files stay in the account" "$(site other.org /tmp.php; cat /tmp/out)" "/var/www/wn8/tmp:no-tmp:own-ok"
 rm -f /var/www/wn8/public/tmp.php /var/www/wn8/tmp/t*
+# An account cannot fill the server with programs: past its limit, starting one more fails.
+runuser -u wn8 -- sh -c 'i=0; while [ $i -lt 260 ]; do sleep 60 & i=$((i+1)); done 2>/dev/null; wait' >/dev/null 2>&1 &
+sleep 3
+RUNNING=$(pgrep -u wn8 -c sleep || true)
+pkill -KILL -u wn8 sleep || true
+[ "$RUNNING" -gt 100 ] && [ "$RUNNING" -le 200 ] || fail "an account started $RUNNING programs at once; its limit is 200"
+echo "ok: an account's programs are limited ($RUNNING of 260 started)"
 # Nor through PHP's cache of compiled scripts, which all accounts share: once a visitor made PHP
 # compile wn7's file, wn8 including it must not get the cached copy, and wn8 has no say over the cache.
 cat > /var/www/wn8/public/cache.php <<'PHP'

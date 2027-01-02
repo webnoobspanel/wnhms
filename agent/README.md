@@ -173,6 +173,12 @@ Three settings of the server that the agent cannot make for you:
 
 ## Limits
 
+At its first start the agent writes `/etc/security/limits.d/webnoobs.conf`: 200 programs at a
+time for each hosting account. Change the number there if you like; the agent leaves an existing
+file alone. It holds for SFTP logins, scheduled tasks and the agent's own helpers. What PHP code
+starts is not counted by it (PHP-FPM starts its workers itself); there the `TasksMax` of the
+PHP-FPM unit is the limit, for all accounts together.
+
 One database and one scheduled task per account. At most 200 mail addresses per account, or the number a product's module configuration names (`{"mail_addresses": 5}`). No webmail, spam filter or
 choice of PHP version. Disk quotas do not count
 the database. Passwords are stored in the billing database so the client can read them; clients can

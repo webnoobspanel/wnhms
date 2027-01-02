@@ -127,14 +127,24 @@ async fn invoice_paid(State(app): State<App>, Token(user): Token, Path(id): Path
     invoice_status(&app, id).await
 }
 
+/// The invoice's status after a cancel or refund; 400 if it is not cancelled now (billing leaves
+/// an invoice in the wrong state alone, and a script must not take that for done).
+async fn changed(app: &App, id: i64, refusal: &str) -> Api {
+    let status: Option<String> = sqlx::query_scalar("SELECT status FROM invoices WHERE id = ?").bind(id).fetch_optional(&app.db).await.map_err(anyhow::Error::from)?;
+    if status.is_some_and(|status| status != "cancelled") {
+        return Err(ApiError(StatusCode::BAD_REQUEST, refusal.into()));
+    }
+    invoice_status(app, id).await
+}
+
 async fn invoice_cancel(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {
     billing::cancel_invoice(&app, id, Some(user.id)).await?;
-    invoice_status(&app, id).await
+    changed(&app, id, "only an unpaid invoice can be cancelled").await
 }
 
 async fn invoice_refund(State(app): State<App>, Token(user): Token, Path(id): Path<i64>) -> Api {
     billing::refund_invoice(&app, id, Some(user.id)).await?;
-    invoice_status(&app, id).await
+    changed(&app, id, "only a paid invoice can be refunded").await
 }
 
 async fn service_action(State(app): State<App>, Token(user): Token, Path((id, action)): Path<(i64, String)>) -> Api {

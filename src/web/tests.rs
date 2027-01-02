@@ -301,6 +301,7 @@ async fn full_journey() {
     let wrong_state = script.send("POST", "/api/v1/services/1/create", "", None).await;
     assert!(wrong_state.status == StatusCode::BAD_REQUEST && wrong_state.body.starts_with(r#"{"error":"#), "{}", wrong_state.body);
     assert_eq!(script.status("POST", "/api/v1/invoices/999/paid").await, StatusCode::NOT_FOUND);
+    assert_eq!(script.status("POST", "/api/v1/invoices/5/cancel").await, StatusCode::BAD_REQUEST, "a paid invoice is not cancelled, and the answer says so");
     assert!(script.page("/api/v1/clients").await.contains("kim@x.de") && script.page("/api/v1/products").await.contains("Web S"));
     for path in ["/api/v1/services?status=active", "/api/v1/tickets"] {
         script.page(path).await;
@@ -856,4 +857,15 @@ async fn saved_payment_method_pays_due_invoices() {
     assert!(!kim.page("/profile").await.contains("Gespeichertes Zahlungsmittel"));
     crate::billing::run(&app, "2026-02-01").await.unwrap();
     assert_eq!(status(third).await.0, "unpaid", "nothing saved, nothing charged");
+}
+
+#[tokio::test]
+async fn a_reset_link_does_not_outlive_the_address_it_went_to() {
+    let app = crate::test_app().await;
+    let mut kim = Browser::new(&app);
+    kim.post("/register", "name=Kim&email=old%40x.de&password=supersecret1").await;
+    sqlx::query("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ('h', 1, datetime('now', '+1 hour'))").execute(&app.db).await.unwrap();
+    kim.send("POST", "/profile/email", "email=new%40x.de&current=supersecret1", None).await;
+    let (email, links): (String, i64) = sqlx::query_as("SELECT email, (SELECT count(*) FROM password_resets) FROM users").fetch_one(&app.db).await.unwrap();
+    assert_eq!((email.as_str(), links), ("new@x.de", 0));
 }

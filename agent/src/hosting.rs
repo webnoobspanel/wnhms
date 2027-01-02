@@ -606,9 +606,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // the client's database user has. The password travels on stdin, not in the process list.
             if let (Some(client), Some(db_password)) = (cfg.mysql.split_whitespace().next(), svc.data["Database password"].as_str()) {
                 // database-shop.sql goes into wn7_shop; the client's rights end at their own databases.
+                // An additional database the client has removed since is skipped: the rest of
+                // the backup is still theirs to get back, and the restore must not stop half-way.
                 let import = format!(
                     "read -r MYSQL_PWD; export MYSQL_PWD; cd \"$1\"; for file in database.sql database-*.sql; do [ -f \"$file\" ] || continue; \
                      db=$2; [ \"$file\" = database.sql ] || {{ name=${{file#database-}}; db=\"$2_${{name%.sql}}\"; }}; \
+                     [ \"$file\" = database.sql ] || {client} -u \"$2\" \"$db\" -e '' 2>/dev/null || {{ rm -f \"$file\"; continue; }}; \
                      {client} -u \"$2\" \"$db\" < \"$file\"; rm -f \"$file\"; done"
                 );
                 sys.run("runuser", &["-u", user, "--", "sh", "-c", &import, "sh", &acct.home, user], &format!("{db_password}\n")).context("restoring the database")?;

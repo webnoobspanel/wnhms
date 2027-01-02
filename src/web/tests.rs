@@ -837,6 +837,7 @@ async fn full_journey() {
     assert!(!client.page(&format!("/invoices/{open}")).await.contains("Mandat im Profil erteilen"), "with a mandate the invoice is collected");
     assert!(client.page("/profile").await.contains("DE89 … 3000"));
     let debit = admin.post("/admin/clients/2/invoice", "description=Wartung&amount=20").await;
+    let other = admin.post("/admin/clients/2/invoice", "description=Extra&amount=5").await;
     let mail: String = sqlx::query_scalar("SELECT body FROM emails ORDER BY id DESC").fetch_one(&app.db).await.unwrap();
     assert!(mail.contains("per SEPA-Lastschrift") && mail.contains("DE98ZZZ09999999999"), "{mail}");
     let page = client.page(&debit).await;
@@ -859,7 +860,13 @@ async fn full_journey() {
     assert_eq!(client.send("GET", "/admin/sepa/1.xml", "", None).await.status, StatusCode::FORBIDDEN);
     assert_eq!(admin.send("POST", "/admin/sepa", "collect_on=2999-01-01", None).await.status, StatusCode::BAD_REQUEST, "nothing left to collect");
     assert!(!admin.page("/admin").await.contains("Lastschriften einzuziehen"));
-    admin.post("/admin/sepa/1/paid", "").await;
+    // One invoice of the file is paid by bank transfer before the debit arrives: the team hears of the second payment.
+    crate::billing::mark_paid(&app, other.rsplit('/').next().unwrap().parse().unwrap(), "bank", None).await.unwrap();
+    for _ in 0..2 {
+        admin.post("/admin/sepa/1/paid", "").await;
+    }
+    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM activity WHERE text LIKE '%SEPA%#1%' AND (text LIKE '%twice%' OR text LIKE '%doppelt%')").fetch_one(&app.db).await.unwrap();
+    assert_eq!(told, 1);
     assert!(client.page(&debit).await.contains("bezahlt"));
     client.post("/profile/sepa/revoke", "").await;
     assert!(!client.page("/profile").await.contains("DE89 … 3000"));

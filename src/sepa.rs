@@ -298,6 +298,20 @@ async fn file_paid(State(app): State<App>, Admin(user): Admin, Path(file): Path<
     for invoice_id in open {
         billing::mark_paid(&app, invoice_id, "sepa", Some(user.id)).await?;
     }
+    // In the file, but paid another way or cancelled before the bank paid out: the debit took
+    // that money all the same. Nothing here can send it back, so the team is told (once).
+    let s = settings::load(&app.db).await?;
+    let twice: Vec<i64> = sqlx::query_scalar("SELECT id FROM invoices WHERE sepa_file_id = ?1 AND ?1 > 0 AND (status = 'cancelled' OR (status = 'paid' AND gateway != 'sepa'))")
+        .bind(file)
+        .fetch_all(&app.db)
+        .await?;
+    for invoice_id in twice {
+        #[rustfmt::skip] // the i18n test needs the key right behind the opening parenthesis
+        let note = logf("Invoice {} was collected with SEPA file #{}, but was paid another way or cancelled before. The client has paid twice: send the debit back.", &[&settings::invoice_number(&s, invoice_id), &file.to_string()]);
+        if !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM activity WHERE text = ?)").bind(&note).fetch_one(&app.db).await? {
+            crate::log(&app.db, Some(user.id), &note).await?;
+        }
+    }
     redirect("/admin/sepa")
 }
 

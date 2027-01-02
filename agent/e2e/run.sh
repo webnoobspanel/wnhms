@@ -226,8 +226,10 @@ expect "the other account's mailbox still works" "$(imap post@other.org "$OPW")"
 expect "terminate again is harmless" "$(call terminate 7 '')" "200"
 # A click that arrives after the account is gone must not write a PHP pool for the missing user:
 # PHP-FPM would stop for every site at its next reload.
-expect "a late click on the deleted account is refused" "$(call unsuspend 7 example.org)" "does not exist"
-ls "$PHP_POOL_DIR" | grep -q wn7 && fail "a PHP pool was written for the deleted account"
+CA=add-domain; CI=late.example.com
+late=$(call custom 7 example.org)
+ls "$PHP_POOL_DIR" | grep -q wn7 && fail "a PHP pool was written for the deleted account: $late"
+expect "a late click on the deleted account is refused" "$late" "does not exist"
 expect "other account still up" "$(site other.org /)" "200"
 
 if [ -n "${QUOTA_FILESYSTEM:-}" ]; then

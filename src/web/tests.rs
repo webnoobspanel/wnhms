@@ -469,11 +469,12 @@ async fn full_journey() {
     assert!(done.status == StatusCode::OK && done.body.contains("Ihre Kündigung ist eingegangen") && done.body.contains("31.03.2027"), "{}", done.body);
     let mail: (String, String) = sqlx::query_as("SELECT subject, body FROM emails WHERE to_addr = 'kim@x.de' ORDER BY id DESC").fetch_one(&app.db).await.unwrap();
     assert!(mail.0.contains("Eingangsbestätigung") && mail.1.contains("Web S example.org") && mail.1.contains("31.03.2027"), "{mail:?}");
-    for _ in 0..4 {
-        visitor.send("POST", "/cancel", "name=Kim+M&email=kim%40x.de&contract=Nochmal", None).await;
+    // Writing the address in capitals is not a way around the limit.
+    for spelling in ["kim", "KIM", "Kim", "kim"] {
+        visitor.send("POST", "/cancel", &format!("name=Kim+M&email={spelling}%40x.de&contract=Nochmal"), None).await;
     }
     let (mails, recorded): (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM emails WHERE to_addr = 'kim@x.de' AND subject LIKE 'Eingangsbest%'), (SELECT count(*) FROM cancellations)",
+        "SELECT (SELECT count(*) FROM emails WHERE lower(to_addr) = 'kim@x.de' AND subject LIKE 'Eingangsbest%'), (SELECT count(*) FROM cancellations)",
     )
     .fetch_one(&app.db).await.unwrap();
     assert_eq!((mails, recorded), (3, 5), "nobody can be buried in confirmations, but every cancellation is recorded");

@@ -297,6 +297,14 @@ expect "a removal whose answer got lost can be repeated" "$(call custom 7 exampl
 expect "the right to it is gone as well" "$(mariadb -N -e "SHOW GRANTS FOR 'wn7'@'localhost'" | grep -c shop)" "0"
 DATA=
 expect "it is gone" "$(mariadb -N -e "SHOW DATABASES LIKE 'wn7\\_shop'" | wc -l)" "0"
+# The backup still holds that database's dump: restoring it brings back the rest and skips the dump.
+mariadb wn7 -e "UPDATE t SET v = 'v3'"
+CA=restore-backup; CI=$BACKUP; DATA="{\"Database password\":\"$NEWPW\"}"
+expect "restore after a database was removed" "$(call custom 7 example.org)" "200"
+DATA=
+expect "the main database is restored" "$(mariadb -N wn7 -e 'SELECT v FROM t')" "v1"
+expect "the removed database stays removed" "$(mariadb -N -e "SHOW DATABASES LIKE 'wn7\\_shop'" | wc -l)" "0"
+[ -e /var/www/wn7/database-shop.sql ] && fail "the skipped dump was left lying in the home directory"
 expect "restored files belong to the account" "$(stat -c '%U' /var/www/wn7/public/marker.txt)" "wn7"
 # A program running as the account must not know the agent's secret: with it the client could
 # command the agent for every account. The pipe makes the backup's writer wait, so it can be looked at.

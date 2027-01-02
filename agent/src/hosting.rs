@@ -692,7 +692,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             let served = sys.read(&acct.vhost).and_then(|conf| served_domain(&conf).map(str::to_owned));
             // A terminate that failed half-way has removed the vhost already. Its repeat takes the
             // domain from the request then, unless another account serves it by now.
-            let served = served.or_else(|| valid_domain(&svc.label).ok().filter(|domain| domain_owner(sys, &acct, domain).is_none()));
+            // Only while something of the account is still there: for an order that was never set
+            // up, the name in the request is just what a client typed, and the certificate under
+            // that name (the mail server's, say) is not theirs.
+            let left = sys.check("id", &["-u", user])?;
+            let served = served.or_else(|| valid_domain(&svc.label).ok().filter(|domain| left && domain_owner(sys, &acct, domain).is_none()));
             acct.schedule(sys, None)?;
             mail::forget(sys, cfg, user)?;
             acct.publish(sys, None, false)?;
@@ -983,6 +987,10 @@ pub mod tests {
         apply(&mut sys, &cfg, Action::Terminate, &svc(9, "again.org")).unwrap();
         assert!(!sys.files.contains_key("/etc/letsencrypt/live/again.org/fullchain.pem"));
         assert!(sys.log.contains(&"rm -rf --one-file-system -- /var/www/wn9".to_string()));
+        // An order that was never set up: the name its client typed is no reason to delete a certificate.
+        sys.files.insert("/etc/letsencrypt/live/mail.example.net/fullchain.pem".into(), "cert".into());
+        apply(&mut sys, &cfg, Action::Terminate, &svc(12, "mail.example.net")).unwrap();
+        assert!(sys.files.contains_key("/etc/letsencrypt/live/mail.example.net/fullchain.pem"));
     }
 
     #[test]

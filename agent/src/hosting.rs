@@ -563,8 +563,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // The dump comes from the client's own files, so it must not run with more rights than
             // the client's database user has. The password travels on stdin, not in the process list.
             if let (Some(client), Some(db_password)) = (cfg.mysql.split_whitespace().next(), svc.data["Database password"].as_str()) {
+                // set -e: a refused import must not end in the "rm" and count as restored.
                 let import = format!(
-                    "read -r MYSQL_PWD; export MYSQL_PWD; cd \"$1\"; [ -f database.sql ] || exit 0; {client} -u \"$2\" \"$2\" < database.sql; rm -f database.sql"
+                    "read -r MYSQL_PWD; export MYSQL_PWD; set -e; cd \"$1\"; [ -f database.sql ] || exit 0; {client} -u \"$2\" \"$2\" < database.sql; rm -f database.sql"
                 );
                 sys.run("runuser", &["-u", user, "--", "sh", "-c", &import, "sh", &acct.home, user], &format!("{db_password}\n")).context("restoring the database")?;
             }

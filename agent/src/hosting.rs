@@ -641,6 +641,12 @@ pub fn say(text: &str, args: &[&str]) -> anyhow::Error {
 // shortcut: one number for every plan; make it a product setting when a plan needs more.
 const DB_CONNECTIONS: u32 = 25;
 /// Accounts get the user id UID_BASE + service number: above what useradd hands out by itself.
+/// Root's part of ending an account's programs: until a pass finds none. The account can stop the
+/// helper that runs as itself, and a program that keeps starting its successor can slip through
+/// one pass; "done" must mean that nothing is left running. What has ended and only waits for its
+/// parent to notice (a zombie) does not count: it runs nothing, and pkill would find it for ever.
+const SWEEP: &str = "for pass in 1 2 3 4 5; do pkill -KILL -u \"$1\"; pgrep -u \"$1\" -r R,S,D,T,t,I >/dev/null || exit 0; sleep 1; done; echo \"programs of $1 are still running\" >&2; exit 1";
+
 const UID_BASE: u64 = 2_000_000;
 
 pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceCtx) -> Result<Option<Value>> {
@@ -760,8 +766,8 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // loop): it gets ten seconds, then root's pkill follows. Its environment is empty
             // (the agent's own holds the database admin command). No pkill before it: at
             // terminate that order ended in "Cannot fork" for the agent in the container test.
-            let end = "env -i PATH=\"$PATH\" timeout -s KILL 10 setpriv --reuid \"$1\" --regid \"$1\" --clear-groups kill -KILL -1 2>/dev/null; pkill -KILL -u \"$1\" || true";
-            sys.run("sh", &["-c", end, "sh", user], "")?;
+            let end = "env -i PATH=\"$PATH\" timeout -s KILL 10 setpriv --reuid \"$1\" --regid \"$1\" --clear-groups kill -KILL -1 2>/dev/null; ";
+            sys.run("sh", &["-c", &format!("{end}{SWEEP}"), "sh", user], "")?;
             Ok(None)
         }
         Action::Unsuspend => {
@@ -1097,7 +1103,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                 // setpriv, not runuser: PAM refuses runuser for the account just locked.
                 #[rustfmt::skip]
                 sys.check("env", &["-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "timeout", "-s", "KILL", "10", "setpriv", "--reuid", user, "--regid", user, "--clear-groups", "kill", "-KILL", "-1"])?;
-                sys.check("pkill", &["-KILL", "-u", user])?;
+                sys.run("sh", &["-c", SWEEP, "sh", user], "")?;
                 sys.run("userdel", &["--remove", user], "")?;
             }
             // userdel leaves both: the account's group, because the web server is a member of it,

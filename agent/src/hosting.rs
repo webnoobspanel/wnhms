@@ -362,6 +362,10 @@ fn backups(sys: &mut impl System, acct: &Account) -> Vec<String> {
     }
     let mut names: Vec<String> = sys.list(&dir).into_iter().filter(|name| backup_name(name)).collect();
     names.sort_by(|a, b| b.cmp(a));
+    // Three are kept; an account that makes the folder unreadable for itself keeps more, and one
+    // that fills it with files of such names would make the list (which billing stores and
+    // sends back with every request) too big for any request to get through again.
+    names.truncate(20);
     names
 }
 
@@ -831,8 +835,12 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             let domain = valid_domain(&svc.label)?;
             sys.run("usermod", &["--unlock", "--expiredate", "", user], "")?;
             // The task the client had set is in the service's data.
-            if let Some(task) = svc.data["Scheduled task"].as_str() {
-                acct.schedule(sys, Some(task))?;
+            // One that is refused (saved before the time fields were checked) must not keep a paid
+            // site locked: it stays off, and the client sets it anew.
+            if let Some(task) = svc.data["Scheduled task"].as_str()
+                && let Err(e) = acct.schedule(sys, Some(task))
+            {
+                eprintln!("{user}: the scheduled task was not set again: {e:#}");
             }
             acct.publish_site(sys, &domain, false)?;
             // The limit again: accounts from before it existed get it here.
@@ -1420,6 +1428,16 @@ pub mod tests {
         custom(&mut sys, 7, "example.org", "set-cron", "0 3 * * * true", &data).unwrap();
         apply(&mut sys, &cfg, Action::Terminate, &service).unwrap();
         assert!(!sys.files.contains_key(CRON), "a terminated account leaves no task behind");
+    }
+
+    #[test]
+    fn the_list_of_backups_stays_short() {
+        let (mut sys, cfg) = (Fake::default(), config());
+        for n in 0..500 {
+            sys.files.insert(format!("/var/www/wn7/backups/site-20260101-{n:06}.tar.gz"), String::new());
+        }
+        let listed = backups(&mut sys, &Account::new(&cfg, 7).unwrap());
+        assert_eq!((listed.len(), listed[0].as_str()), (20, "site-20260101-000499.tar.gz"));
     }
 
     #[test]

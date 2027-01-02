@@ -152,6 +152,7 @@ pub fn set(sys: &mut impl System, cfg: &Config, user: &str, address: &str, passw
     // A new password is often set because somebody else knows the old one: their session goes.
     if !new {
         end_sending(sys);
+        end_reading(sys, address);
     }
     Ok(())
 }
@@ -184,6 +185,7 @@ pub fn remove(sys: &mut impl System, cfg: &Config, user: &str, address: &str) ->
     boxes.remove(at);
     store(sys, cfg, user, &boxes, suspended)?;
     end_sending(sys);
+    end_reading(sys, address);
     // Deleted by the account's own user: whatever the client has put at that path, only their
     // own rights apply.
     let dir = format!("{}/{user}/mail/{domain}/{local}", cfg.web_root);
@@ -213,6 +215,12 @@ pub fn suspend(sys: &mut impl System, cfg: &Config, user: &str, suspended: bool)
 /// mail programs of other accounts connect again. None open is fine.
 fn end_sending(sys: &mut impl System) {
     let _ = sys.check("pkill", &["-f", "^smtpd -n submission"]);
+}
+
+/// Dovecot asks for the password at login only: an open IMAP session of that mailbox would go on
+/// reading new mail with the old one. No session open is fine.
+fn end_reading(sys: &mut impl System, address: &str) {
+    let _ = sys.check("doveadm", &["kick", address]);
 }
 
 /// Forgets all mailboxes of an account that is being terminated; the mail goes with its home.

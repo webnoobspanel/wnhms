@@ -440,8 +440,14 @@ expect "a suspended account cannot log in" "$(imap info@example.org "$MPW")" "ex
 expect "but its mail is still taken" "$(smtp 25 someone@elsewhere.test info@example.org; arrived $BOX 2)" "2"
 expect "unsuspend with a mailbox" "$(call unsuspend 7 example.org)" "200"
 expect "the owner is back in" "$(imap info@example.org "$MPW" 2)" "first mail"
+(printf 'a login info@example.org %s\r\n' "$MPW"; sleep 120) | openssl s_client -quiet -connect 127.0.0.1:993 >/dev/null 2>&1 &
+sleep 2
+doveadm who 2>/dev/null | grep -q info@example.org || fail "no open IMAP session to test with"
 CA=new-mailbox-password; CI=info@example.org
 NEWMPW=$(field "$(call custom 7 example.org)" "info@example.org")
+sleep 1
+doveadm who 2>/dev/null | grep -q info@example.org && fail "an IMAP session outlived the new mailbox password"
+echo "ok: the new mailbox password ends open IMAP sessions"
 expect "the new mailbox password works" "$(imap info@example.org "$NEWMPW")" "first mail"
 expect "the old one is dead" "$(imap info@example.org "$MPW")" "exit 67"
 CA=add-mailbox; CI=hi@shop.example.com

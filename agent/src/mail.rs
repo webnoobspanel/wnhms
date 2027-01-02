@@ -148,7 +148,12 @@ pub fn set(sys: &mut impl System, cfg: &Config, user: &str, address: &str, passw
             boxes.push((address.to_owned(), hash))
         }
     }
-    store(sys, cfg, user, &boxes, suspended)
+    store(sys, cfg, user, &boxes, suspended)?;
+    // A new password is often set because somebody else knows the old one: their session goes.
+    if !new {
+        end_sending(sys);
+    }
+    Ok(())
 }
 
 /// Makes `address` a forwarding address: its mail goes on to `target`, anywhere, and is not kept.
@@ -178,6 +183,7 @@ pub fn remove(sys: &mut impl System, cfg: &Config, user: &str, address: &str) ->
     };
     boxes.remove(at);
     store(sys, cfg, user, &boxes, suspended)?;
+    end_sending(sys);
     // Deleted by the account's own user: whatever the client has put at that path, only their
     // own rights apply.
     let dir = format!("{}/{user}/mail/{domain}/{local}", cfg.web_root);

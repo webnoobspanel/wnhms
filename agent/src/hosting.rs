@@ -804,7 +804,11 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             sys.run("sh", &["-c", &format!("{end}{SWEEP}"), "sh", user], "")?;
             Ok(None)
         }
-        Action::Unsuspend => {
+        // A renewal is sent for a service billing takes for running. If a suspension got half-way
+        // and then failed (or its answer came too late), billing never heard of it and nothing
+        // else would undo it: so a paid term switches everything on, as unsuspending does.
+        Action::Renew if !sys.check("id", &["-u", user])? => Ok(None),
+        Action::Unsuspend | Action::Renew => {
             let domain = valid_domain(&svc.label)?;
             sys.run("usermod", &["--unlock", "--expiredate", "", user], "")?;
             // The task the client had set is in the service's data.
@@ -835,7 +839,6 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             }
             Ok(Some(data))
         }
-        Action::Renew => Ok(None),
         Action::Custom if svc.custom_action == "backup" => {
             dump_name_free(sys, user, &acct.home)?;
             let made = (|| -> Result<()> {
@@ -977,7 +980,7 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
                     return Err(say("{} is not an additional database of this account", &[&full]));
                 }
                 // A session the client left open on it must not hold the agent for the whole step.
-                acct.sql(sys, &format!("SET SESSION lock_wait_timeout = 10;\nDROP DATABASE IF EXISTS `{full}`;\n"))?;
+                acct.sql(sys, &format!("SET SESSION lock_wait_timeout = 10;\nSET SESSION foreign_key_checks = 0;\nDROP DATABASE IF EXISTS `{full}`;\n"))?;
                 // Fails when the right is gone already, which is the case when a removal is
                 // repeated because its answer got lost; a right to a database that is gone harms nobody.
                 let _ = acct.sql(sys, &format!("REVOKE ALL PRIVILEGES ON `{user}\\_{name}`.* FROM '{user}'@'localhost';\n"));
@@ -1125,6 +1128,10 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             }
             if sys.check("id", &["-u", user])? {
                 // As the account itself, signal "everything I may signal": one pass of the kernel.
+                // The mail tables are not published before this, although a mail login can still
+                // start a program as the account: publishing takes seconds, and with them the
+                // container test's chain of programs used up the processes (agent: "failed to
+                // spawn thread"), twice. Suspend first where an account is known to fight back.
                 // A process that keeps starting its successor slips through pkill's list, and
                 // userdel refuses while anything of the account is left running.
                 // That helper runs as the account, so the account can stop it (kill -STOP -1 in a
@@ -1158,7 +1165,9 @@ pub fn apply(sys: &mut impl System, cfg: &Config, action: Action, svc: &ServiceC
             // long as this step may take: end the sessions, and wait a minute at most.
             // Locked first: a script that logs in again right after the kill would hold the drop up anew.
             let _ = acct.sql(sys, &format!("ALTER USER IF EXISTS '{user}'@'localhost' ACCOUNT LOCK;\nKILL USER '{user}'@'localhost';\n"));
-            acct.sql(sys, &format!("SET SESSION lock_wait_timeout = 60;\n{more}DROP DATABASE IF EXISTS `{user}`;\nDROP USER IF EXISTS '{user}'@'localhost';\n"))?;
+            // Without the checks: a table of one database that points at a table of another (the
+            // account's own two, linked by a foreign key) would refuse the first DROP for ever.
+            acct.sql(sys, &format!("SET SESSION lock_wait_timeout = 60;\nSET SESSION foreign_key_checks = 0;\n{more}DROP DATABASE IF EXISTS `{user}`;\nDROP USER IF EXISTS '{user}'@'localhost';\n"))?;
             Ok(None)
         }
     }
@@ -1578,7 +1587,7 @@ pub mod tests {
         // Terminating removes database and certificate; a repeat must not touch the certificate
         // that by then belongs to the domain's next owner.
         apply(&mut sys, &cfg, Action::Terminate, &svc(7, "example.org")).unwrap();
-        assert!(sys.sql.ends_with("ALTER USER IF EXISTS 'wn7'@'localhost' ACCOUNT LOCK;\nKILL USER 'wn7'@'localhost';\nSET SESSION lock_wait_timeout = 60;\nDROP DATABASE IF EXISTS `wn7`;\nDROP USER IF EXISTS 'wn7'@'localhost';\n"));
+        assert!(sys.sql.ends_with("ALTER USER IF EXISTS 'wn7'@'localhost' ACCOUNT LOCK;\nKILL USER 'wn7'@'localhost';\nSET SESSION lock_wait_timeout = 60;\nSET SESSION foreign_key_checks = 0;\nDROP DATABASE IF EXISTS `wn7`;\nDROP USER IF EXISTS 'wn7'@'localhost';\n"));
         assert!(!sys.files.contains_key("/etc/letsencrypt/live/example.org/fullchain.pem"));
         apply(&mut sys, &cfg, Action::Create, &svc(8, "example.org")).unwrap();
         assert!(sys.files["/etc/nginx/sites-enabled/webnoobs-wn8.conf"].contains("listen 443 ssl;"));

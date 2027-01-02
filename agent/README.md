@@ -98,7 +98,11 @@ Match Group webnoobs
     X11Forwarding no
     PermitTunnel no
     PasswordAuthentication yes
+    AuthorizedKeysFile .ssh/authorized_keys
 ```
+
+The last line matters too: sshd also reads `.ssh/authorized_keys2` by default, a file the
+panel neither shows nor removes. On a server set up before this line was here, add it by hand.
 
 The three "no" lines matter: without them an account's login, though it gets no shell, can open
 tunnels into the server (services that listen on localhost only) and out to the Internet.

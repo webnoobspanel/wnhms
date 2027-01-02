@@ -186,6 +186,12 @@ expect "unsuspend" "$(call unsuspend 7 example.org)" "200"
 expect "site is back" "$(site example.org /who.php; cat /tmp/out)" "php-as-wn7"
 expect "database is back" "$(db wn7 "$DBPW" wn7)" "db-ok"
 expect "added domain survived the suspension" "$(site shop.example.com /who.php; cat /tmp/out)" "php-as-wn7"
+# A suspension billing never heard of (it failed half-way, or its answer came too late): the
+# renewal of the paid term switches everything on again.
+expect "suspend, unknown to billing" "$(call suspend 7 example.org)" "200"
+expect "renew" "$(call renew 7 example.org)" "200"
+expect "a renewal brings the site back" "$(site example.org /who.php; cat /tmp/out)" "php-as-wn7"
+expect "a renewal brings the database back" "$(db wn7 "$DBPW" wn7)" "db-ok"
 CA=new-database-password; CI=
 NEWPW=$(call custom 7 example.org | sed -n 's/.*"Database password":"\([^"]*\)".*/\1/p')
 [ -n "$NEWPW" ] && [ "$NEWPW" != "$DBPW" ] || fail "no new database password"
@@ -338,6 +344,8 @@ expect "files are restored" "$(cat /var/www/wn7/public/marker.txt)" "v1"
 expect "database is restored" "$(mariadb -N wn7 -e 'SELECT v FROM t')" "v1"
 expect "the additional database is restored" "$(mariadb -N wn7_shop -e 'SELECT v FROM t')" "shop1"
 [ -e /var/www/wn7/database-shop.sql ] && fail "the additional dump was left lying after the restore"
+# Two of the account's databases linked by a foreign key: removing the one pointed at still works.
+mariadb -u wn7 -p"$NEWPW" -e "CREATE TABLE wn7_shop.p (id INT PRIMARY KEY) ENGINE=InnoDB; CREATE TABLE wn7.c (pid INT, FOREIGN KEY (pid) REFERENCES wn7_shop.p(id)) ENGINE=InnoDB"
 CA=remove-database; CI=shop; DATA='{"More databases":"wn7_shop"}'
 expect "remove the database" "$(call custom 7 example.org)" "200"
 expect "a removal whose answer got lost can be repeated" "$(call custom 7 example.org)" "200"

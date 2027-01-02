@@ -26,6 +26,9 @@ struct Agent<S> {
     system: Mutex<S>,
 }
 
+/// How long a request may wait for its turn; a little under billing's own two minutes.
+const GIVE_UP: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 110 });
+
 fn router<S: System + Send + 'static>(agent: Arc<Agent<S>>) -> Router {
     Router::new().route("/", post(handle::<S>)).with_state(agent)
 }
@@ -45,8 +48,15 @@ async fn handle<S: System + Send + 'static>(
     };
     eprintln!("{:?} service {} ({})", req.action, req.service.service_id, req.service.label);
     // Shelling out blocks, so keep it off the async workers.
+    let arrived = std::time::Instant::now();
     let result = tokio::task::spawn_blocking(move || {
         let mut system = agent.system.blocking_lock();
+        // Billing waits two minutes for an answer and then decides without us: the client pays
+        // and is not to be suspended ten minutes later by a request from before, a withdrawn
+        // order is not to be deleted after all. What waited that long behind others is dropped.
+        if arrived.elapsed() > GIVE_UP {
+            anyhow::bail!("the server was busy for too long; billing has stopped waiting, so nothing was done");
+        }
         hosting::apply(&mut *system, &agent.config, req.action, &req.service)
     })
     .await;
@@ -163,6 +173,27 @@ mod tests {
             "service_id": 7, "module": "http:panel", "client_id": 1, "client_email": "a@b.c",
             "client_name": "A", "product": "Web", "label": label, "config": {}, "data": {}}})
         .to_string()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_that_waited_too_long_is_dropped() {
+        let agent = Arc::new(Agent {
+            secret: "the-real-secret-the-real-secret-!".into(),
+            config: hosting::tests::config(),
+            system: Mutex::new(system::Fake::default()),
+        });
+        let body = request("example.org");
+        let req = HttpRequest::post("/")
+            .header(SIGNATURE_HEADER, webnoobs_module::sign(&agent.secret, unix_now(), body.as_bytes()))
+            .body(Body::from(body))
+            .unwrap();
+        // Another action holds the server for longer than anyone waits.
+        let busy = agent.system.lock().await;
+        let waiting = tokio::spawn(router(agent.clone()).oneshot(req));
+        tokio::time::sleep(GIVE_UP + std::time::Duration::from_millis(300)).await;
+        drop(busy);
+        assert_eq!(waiting.await.unwrap().unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(agent.system.lock().await.log.is_empty(), "nothing was run");
     }
 
     #[tokio::test]

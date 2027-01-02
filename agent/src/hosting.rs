@@ -199,8 +199,9 @@ impl<'a> Account<'a> {
         )
     }
 
-    /// Writes vhost and pool, has nginx check the result and reloads. A vhost nginx rejects is
-    /// removed again so one bad account can't stop nginx from reloading for everyone.
+    /// Writes vhost and pool, has nginx check the result and reloads. A vhost nginx rejects makes
+    /// way for the one that was there before (for none, at a new site), so one bad account can't
+    /// stop nginx from reloading for everyone and a failed change does not take a running site down.
     fn publish(&self, sys: &mut impl System, vhost: Option<String>, pool: bool) -> Result<()> {
         if self.php() {
             if pool {
@@ -209,13 +210,22 @@ impl<'a> Account<'a> {
                 sys.remove(&self.pool)?;
             }
         }
+        let before = sys.read(&self.vhost);
         match vhost {
             Some(conf) => sys.write(&self.vhost, &conf)?,
             None => sys.remove(&self.vhost)?,
         }
         if let Err(e) = sys.run("nginx", &["-t"], "") {
-            sys.remove(&self.vhost)?;
-            return Err(e.context("nginx rejected the configuration; the vhost was removed again"));
+            return Err(match before {
+                Some(old) => {
+                    sys.write(&self.vhost, &old)?;
+                    e.context("nginx rejected the configuration; the site keeps the one it had")
+                }
+                None => {
+                    sys.remove(&self.vhost)?;
+                    e.context("nginx rejected the configuration; the vhost was removed again")
+                }
+            });
         }
         for reload in [&self.cfg.php_reload, &self.cfg.nginx_reload] {
             if !reload.is_empty() {
@@ -1132,6 +1142,15 @@ pub mod tests {
         let err = apply(&mut sys, &cfg, Action::Create, &svc(7, "example.org")).unwrap_err();
         assert!(format!("{err:#}").contains("rejected"));
         assert!(!sys.files.contains_key(VHOST), "a vhost nginx rejects must not stay");
+
+        // A site that is running keeps its configuration when a later change is rejected.
+        sys.nginx_broken = false;
+        apply(&mut sys, &cfg, Action::Create, &svc(7, "example.org")).unwrap();
+        let running = sys.files[VHOST].clone();
+        sys.nginx_broken = true;
+        let err = apply(&mut sys, &cfg, Action::Suspend, &svc(7, "example.org")).unwrap_err();
+        assert!(format!("{err:#}").contains("keeps the one it had"));
+        assert_eq!(sys.files[VHOST], running);
     }
 
     #[test]
